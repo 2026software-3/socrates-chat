@@ -23,15 +23,18 @@ export function useRecommendations(conversationId: string, { pollMs = 2000, maxP
     setRetryError(undefined)
     restart({})
   }, [restart])
-  const retry = useCallback(async () => {
+  const request = useCallback(async () => {
     const data = state.data
-    if (busy.current || coolingDown || !data?.can_retry || (data.status !== 'failed' && data.status !== 'interrupted')) return
+    if (busy.current || !data) return
+    const initial = data.status === 'not_started'
+    if (!initial && (coolingDown || !data.can_retry || (data.status !== 'failed' && data.status !== 'interrupted'))) return
     busy.current = true
     setRetrying(true)
     setRetryError(undefined)
     try {
-      const next = await api.post<RecommendationView>(`/api/conversations/${conversationId}/recommendations/retry`)
-      restart({ data: next })
+      const path = `/api/conversations/${conversationId}/recommendations`
+      const next = await api.post<RecommendationView>(initial ? path : `${path}/retry`)
+      restart({ data: next.status === 'pending' ? { ...next, teacher_reference_list: data.teacher_reference_list } : next })
       wakeAiJobs()
     } catch (error) {
       setRetryError(error)
@@ -42,7 +45,7 @@ export function useRecommendations(conversationId: string, { pollMs = 2000, maxP
       setRetrying(false)
     }
   }, [conversationId, state.data, coolingDown, restart])
-  return { state, check, retry, retrying, retryError, coolingDown }
+  return { state, check, request, retrying, retryError, coolingDown }
 }
 
 function useRetryCooldown(retryAt: string | null | undefined) {

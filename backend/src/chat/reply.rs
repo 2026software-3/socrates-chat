@@ -821,7 +821,6 @@ async fn generate(
                 json!({
                     "message_id": saved.message_id,
                     "question_type": saved.question_type,
-                    "stage": saved.stage,
                     "suggest_end": saved.suggest_end,
                     "ended": saved.ended,
                 }),
@@ -865,7 +864,6 @@ async fn reply_off_topic(
             json!({
                 "message_id": message_id,
                 "question_type": null,
-                "stage": conv.stage,
                 "suggest_end": suggest_end,
                 "ended": false,
             }),
@@ -1270,7 +1268,6 @@ struct Saved {
     message_id: Uuid,
     /// 存下的題型；學生要求結束、AI 沒再提問的動態回合一律是 `wrap_up`（見 `farewell_to_stop`）
     question_type: Option<String>,
-    stage: i16,
     suggest_end: bool,
     ended: bool,
     released: bool,
@@ -1560,7 +1557,6 @@ async fn save_reply(
     }
     Ok(Some(Saved {
         message_id,
-        stage: new_stage,
         suggest_end: suggest_end(
             converge_ready,
             coverage_ready,

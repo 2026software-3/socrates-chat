@@ -58,6 +58,9 @@ pub struct Conversation {
     pub description: String,
     pub language: String,
     pub status: String,
+    /// 三階段對話目前的追問階段：給 AI 提示與回退用，不隨 API 輸出
+    #[serde(skip)]
+    #[schema(ignore)]
     pub stage: i16,
     pub turn_count: i32,
     pub converge_ready: bool,
@@ -556,7 +559,7 @@ pub(crate) struct NewMessage {
     summary = "送出學生訊息並以 SSE 串流 AI 回覆",
     params(("id" = Uuid, Path, description = "對話 ID")),
     request_body = NewMessage,
-    responses((status = 200, description = "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String), (status = 400, description = "invalid_message / invalid_source / invalid_language", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress", body = crate::error::ErrorBody))
+    responses((status = 200, description = "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String), (status = 400, description = "invalid_message / invalid_source / invalid_language", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn send_message(
     RequireStudent(cu): RequireStudent,
@@ -622,7 +625,7 @@ pub(crate) struct EditedMessage {
     ),
     request_body = EditedMessage,
     responses(
-        (status = 200, description = "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String),
+        (status = 200, description = "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String),
         (status = 400, description = "invalid_message / invalid_language", body = crate::error::ErrorBody),
         (status = 404, description = "not_found：對話或訊息不存在，或不屬於自己", body = crate::error::ErrorBody),
         (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress / message_not_editable（AI 訊息或功能上線前的訊息）/ conversation_changed（畫面已過期，請重新載入）", body = crate::error::ErrorBody)
@@ -876,7 +879,7 @@ struct TurnState {
 /// [`TurnState`] 的欄位，接在 `RETURNING` 後面。
 macro_rules! turn_state_columns {
     () => {
-        "turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active')) AS dimension_rules, converge_ready, covered_dimensions, language"
+        "turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='dynamic')) AS dimension_rules, converge_ready, covered_dimensions, language"
     };
 }
 
@@ -914,12 +917,12 @@ async fn claim_turn(
         "WITH c AS (
              UPDATE conversations SET turn_count = turn_count + 1,
                     language = COALESCE($6, language),
-                    generating_since = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN NULL ELSE now() END,
-                    status = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN 'ended' ELSE status END,
-                    ended_at = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN now() ELSE ended_at END
+                    generating_since = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='dynamic') AND turn_count + 1 >= $3 THEN NULL ELSE now() END,
+                    status = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='dynamic') AND turn_count + 1 >= $3 THEN 'ended' ELSE status END,
+                    ended_at = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='dynamic') AND turn_count + 1 >= $3 THEN now() ELSE ended_at END
              WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        "    RETURNING turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active')) AS dimension_rules, converge_ready, covered_dimensions, language
+        "    RETURNING turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='dynamic')) AS dimension_rules, converge_ready, covered_dimensions, language
          ), s AS (
              INSERT INTO summaries (conversation_id) SELECT $1 FROM c WHERE NOT c.dimension_rules AND c.turn_count >= $3
          ), m AS (
@@ -954,10 +957,10 @@ async fn claim_answered_turn(
     let turn: Option<TurnState> = sqlx::query_as(concat!(
         "UPDATE conversations SET turn_count = turn_count + 1,
                 language = COALESCE($4, language),
-                generating_since = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN NULL ELSE now() END
+                generating_since = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='dynamic') AND turn_count + 1 >= $3 THEN NULL ELSE now() END
          WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        " RETURNING turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active')) AS dimension_rules, converge_ready, covered_dimensions, language",
+        " RETURNING turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='dynamic')) AS dimension_rules, converge_ready, covered_dimensions, language",
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())

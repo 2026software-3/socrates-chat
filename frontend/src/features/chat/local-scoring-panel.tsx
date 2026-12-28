@@ -52,7 +52,7 @@ export function ScorePlot({ metric, label, rows, threshold }: {
 }
 
 export function LocalScoringLayout({ conversationId, children }: { conversationId: string; children: ReactNode }) {
-  // 明確加 ?addcDebug=1 才讀；真正的把關在後端（只有 local-active 才有這個端點，staging 可用 EXPLORATION_STAGING_UNLOCK 開啟）。
+  // 明確加 ?addcDebug=1 才讀；真正的把關在後端（只有 dynamic-experiment 才有這個端點，staging 可用 EXPLORATION_STAGING_UNLOCK 開啟）。
   // 本機開發一律顯示面板；其他環境要讀到資料才顯示，端點不存在就靜默停止。
   const enabled = new URLSearchParams(window.location.search).get('addcDebug') === '1'
   const localDev = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)

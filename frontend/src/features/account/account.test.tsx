@@ -383,7 +383,6 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
       title_pending: false,
       claim: '不應該扳動',
       stance: '義務論',
-      stage: 3,
       turn_count: 4,
       ended_at: '2026-11-10T08:00:00Z',
     },

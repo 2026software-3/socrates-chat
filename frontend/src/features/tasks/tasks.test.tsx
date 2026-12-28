@@ -102,12 +102,12 @@ describe('tasks', () => {
     expect(screen.getByRole('button', { name: '領取獎勵' })).toBeEnabled()
   })
 
-  it('hides the screens that have no data yet', async () => {
+  it('offers the tasks, the achievements and the points history', async () => {
     server.use(http.get('/api/tasks', () => HttpResponse.json(tasks)))
     renderApp(null, { route: '/tasks' })
 
     expect(await screen.findByRole('region', { name: '每日任務' })).toBeInTheDocument()
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['任務', '紀錄'])
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['任務', '成就', '紀錄'])
   })
 
   it('refreshes the existing balance and announces the reward after claiming', async () => {

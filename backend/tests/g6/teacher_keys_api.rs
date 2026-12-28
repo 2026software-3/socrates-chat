@@ -158,6 +158,14 @@ async fn provider_list_comes_from_the_pinned_catalog(pool: PgPool) {
     assert!(ids.contains(&"anthropic") && !ids.contains(&"ollama"));
     assert!(list[0]["name"].is_string());
     assert!(list[0].get("endpoint").is_none());
+    let gateways: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["gateway"].as_bool().unwrap())
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(gateways, ["openrouter"]);
 }
 
 #[sqlx::test]

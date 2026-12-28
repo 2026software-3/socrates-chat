@@ -11919,7 +11919,7 @@
         },
         "responses": {
           "200": {
-            "description": "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}",
+            "description": "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, suggest_end} 或 error {code}",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -12033,7 +12033,7 @@
         },
         "responses": {
           "200": {
-            "description": "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}",
+            "description": "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, suggest_end} 或 error {code}",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -12342,6 +12342,121 @@
                       "$ref": "#/components/schemas/ErrorDetail"
                     }
                   }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "conversations"
+        ],
+        "summary": "Request the first personalized reading list after a successful summary",
+        "operationId": "start",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "recommendation_not_startable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -14550,6 +14665,115 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/summaries/{id}/insights": {
+      "get": {
+        "tags": [
+          "summaries"
+        ],
+        "summary": "讀取單場已結束活動對話的立場、理由與主張",
+        "operationId": "teacher_insights",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "對話 ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已保存的總結，管理者的敏感欄位以 message 遮蔽",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeacherInsights"
                 }
               }
             }
@@ -18773,7 +18997,6 @@
           "description",
           "language",
           "status",
-          "stage",
           "turn_count",
           "converge_ready",
           "created_at",
@@ -18847,10 +19070,6 @@
           },
           "language": {
             "type": "string"
-          },
-          "stage": {
-            "type": "integer",
-            "format": "int32"
           },
           "status": {
             "type": "string"
@@ -21872,9 +22091,14 @@
         "type": "object",
         "required": [
           "id",
-          "name"
+          "name",
+          "gateway"
         ],
         "properties": {
+          "gateway": {
+            "type": "boolean",
+            "description": "轉接供應商：對話會再轉給實際執行模型的其他公司"
+          },
           "id": {
             "type": "string",
             "example": "openai"
@@ -21889,9 +22113,14 @@
         "type": "object",
         "required": [
           "id",
-          "name"
+          "name",
+          "gateway"
         ],
         "properties": {
+          "gateway": {
+            "type": "boolean",
+            "description": "轉接供應商：對話會再轉給實際執行模型的其他公司"
+          },
           "id": {
             "type": "string"
           },
@@ -22089,7 +22318,6 @@
           "conversation_id",
           "title",
           "title_pending",
-          "stage",
           "turn_count"
         ],
         "properties": {
@@ -22110,10 +22338,6 @@
               "null"
             ],
             "format": "date-time"
-          },
-          "stage": {
-            "type": "integer",
-            "format": "int32"
           },
           "stance": {
             "type": [
@@ -22182,6 +22406,8 @@
         "type": "string",
         "enum": [
           "waiting_for_summary",
+          "not_started",
+          "unavailable",
           "pending",
           "ready",
           "no_results",
@@ -23590,6 +23816,44 @@
           "reward": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "TeacherInsights": {
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "status"
+        ],
+        "properties": {
+          "claim": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "最終主張，舊總結可能沒有"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reasons": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "支持立場的核心理由"
+          },
+          "stance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "學生的主要立場"
+          },
+          "status": {
+            "type": "string",
+            "description": "missing、pending、failed 或 ready。只有 ready 有總結內容。"
           }
         }
       },

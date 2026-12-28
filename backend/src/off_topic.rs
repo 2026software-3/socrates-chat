@@ -340,7 +340,7 @@ pub(crate) async fn check_at_turn_limit(
              WHERE c.id = $1 AND c.user_id = $3 AND c.status = 'active'
                AND c.turn_count + 1 >= $4 AND NOT c.dimension_rules
                AND NOT EXISTS (SELECT 1 FROM exploration_states x
-                               WHERE x.conversation_id = c.id AND x.mode = 'local_active')
+                               WHERE x.conversation_id = c.id AND x.mode = 'dynamic')
                AND ",
         generation_unclaimed!(),
         ")",

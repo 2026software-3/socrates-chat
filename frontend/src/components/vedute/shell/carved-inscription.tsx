@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react'
 import { cn } from 'cn'
 
 export type CarvedInscriptionProps = {
-  /** Latin building name, e.g. "Basilica Ivlia". Words are joined by an interpunct (·). */
+  /** Greek building name in capitals, e.g. "ΝΟΤΙΑ ΣΤΟΑ". Words are joined by an interpunct (·). */
   text: string
   /** Delay in ms before the first glyph starts chiseling (0 for Topbar/BackHeader, 380 for PageHeader). */
   delayMs?: number
