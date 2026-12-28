@@ -3,6 +3,9 @@
 //! 依需求方選的範例對話「朋友犯錯，我該不該檢舉？」整理：一句接住學生剛說的理由，一個只改一個條件的情境，
 //! 空一行，最後一個問題。範例裡要避開的：一次問好幾題、把學生的立場說得比他說的多、替他下結論。
 
+/// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改這裡的規則就要改版本。
+pub(crate) const DIALOGUE_VERSION: &str = "G4.1";
+
 /// 只知道學生的立場、不知道理由時怎麼問。
 pub(super) const REASON_THROUGH_CASE: &str = "If only the decision is known, do not ask a bare \"why\". Ask through a concrete case that makes the reason visible.";
 

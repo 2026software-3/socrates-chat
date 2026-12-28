@@ -1011,3 +1011,16 @@ async fn editing_an_earlier_turn_discards_a_repair_in_flight(pool: PgPool) {
     let texts = ["I prefer pulling", "whether others get hurt"];
     edit_first_turn_during_repair(&pool, scripts, &texts).await;
 }
+
+/// 帳本數據要能分辨是哪一版對話風格產生的；和帳本版本分開記。
+#[sqlx::test]
+async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
+    let f = Fixture::new(pool.clone(), vec![reply("Why?", first())]).await;
+    f.say("I prefer pulling").await;
+    let debug: Value = sqlx::query_scalar("SELECT debug FROM exploration_evaluations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(debug["dialogue_policy"], "G4.1");
+    assert!(debug["ledger_version"].is_string());
+}
