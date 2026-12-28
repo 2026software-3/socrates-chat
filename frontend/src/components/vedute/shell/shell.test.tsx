@@ -157,7 +157,7 @@ describe('shell area definitions and route resolution', () => {
       building: 'zeus',
     })
     expect(resolveFocusConfig('/conversations/c1/argument-tree', 'student')).toMatchObject({
-      backTo: '/conversations/c1',
+      backTo: '/conversations/c1#summary',
       numeral: 'Γ',
       building: 'zeus',
     })

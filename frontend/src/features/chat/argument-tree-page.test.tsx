@@ -38,7 +38,7 @@ describe('argument tree page', () => {
     open()
     expect(await screen.findByText('合成主張：支持使用工具')).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: '合成題目：電車難題' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '返回對話' })).toHaveAttribute('href', '/conversations/c1')
+    expect(screen.getByRole('link', { name: '返回對話' })).toHaveAttribute('href', '/conversations/c1#summary')
     expect(posts).toBe(0)
   })
 
