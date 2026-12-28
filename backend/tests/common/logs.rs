@@ -56,6 +56,10 @@ static KEEP_PROCESS_LOGS: AtomicBool = AtomicBool::new(false);
 
 /// 安裝全域 subscriber。預設不輸出，但會讓每個 callsite 保持可用：沒有它的話，其他測試的執行緒
 /// 可能先把 callsite 記成「沒有人要」，`capture` 就收不到（同 `logging.rs` 單元測試的處理）。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "整合測試程序唯一的全域 subscriber"
+)]
 fn process_logs() -> &'static Captured {
     static LOGS: OnceLock<Captured> = OnceLock::new();
     LOGS.get_or_init(|| {
