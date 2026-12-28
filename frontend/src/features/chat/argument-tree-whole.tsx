@@ -88,7 +88,9 @@ export function ArgumentTreeWhole({ tree, labelLang, lens, plan, width, position
     const place = scene.places[id]!
     return (
       <div data-measure={id} className="absolute" style={{ left: place.x, top: place.y, width: place.width }}>
-        <button type="button" data-card={id} data-match={match} aria-expanded={selected === id} onFocus={(event) => uncover(event.currentTarget)}
+        <button type="button" data-card={id} data-match={match} aria-expanded={selected === id}
+          // 只有鍵盤移過來時先捲；滑鼠按下就捲，放開時會落在別處，點擊就不算了
+          onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) uncover(event.currentTarget) }}
           // 用鍵盤按下時 detail 是 0，焦點移到原句；滑鼠點選則留在卡片上
           onClick={(event) => choose(id, event.detail === 0)}
           className={cardClass(shown.look, match, cn('min-h-11 cursor-pointer scroll-mt-24 scroll-mb-4', selected === id && 'outline-2 outline-chalk'))}>

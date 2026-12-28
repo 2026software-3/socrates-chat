@@ -264,6 +264,25 @@ test.describe('the whole tree', () => {
     await expectScreenshot(page, 'whole-supports.png')
   })
 
+  test('one click opens a thought that is mostly behind the open quote', async ({ page }) => {
+    await page.goto('/conversations/dialogue-shift/argument-tree')
+    await card(page, '主動改變方向，責任就在我身上').click()
+    const behind = card(page, '從拉桿改為不拉桿')
+    // 只露出上緣 16px
+    await behind.evaluate((element) => {
+      const quote = element.closest('[data-tree]')!.querySelector('section')!
+      window.scrollBy(0, element.getBoundingClientRect().top - quote.getBoundingClientRect().top + 16)
+    })
+    const box = (await behind.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + 8)
+    await page.mouse.down()
+    // 按下到放開之間留幾格畫面，和真的點擊一樣
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await page.mouse.up()
+    await expect(behind).toHaveAttribute('aria-expanded', 'true')
+    await expectClear(page)
+  })
+
   test('keeps the chosen thought clear of its quote when the window gets wide again', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 620 })
     await page.goto('/conversations/dialogue-shift/argument-tree')

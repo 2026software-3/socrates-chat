@@ -25,7 +25,7 @@ export function ArgumentTreeList({ tree, labelLang, lens, reveal }: { tree: Read
   // 換一個「想看什麼」就重新決定哪些要收合，所以記錄時帶上它
   const [folds, setFolds] = useState<Record<string, boolean>>({})
   const { current, original, transition } = tree
-  const isOpen = (node: KeyedNode) => folds[`${lens}/${node.key}`] 
+  const isOpen = (node: KeyedNode) => folds[`${lens}/${node.key}`]
     ?? (reveal?.startsWith(`${node.key}-`) || (lens !== 'all' && someBelow(node, (child) => inLens(child, lens))))
   const view: View = {
     lens, labelLang, isOpen, reveal,
