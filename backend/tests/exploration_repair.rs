@@ -1176,3 +1176,30 @@ async fn one_quote_for_two_facts_twice_is_final(pool: PgPool) {
 async fn an_unknown_event_twice_is_final(pool: PgPool) {
     fails_twice(pool, exception("REVISE", "Prefer pulling", json!(["E8"]))).await;
 }
+
+/// R3 會換掉整份系統提示與每回合狀態；開場白和第一回合的提醒要在那之後才附上。
+#[sqlx::test]
+async fn the_opening_question_survives_the_managed_prompt(pool: PgPool) {
+    use socrates_chat_backend::chat::opening;
+    let f = Fixture::new(
+        pool.clone(),
+        vec![reply("Why?", first()), reply("Noted.", batch())],
+    )
+    .await;
+    sqlx::query("UPDATE topics SET guiding_questions=$1")
+        .bind(vec!["Would you pull the lever?".to_owned()])
+        .execute(&pool)
+        .await
+        .unwrap();
+    f.say("I prefer pulling").await;
+    f.say("It saves more people").await;
+    let requests = f.ai.requests.lock().unwrap();
+    for request in requests.iter() {
+        assert!(request.system.starts_with("R3.9.2 transcript-first"));
+        assert!(request.system.contains("Would you pull the lever?"));
+    }
+    let last = |i: usize| requests[i].messages.last().unwrap().content.as_str();
+    assert!(last(0).contains("THIS TURN (R3.9.2)"));
+    assert!(last(0).contains(opening::FIRST_ANSWER_REMINDER));
+    assert!(!last(1).contains(opening::FIRST_ANSWER_REMINDER));
+}

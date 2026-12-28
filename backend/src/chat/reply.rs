@@ -631,11 +631,28 @@ async fn generate(
                 if let Some(closing) = crate::exploration_store::closing_guard(context) {
                     req.system.push_str(&closing);
                 }
+                // v2 以前的提示建立的對話照原文字
+                if crate::exploration_store::has_turn_state(context)
+                    && let Some(note) = crate::chat::opening::note(conv.id, &conv.guiding_questions)
+                {
+                    req.system.push_str(&note);
+                }
                 if structured {
                     req.system = crate::exploration_store::structured_transport(&req.system);
                 }
                 if let Some(turn_state) = &parts.turn_state {
-                    crate::exploration_store::attach_turn_state(&mut req, turn_state, &note_tag);
+                    // AI 還沒回覆過：學生這一則是在回答開場白
+                    let first_answer = !conv.guiding_questions.is_empty()
+                        && !history.iter().any(|m| m.role == ChatRole::Assistant);
+                    let turn_state = if first_answer {
+                        format!(
+                            "{turn_state}\n\n{}",
+                            crate::chat::opening::FIRST_ANSWER_REMINDER
+                        )
+                    } else {
+                        turn_state.clone()
+                    };
+                    crate::exploration_store::attach_turn_state(&mut req, &turn_state, &note_tag);
                 }
             } else {
                 req.system
@@ -1457,9 +1474,16 @@ async fn save_reply(
     .bind(conv.id)
     .bind(text)
     .bind(if let Some(context) = exploration.filter(|c| c.registry.local_autonomy) {
-        let version = crate::exploration_store::local_rule_version(&context.registry);
+        let mut version = crate::exploration_store::local_rule_version(&context.registry).to_owned();
         // 結構化串流的回覆記下傳輸方式，日後比較兩種格式時分得出來
-        if structured { format!("{version}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME) } else { version.to_owned() }
+        if structured {
+            version = format!("{version}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME);
+        }
+        // 提示有沒有帶開場白也記下來
+        if crate::exploration_store::has_turn_state(context) && !conv.guiding_questions.is_empty() {
+            version = format!("{version}+{}", crate::chat::opening::VERSION);
+        }
+        version
     } else if conv.dimension_rules { crate::chat::dimension_dialogue::version(structured).to_owned() } else { rules_version(&conv.language).to_owned() })
     .bind(&question_type)
     .bind(audit.or_else(|| meta.reason.as_deref().filter(|r| !control::reserved(r))))
