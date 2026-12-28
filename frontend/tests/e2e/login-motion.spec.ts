@@ -82,6 +82,18 @@ test.describe('入口的動態版', () => {
     await expect(account(page)).toBeFocused({ timeout: 30_000 })
   })
 
+  test('裝置掉格、最後一段一格就捲到底時，焦點仍停在登入表單', async ({ page }) => {
+    const down = page.getByRole('button', { name: '往下看下一段' })
+    for (let i = 0; i < 8; i++) await down.click()
+    await expect(page.locator('.entry-full')).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await page.clock.fastForward(5_000) // 先停在倒數第二段
+
+    await down.click()
+    await page.clock.fastForward(5_000)
+    await expect(entry(page)).toHaveAttribute('data-phase', 'end', { timeout: 30_000 })
+    await expect(account(page)).toBeFocused()
+  })
+
   test('句點跟著游標經過頁首時，頁首不會換成紙條', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', '手機與平板沒有游標')
     await page.evaluate(() => {

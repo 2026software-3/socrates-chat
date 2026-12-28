@@ -625,6 +625,11 @@ pub async fn run_session(
     let mut detector = engine.detector();
     let (mut to_client, mut from_client) = client.split();
 
+    // 重連（或上一場在回覆失敗後結束）時，對話最後一則可能是還沒有回覆的學生訊息：
+    // 下一句要併進去（回合數不變），不能疊在它後面（會被 `unanswered_message` 擋下）。
+    // 要在 accepted 之前查：之後才從文字端送出的訊息不算。
+    let last_reply_unheard = ends_with_unanswered_student(&state.pool, conv_id).await;
+
     // 讓前端 RealtimeSession 立刻解除 10 秒 watchdog 並進入聆聽狀態。
     if send_json(
         &mut to_client,
@@ -657,9 +662,7 @@ pub async fn run_session(
         heard_tracker: HeardTracker::for_language(conversation_lang),
         active_reply: None,
         last_item_id: None,
-        // 重連（或上一場在回覆失敗後結束）時，對話最後一則可能是還沒有回覆的學生訊息：
-        // 下一句要併進去（回合數不變），不能疊在它後面（會被 `unanswered_message` 擋下）。
-        last_reply_unheard: ends_with_unanswered_student(&state.pool, conv_id).await,
+        last_reply_unheard,
         pending_utterances: Vec::new(),
         asr_in_flight: 0,
         reply_tx,
