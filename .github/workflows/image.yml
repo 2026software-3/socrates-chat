@@ -152,7 +152,6 @@ jobs:
 
           if [[ "$ready" != "true" ]]; then
             echo "::error::scan stack did not become ready within 60s"
-            docker compose -f docker-compose.scan.yml logs
             exit 1
           fi
 
@@ -204,6 +203,10 @@ jobs:
           echo "POST /api/auth/login (with Origin) -> $login_code"
           [[ "$login_code" == "200" ]]
           grep -qi '^set-cookie:.*sid=' "$login_headers"
+
+      - name: Show scan stack logs
+        if: failure()
+        run: docker compose -f docker-compose.scan.yml logs --no-color --timestamps
 
       - name: Tear down smoke test stack
         if: always()
