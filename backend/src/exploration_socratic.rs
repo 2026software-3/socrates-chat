@@ -16,7 +16,8 @@
 pub mod prompts;
 mod reply_shape;
 pub(crate) use reply_shape::{
-    asked_before, dialogue_policy, first_answer_reminder, last_question, topic_reminder,
+    asked_before, closed_before, dialogue_policy, first_answer_reminder, last_question,
+    topic_reminder,
 };
 
 use prompts::File;

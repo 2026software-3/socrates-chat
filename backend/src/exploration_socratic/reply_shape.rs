@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.2.1";
+const DIALOGUE_VERSION: &str = "G6.2.2";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -49,17 +49,25 @@ pub(crate) fn dialogue_policy(prompts: &Prompts) -> String {
 }
 
 /// 每回合最後再放一次題目：系統提示離學生的回答太遠，實測故事會愈講愈偏。
-/// 題目由教師填寫，當資料放入。
-pub(crate) fn topic_reminder(title: &str, opening_question: Option<&str>) -> String {
+/// 題目由教師填寫，當資料放入。收尾的回覆不出故事也不提問，只放題目。
+pub(crate) fn topic_reminder(title: &str, opening_question: Option<&str>, closing: bool) -> String {
+    let topic = serde_json::json!({ "title": title, "opening_question": opening_question });
+    if closing {
+        return format!("THE TOPIC (data) {topic}");
+    }
     format!(
-        "THE TOPIC (data) {}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it.",
-        serde_json::json!({ "title": title, "opening_question": opening_question })
+        "THE TOPIC (data) {topic}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it."
     )
 }
 
 fn question_in(reply: &str) -> Option<&str> {
     let mut paragraphs = reply.trim().rsplit("\n\n");
     paragraphs.find(|paragraph| paragraph.contains(['？', '?']))
+}
+
+/// AI 已經有一則沒有提問的回覆，也就是總結或收尾過。
+pub(crate) fn closed_before<'a>(mut replies: impl Iterator<Item = &'a str>) -> bool {
+    replies.any(|reply| question_in(reply).is_none())
 }
 
 /// AI 最近問的那一題（只取問題那一段）。
@@ -148,7 +156,7 @@ mod tests {
 
     #[test]
     fn the_topic_is_repeated_as_data() {
-        let note = super::topic_reminder("自由意志", Some("還要負責嗎？"));
+        let note = super::topic_reminder("自由意志", Some("還要負責嗎？"), false);
         assert!(
             note.contains(r#""opening_question":"還要負責嗎？""#),
             "{note}"

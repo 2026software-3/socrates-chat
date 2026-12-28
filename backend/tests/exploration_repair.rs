@@ -1085,7 +1085,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.2.1");
+    assert_eq!(debug["dialogue_policy"], "G6.2.2");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1709,6 +1709,11 @@ async fn two_turns_without_anything_new_change_the_direction(pool: PgPool) {
         stays("What else?"),
     ];
     let f = guided_fixture(&pool, true, scripts).await;
+    // far from the end, so the closing does not come first
+    sqlx::query("UPDATE exploration_states SET state=jsonb_set(state,'{parameters,bias}','-9')")
+        .execute(&pool)
+        .await
+        .unwrap();
     for text in ["I prefer pulling", "as I said", "the same", "same again"] {
         offers_the_end(&f, text).await;
     }
@@ -1724,4 +1729,51 @@ async fn two_turns_without_anything_new_change_the_direction(pool: PgPool) {
         })
         .collect();
     assert_eq!(hinted, [false, false, false, true]);
+}
+
+fn closes(text: &str) -> Script {
+    let mut b = batch();
+    b["student_added"] = json!("nothing_new");
+    b["wrapup_intent"] = json!("closing");
+    reply(text, b)
+}
+
+/// The last message of every request to the AI: whether it asks to close, and whether it still
+/// asks for a story.
+async fn closing_requests(f: &Fixture) -> Vec<(bool, bool)> {
+    let requests = f.ai.requests.lock().unwrap();
+    requests
+        .iter()
+        .map(|r| {
+            let last = &r.messages.last().unwrap().content;
+            (last.contains("CLOSE NOW"), last.contains("Whatever story"))
+        })
+        .collect()
+}
+
+async fn talk_past_the_end(pool: &PgPool, on: bool) -> Vec<(bool, bool)> {
+    let scripts = vec![
+        reply("Why?", first()),
+        closes("You began with pulling. You can stop or write on."),
+        asks("What about later?", batch(), "nothing_new"),
+        asks("And then?", batch(), "nothing_new"),
+    ];
+    let f = guided_fixture(pool, on, scripts).await;
+    for text in ["I prefer pulling", "as I said", "let us go on", "more"] {
+        offers_the_end(&f, text).await;
+    }
+    closing_requests(&f).await
+}
+
+#[sqlx::test]
+async fn a_discussion_that_can_end_is_summed_up_once(pool: PgPool) {
+    assert_eq!(
+        talk_past_the_end(&pool, true).await,
+        [(false, true), (true, false), (false, true), (false, true)]
+    );
+}
+
+#[sqlx::test]
+async fn without_the_setting_nothing_is_summed_up(pool: PgPool) {
+    assert_eq!(talk_past_the_end(&pool, false).await, [(false, true); 4]);
 }

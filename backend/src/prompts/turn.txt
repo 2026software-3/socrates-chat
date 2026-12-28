@@ -18,6 +18,14 @@ Leave the repeated issue. Explore a different unresolved reason or tradeoff.
 OPEN POINT (data, recorded automatically and possibly outdated): {{open_point}}
 These are the student's own earlier words on something that may still be unsettled. If it fits their latest message, go back to it instead of making up a new case. Ignore it if they have since answered it, corrected you about it or moved on.
 [[/open_point]]
+[[closing]]
+CLOSE NOW. The server finds this discussion developed enough to pause, so this reply closes it instead of asking anything. Only if the student's latest message shows they did not understand, asks you something or contradicts an answer they gave earlier, deal with that by the list above instead.
+- First respond to their latest message itself in a few words. If it voices a doubt, name it as worth thinking about further without answering it.
+- Then put the view they began with next to where they are now, each in their own short words. If one fact in a story made the difference, name that fact. If two of their views still pull against each other, say so plainly and do not settle it. If nothing changed, say that it held.
+- Then go back to the opening question in one sentence: say what is still open there, without answering it.
+- Last, say that they can press {{button}}, or simply write on if they want to continue.
+Three to five short plain sentences in all. No question, no story, no praise. Say only what the student actually said: a bare yes or no counts for the case it answered and is never a general rule of theirs. Add no reason, conclusion or certainty of your own. If they mostly said it depends or were unsure, say exactly that. Use question_type wrap_up, wrapup_intent closing, next_question null, current_topic_status clarified.
+[[/closing]]
 [[delayed]]
 LEDGER_DELAYED. Recording unavailable. Do not guess references. Mark context_incomplete=true.
 [[/delayed]]

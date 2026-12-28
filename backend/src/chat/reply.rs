@@ -626,13 +626,12 @@ async fn generate(
                     &conv.title,
                     &conv.language,
                 );
-                repair_mode.adjust(
-                    &mut parts,
-                    context,
-                    &conv.title,
-                    &conv.language,
-                    guidance::enabled(&state.config.exploration_parameters, &context.registry),
+                let hints = guidance::hints(
+                    &state.config.exploration_parameters,
+                    &context.registry,
+                    crate::exploration_socratic::closed_before(ai_replies(&history)),
                 );
+                repair_mode.adjust(&mut parts, context, &conv.title, &conv.language, hints);
                 req.system = parts.system;
                 if let Some(guard) = crate::exploration_store::loop_guard(context) {
                     req.system.push_str(&guard);
@@ -660,7 +659,10 @@ async fn generate(
                         repair_mode,
                         crate::exploration_store::repair::Mode::Original
                     );
-                    let asked = managed
+                    // 帳本還沒更新完（Delayed）時不收尾
+                    let closing = hints == guidance::Hints::Close
+                        && matches!(repair_mode, crate::exploration_store::repair::Mode::Current);
+                    let asked = (managed && !closing)
                         .then(|| crate::exploration_socratic::asked_before(ai_replies(&history)))
                         .flatten();
                     let turn_state = if let Some(asked) = asked {
@@ -674,8 +676,11 @@ async fn generate(
                     };
                     let turn_state = if managed {
                         let opening = crate::chat::opening::pick(conv.id, &conv.guiding_questions);
-                        let topic =
-                            crate::exploration_socratic::topic_reminder(&conv.title, opening);
+                        let topic = crate::exploration_socratic::topic_reminder(
+                            &conv.title,
+                            opening,
+                            closing,
+                        );
                         format!("{turn_state}\n\n{topic}")
                     } else {
                         turn_state

@@ -71,7 +71,7 @@ const SPECS: [Spec; 6] = [
         name: "turn",
         built_in: include_str!("../prompts/turn.txt"),
         fields: &["button", "open_point"],
-        blocks: &["ready", "circling", "open_point", "delayed"],
+        blocks: &["ready", "circling", "open_point", "closing", "delayed"],
     },
     Spec {
         file: File::FirstAnswer,

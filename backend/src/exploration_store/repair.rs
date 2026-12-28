@@ -8,6 +8,7 @@ mod patch;
 mod policy;
 #[cfg(test)]
 mod replay;
+use self::guidance::Hints;
 use super::{Context, LOCAL_PROMPT_VERSION, LocalPrompt};
 use crate::exploration_socratic::prompts::Prompts;
 use crate::{
@@ -356,14 +357,13 @@ impl Mode {
         schema
     }
 
-    /// `guided`: the scoring may point the model in a direction (`guidance::enabled`).
     pub(crate) fn adjust(
         &self,
         parts: &mut LocalPrompt,
         c: &Context,
         title: &str,
         language: &str,
-        guided: bool,
+        hints: Hints,
     ) {
         if matches!(self, Self::Original) {
             return;
@@ -373,15 +373,19 @@ impl Mode {
         let mut shown = Vec::new();
         if delayed {
             shown.push("delayed");
+        } else if hints == Hints::Close {
+            shown.push("closing");
         } else {
             if c.registry.candidate != Candidate::Exploring {
                 shown.push("ready");
             }
-            if c.registry.circling_line().is_some() || (guided && guidance::stalled(&c.registry)) {
+            if c.registry.circling_line().is_some()
+                || (hints == Hints::On && guidance::stalled(&c.registry))
+            {
                 shown.push("circling");
             }
         }
-        let point = (guided && !delayed)
+        let point = (hints == Hints::On && !delayed)
             .then(|| guidance::open_point(&c.registry))
             .flatten();
         if point.is_some() {
@@ -995,7 +999,7 @@ mod tests {
                 system: "OLD".into(),
                 turn_state: Some("OLD".into()),
             };
-            Mode::Current.adjust(&mut parts, &c, "Topic", "en", true);
+            Mode::Current.adjust(&mut parts, &c, "Topic", "en", Hints::On);
             let note = parts.turn_state.unwrap();
             assert!(note.contains("engagement end"));
             assert_eq!(note.contains("The score is advisory"), ready);
@@ -1011,7 +1015,7 @@ mod tests {
                 system: String::new(),
                 turn_state: None,
             };
-            Mode::Delayed.adjust(&mut delayed, &c, "Topic", "en", true);
+            Mode::Delayed.adjust(&mut delayed, &c, "Topic", "en", Hints::On);
             let delayed_note = delayed.turn_state.unwrap();
             assert!(delayed_note.contains("THIS TURN (R3.9.2)"));
             assert!(delayed_note.contains("LEDGER_DELAYED"));

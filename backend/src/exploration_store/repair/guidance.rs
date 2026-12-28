@@ -16,6 +16,27 @@ pub(crate) fn enabled(config: &Parameters, registry: &Registry) -> bool {
     config.guidance && registry.parameters.guidance
 }
 
+/// What the scoring says about the reply that is about to be written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hints {
+    Off,
+    On,
+    /// The discussion can end and the model has not summed it up yet.
+    Close,
+}
+
+/// `closed`: an earlier reply already closed. Whoever writes on afterwards wants to continue, so
+/// the discussion is closed once and never again on every turn.
+pub(crate) fn hints(config: &Parameters, r: &Registry, closed: bool) -> Hints {
+    if !enabled(config, r) {
+        Hints::Off
+    } else if can_end(r) && !closed {
+        Hints::Close
+    } else {
+        Hints::On
+    }
+}
+
 pub(crate) fn stalled(r: &Registry) -> bool {
     r.local_no_progress >= STALLED_TURNS
 }
@@ -136,12 +157,12 @@ mod tests {
             previous_question_heard: true,
             prompts: crate::exploration_socratic::prompts::Prompts::built_in(),
         };
-        for guided in [false, true] {
+        for (hints, guided) in [(Hints::Off, false), (Hints::On, true)] {
             let mut parts = crate::exploration_store::LocalPrompt {
                 system: String::new(),
                 turn_state: None,
             };
-            super::super::Mode::Current.adjust(&mut parts, &c, "題目", "zh-TW", guided);
+            super::super::Mode::Current.adjust(&mut parts, &c, "題目", "zh-TW", hints);
             let note = parts.turn_state.unwrap();
             assert_eq!(note.contains("OPEN POINT"), guided);
             assert!(!note.contains("{{"));
@@ -181,6 +202,20 @@ mod tests {
         assert!(open_point(&r).is_some());
         r.branches[0].status = "retracted".into();
         assert_eq!(open_point(&r), None);
+    }
+
+    #[test]
+    fn the_discussion_is_closed_once() {
+        let on = Parameters {
+            guidance: true,
+            ..Default::default()
+        };
+        let mut r = Registry::new(on.clone()).unwrap();
+        assert_eq!(hints(&on, &r, false), Hints::On);
+        r.candidate = Candidate::ConvergeReady;
+        assert_eq!(hints(&on, &r, false), Hints::Close);
+        assert_eq!(hints(&on, &r, true), Hints::On);
+        assert_eq!(hints(&Parameters::default(), &r, false), Hints::Off);
     }
 
     #[test]
