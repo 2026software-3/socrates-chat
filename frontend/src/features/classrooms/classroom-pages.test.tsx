@@ -579,6 +579,27 @@ describe('activity claim distribution', () => {
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['第二題', '第一題'])
   })
 
+  it('groups student summaries by topic in the order of the distribution when an activity has several topics', async () => {
+    mockApi({ ...dashboard, activities: [{ activity_id: ACT, title: '第一週討論', completed: 3, topics: [
+      { topic_id: 't1', title: '第一題', completed: 2, students_participating: 2, students_without_position: 0, claims: [group('甲', 2)], ungrouped: 0 },
+      { topic_id: 't2', title: '第二題', completed: 1, students_participating: 1, students_without_position: 0, claims: [group('乙', 1)], ungrouped: 0 },
+    ] }] })
+    const row = (id: string, topic: string, title: string, name: string) =>
+      ({ ...summary, conversation_id: id, topic_id: topic, title, student_name: name })
+    server.use(http.get('/api/summaries', () => pageOf([
+      row('c1', 't2', '第二題', '學生甲'),
+      row('c2', 't1', '第一題', '學生乙'),
+      row('c3', 't2', '第二題', '學生丙'),
+    ])))
+    renderAt(path)
+    const first = await screen.findByRole('region', { name: '學生總結：第一題' })
+    const second = screen.getByRole('region', { name: '學生總結：第二題' })
+    expect(within(first).getAllByRole('link', { name: /^學生[甲乙丙]$/ }).map((link) => link.textContent)).toEqual(['學生乙'])
+    expect(within(second).getAllByRole('link', { name: /^學生[甲乙丙]$/ }).map((link) => link.textContent)).toEqual(['學生甲', '學生丙'])
+    await screen.findAllByTestId('claim-group')
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('confirms and regroups only the selected topic when several topics have claims', async () => {
     let body: unknown
     mockApi({ ...dashboard, activities: [{ activity_id: ACT, title: '第一週討論', completed: 2, topics: [

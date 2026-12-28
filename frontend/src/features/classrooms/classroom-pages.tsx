@@ -255,6 +255,7 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
   )
   const activity = [...(active.data?.items ?? []), ...(archived.data?.items ?? [])].find((a) => a.id === activityId)
   const distribution = dashboard.data?.activities.find((a) => a.activity_id === activityId)
+  const summaryGroups = groupByTopic(summaries.items ?? [], distribution?.topics.map((topic) => topic.topic_id) ?? [])
   // 從論點分布頁籤的「查看主張與理由」進來時帶 #topic-<id>：資料到了再捲到那一題
   const { hash } = useLocation()
   useEffect(() => {
@@ -314,16 +315,48 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
         {summaries.error ? <ErrorBlock error={summaries.error} onRetry={summaries.reload} /> : null}
         {summaries.items && summaries.items.length === 0 ? <EmptyBlock>{t('teacher.summaries.empty')}</EmptyBlock> : null}
         {summaries.items && summaries.items.length > 0 ? (
-          <ul className="space-y-3">
-            {summaries.items.map((r) => (
-              <SummaryCard key={r.conversation_id} row={r} />
-            ))}
-          </ul>
+          summaryGroups.length > 1 ? (
+            <div className="space-y-6">
+              {summaryGroups.map(({ id, title: topicTitle, rows }) => {
+                const heading = topicTitles.get(id) ?? topicTitle
+                return (
+                  <section key={id} aria-label={t('classrooms.studentSummariesOf', { title: heading })} className="space-y-3">
+                    <h3 className="type-h3 wrap-anywhere text-ink">{heading}</h3>
+                    <SummaryList rows={rows} />
+                  </section>
+                )
+              })}
+            </div>
+          ) : <SummaryList rows={summaries.items} />
         ) : null}
         <LoadMore hasMore={summaries.hasMore} loading={summaries.loadingMore} error={summaries.moreError} onLoadMore={summaries.loadMore} />
       </section>
     </Page>
   )
+}
+
+function SummaryList({ rows }: { rows: TeacherSummary[] }) {
+  return (
+    <ul className="space-y-3">
+      {rows.map((row) => <SummaryCard key={row.conversation_id} row={row} />)}
+    </ul>
+  )
+}
+
+/** 一個活動有多題時，同一題的總結放在一起，順序與上方的論點分布相同（S-04.7）。 */
+function groupByTopic(rows: TeacherSummary[], topicOrder: string[]) {
+  const groups = new Map<string, { id: string; title: string; rows: TeacherSummary[] }>()
+  for (const row of rows) {
+    const id = row.topic_id ?? row.title
+    const group = groups.get(id)
+    if (group) group.rows.push(row)
+    else groups.set(id, { id, title: row.title, rows: [row] })
+  }
+  const rank = (id: string) => {
+    const index = topicOrder.indexOf(id)
+    return index < 0 ? topicOrder.length : index
+  }
+  return [...groups.values()].sort((a, b) => rank(a.id) - rank(b.id))
 }
 
 export function ClassroomStudentPage() {
