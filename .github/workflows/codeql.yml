@@ -1,0 +1,67 @@
+name: CodeQL
+
+# 程式碼的靜態分析。PR 只掃有改到的語言；main 與每週排程掃全部，新的規則才會套用到沒改過的程式。
+# 不在 CI Gate；說明見 docs/ops/verification.md。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "41 20 * * 6" # 台北時間週日 04:41
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一個 PR 只留最新一次；main 的每個 commit 都掃完，PR 才有基準可以比較
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python, rust]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # PR 的合併 commit 與它的 base，用來比對改動
+          persist-credentials: false
+      - name: Decide whether to scan
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          LANGUAGE: ${{ matrix.language }}
+        run: |
+          scan=true
+          if [ "$EVENT_NAME" = pull_request ]; then
+            scan=$(.github/scripts/codeql-scan-needed.sh "$LANGUAGE")
+          fi
+          echo "$LANGUAGE: scan=$scan"
+          echo "scan=$scan" >> "$GITHUB_OUTPUT"
+      - uses: github/codeql-action/init@v4
+        if: steps.changes.outputs.scan == 'true'
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v4
+        if: steps.changes.outputs.scan == 'true'
+        with:
+          category: /language:${{ matrix.language }}
+      # PR 少了 main 有的語言時，GitHub 會回報找不到設定而無法比較，所以沒掃的語言上傳空結果
+      - name: Upload an empty result for the skipped language
+        if: steps.changes.outputs.scan == 'false'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: .github/codeql/empty.sarif
+          category: /language:${{ matrix.language }}

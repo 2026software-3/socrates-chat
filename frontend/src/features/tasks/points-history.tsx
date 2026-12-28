@@ -4,9 +4,9 @@ import { cn } from 'cn'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
-import { errorText, useI18n, type MessageKey } from '@/i18n'
-import type { ApiError } from '@/lib/api'
+import { useI18n, type MessageKey } from '@/i18n'
 import { useFetch, usePagedFetch, type FetchState } from '@/lib/use-fetch'
+import { LoadError } from './load-error'
 
 type PointsEntry = {
   created_at: string
@@ -36,17 +36,6 @@ const DAY_MS = 86_400_000
 const timeZone = 'Asia/Taipei'
 const isoDay = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
 const noon = (date: string) => new Date(`${date}T12:00:00+08:00`)
-
-function LoadError({ error, loading, onRetry }: { error: ApiError; loading: boolean; onRetry: () => void }) {
-  const { t } = useI18n()
-  return (
-    <Alert kind="error">
-      <span>{errorText(t, error)}</span>
-      {error.requestId && <span>{t('common.requestId', { id: error.requestId })}</span>}
-      <Button variant="link" onClick={onRetry} disabled={loading}>{t('common.retry')}</Button>
-    </Alert>
-  )
-}
 
 function WeekChart() {
   const { t, lang } = useI18n()

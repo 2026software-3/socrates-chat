@@ -50,6 +50,27 @@ describe('TranscriptPage', () => {
     expect(screen.getByText(`結束於 ${formatDate(transcript().ended_at, 'zh-TW')}`)).toBeVisible()
   })
 
+  it('keeps speaker labels outside the shared message surface and preserves paragraph breaks', async () => {
+    const data = transcript()
+    const content = '我同意。\n\n但為什麼？'
+    data.messages[0]!.content = content
+    setup(data)
+    const list = await screen.findByRole('list', { name: '對話原文' })
+    const items = within(list).getAllByRole('listitem')
+    for (const [index, name, speaker] of [[0, '王小明', 'student'], [1, '蘇格拉底', 'socrates']] as const) {
+      const item = items[index]!
+      const body = within(item).getByText(data.messages[index]!.content, { normalizer: text => text })
+      const surface = body.closest('.vedute-dialogue-text')
+      const bubble = item.querySelector('.vedute-dialogue-bubble')
+      expect(bubble).toHaveAttribute('data-speaker', speaker)
+      expect(bubble).toHaveClass('text-left')
+      expect(surface).toContainElement(body)
+      expect(surface).not.toContainElement(within(item).getByText(name))
+      expect(body).toHaveClass('whitespace-pre-wrap')
+      expect(body.textContent).toBe(data.messages[index]!.content)
+    }
+  })
+
   it('is read-only: no message box or mutation controls', async () => {
     setup()
     await screen.findByRole('heading', { name: /電車難題/ })

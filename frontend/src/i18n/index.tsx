@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { companionFigureMessages } from '@/components/vedute/companion/messages'
+import { entryMessages } from '@/components/vedute/entry/messages'
 import { accountMessages } from '@/features/account/messages'
 import { announcementsMessages } from '@/features/announcements/messages'
 import { notificationMessages } from '@/features/notifications/messages'
@@ -26,6 +27,7 @@ const bundles = [
   studentMessages,
   companionMessages,
   companionFigureMessages,
+  entryMessages,
   taskMessages,
   purchaseMessages,
   chatMessages,

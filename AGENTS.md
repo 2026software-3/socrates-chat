@@ -100,7 +100,7 @@ commit 前跑 fmt、clippy 與改到部分的測試（例如 `cargo test --test 
 
 前端改動（`frontend/`）在上述流程之外，再遵守以下規則。工具安裝、Figma MCP 與指令範本見 [`docs/guides/agent-setup.md`](docs/guides/agent-setup.md)。
 
-- **設計依據分工**（[`DESIGN.md`](DESIGN.md)「設計依據分工」）：版面、文字樣式、元件與狀態、各頁內容、RWD 看 `DESIGN.md`＋Figma（文字規則以 DESIGN.md 為準，畫面以 Figma 為準）；動畫與材質看 HTML 原型（[入口](prototypes/b-roman-forum/vedute.html)、[內頁](prototypes/c-interior/index.html)），數值直接從原型取。載入狀態一律用 skeleton，AI 回覆用思考中閃光＋逐字產出。幾份之間不一致時先照上述分工選一份實作，在 PR 標「待設計確認」並列出差異，由設計負責人定案。
+- **設計依據分工**（[`DESIGN.md`](DESIGN.md)「設計依據分工」）：版面、文字樣式、元件與狀態、各頁內容、RWD 看 `DESIGN.md`＋Figma（文字規則以 DESIGN.md 為準，畫面以 Figma 為準）；動畫與材質看 HTML 原型（[入口](prototypes/e-entry/11-agora/index.html)、[內頁](prototypes/c-interior/index.html)），數值直接從原型取。載入狀態一律用 skeleton，AI 回覆用思考中閃光＋逐字產出。幾份之間不一致時先照上述分工選一份實作，在 PR 標「待設計確認」並列出差異，由設計負責人定案。
 - **Figma**：檔案 `zW14xVQcXF8S5rQuD6YzDM`，用 Figma MCP 讀指定節點與變數，不要看截圖猜樣式。路由、功能目錄、測試與節點的對照見 [`docs/design/figma-map.md`](docs/design/figma-map.md)（由 `scripts/figma-map/` 產生，不要手改）。
 - **只用 token 與 Vedute 元件**：顏色、字級、間距只用 `frontend/src/styles/tokens.css` 的 token 與 `type-*` 文字樣式；功能頁只用 `src/components/vedute/` 的元件。不寫原始色碼、任意值（如 `text-[13px]`、`bg-[#...]`），不手改 `src/components/ui/`（shadcn 產生的程式碼）。這些規則由 `npm run lint` 裡的設計 lint（`frontend/scripts/design-lint.ts`）檢查，照錯誤訊息的寫法修正；`design-lint-allowlist.json` 只能縮小，不要加條目。
 - **驗收清單**（PR 範本有對應勾選）：

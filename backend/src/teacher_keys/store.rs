@@ -125,7 +125,7 @@ impl fmt::Debug for UsableKey {
 
 #[derive(Debug)]
 pub enum AddError {
-    /// 這把 key 已被綁定（不論哪位教師、哪個供應商）。
+    /// 這把 key 已被系統或某位教師綁定（不論哪個供應商）。
     Duplicate,
     Db(sqlx::Error),
 }
@@ -133,7 +133,11 @@ pub enum AddError {
 impl From<sqlx::Error> for AddError {
     fn from(e: sqlx::Error) -> Self {
         if e.as_database_error().is_some_and(|d| {
-            d.is_unique_violation() && d.constraint() == Some("teacher_api_keys_fingerprint_key")
+            d.is_unique_violation()
+                && matches!(
+                    d.constraint(),
+                    Some("teacher_api_keys_fingerprint_key" | "system_api_keys_fingerprint_key")
+                )
         }) {
             Self::Duplicate
         } else {

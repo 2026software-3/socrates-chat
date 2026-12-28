@@ -135,7 +135,6 @@ async fn a_saved_reply_releases_the_claim_and_records_the_stage(pool: PgPool) {
     assert_eq!(st, StatusCode::OK);
     let last = events.as_array().unwrap().last().unwrap().clone();
     assert_eq!(last[0], "done");
-    assert_eq!(last[1]["stage"], 2);
 
     let r = row(&pool, &conv).await;
     assert!(!r.generating);

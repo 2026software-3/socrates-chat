@@ -198,6 +198,7 @@ fn clean_kind(raw: &str) -> Result<Kind, ApiError> {
     ))
 }
 
+/// 回傳解析後的寫法（scheme 與主機小寫、一定有 `//`），存進資料庫的就是檢查過的網址。
 fn clean_url(raw: &str) -> Result<String, ApiError> {
     let url = raw.trim();
     let parsed = Url::parse(url)
@@ -217,7 +218,7 @@ fn clean_url(raw: &str) -> Result<String, ApiError> {
             "節點網址必須是內網位址或內部主機名稱",
         ));
     }
-    Ok(url.to_string())
+    Ok(parsed.into())
 }
 
 /// 語音節點（session）的明文 `http://` 只限本機與 tailnet 位址。

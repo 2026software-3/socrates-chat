@@ -6,20 +6,17 @@ import { Layout } from '@/app/layout'
 import { makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-vi.mock('@/lib/open-screens', () => ({
-  openScreens: { achievements: true, pointsHistory: true, companion: true },
-}))
-
-it('switches between tasks, the achievement preview and the points history without reloading the balance', async () => {
+it('switches between tasks, the achievements and the points history without reloading the balance', async () => {
   mockMe(makeMe({ student: true }))
   const getBalance = vi.fn(() => HttpResponse.json({ balance: 0 }))
-  server.use(http.get('/api/tasks', () => HttpResponse.json([])), http.get('/api/points', getBalance))
+  server.use(http.get('/api/tasks', () => HttpResponse.json([])), http.get('/api/achievements', () => HttpResponse.json([])),
+    http.get('/api/points', getBalance))
   renderApp(null, { route: '/tasks' })
 
   const user = userEvent.setup()
   await user.click(await screen.findByRole('tab', { name: '成就' }))
   expect(screen.getByRole('heading', { name: '成就圖鑑' })).toBeInTheDocument()
-  expect(screen.getByText('目前無法顯示個人成就。')).toBeInTheDocument()
+  expect(await screen.findByText('目前沒有成就。')).toBeInTheDocument()
   await user.click(screen.getByRole('tab', { name: '紀錄' }))
   const history = screen.getByRole('tabpanel')
   expect(within(history).getByText('0')).toBeInTheDocument()

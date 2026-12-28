@@ -39,12 +39,71 @@ use crate::{
 
 pub const MASKED: &str = "message";
 
+#[derive(Serialize, FromRow, utoipa::ToSchema)]
+pub(crate) struct TeacherInsights {
+    conversation_id: Uuid,
+    /// missing、pending、failed 或 ready。只有 ready 有總結內容。
+    status: String,
+    /// 學生的主要立場
+    stance: Option<String>,
+    /// 支持立場的核心理由
+    reasons: Option<String>,
+    /// 最終主張，舊總結可能沒有
+    claim: Option<String>,
+}
+
+/// 教師只讀自己教室的已結束活動對話。總結與原文分開讀取，互不影響。
+#[utoipa::path(
+    get,
+    path = "/api/summaries/{id}/insights",
+    tag = "summaries",
+    summary = "讀取單場已結束活動對話的立場、理由與主張",
+    params(("id" = Uuid, Path, description = "對話 ID")),
+    responses(
+        (status = 200, description = "已保存的總結，管理者的敏感欄位以 message 遮蔽", body = TeacherInsights),
+        crate::error::CommonErrors
+    )
+)]
+pub(crate) async fn teacher_insights(
+    RequireTeacher(cu): RequireTeacher,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<impl axum::response::IntoResponse, ApiError> {
+    // 只取教師總結列表已有的欄位。管理者（含兼任教師）在資料庫端即遮蔽。
+    let summary: TeacherInsights = sqlx::query_as(
+        "SELECT c.id AS conversation_id, COALESCE(s.status, 'missing') AS status,
+                CASE WHEN s.status IS DISTINCT FROM 'ready' THEN NULL
+                     WHEN $2 THEN $4 ELSE s.stance END AS stance,
+                CASE WHEN s.status IS DISTINCT FROM 'ready' THEN NULL
+                     WHEN $2 THEN $4 ELSE s.reasons END AS reasons,
+                CASE WHEN s.status IS DISTINCT FROM 'ready' THEN NULL
+                     WHEN $2 THEN $4 ELSE s.claim END AS claim
+         FROM conversations c
+         JOIN classrooms cl ON cl.id = c.classroom_id AND ($2 OR cl.created_by = $3)
+         LEFT JOIN summaries s ON s.conversation_id = c.id
+         WHERE c.id = $1 AND c.activity_id IS NOT NULL
+           AND c.status = 'ended' AND c.ended_at IS NOT NULL",
+    )
+    .bind(id)
+    .bind(cu.roles.admin)
+    .bind(cu.user.id)
+    .bind(MASKED)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(summary),
+    ))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/conversations/{id}/end", post(end))
         .route("/api/conversations/{id}/summary", get(get_summary))
         .route("/api/conversations/{id}/summary/retry", post(retry))
         .route("/api/summaries", get(list))
+        .route("/api/summaries/{id}/insights", get(teacher_insights))
         .route("/api/summaries/{id}/messages", get(transcript))
         .route("/api/summaries/{id}/translation", post(translate))
 }
@@ -285,13 +344,9 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             .await?
             .rows_affected();
             let mut radar = None;
-            let mut recommend = false;
             if updated > 0 {
                 on_conversation_completed(&mut tx, id, owner).await?;
                 if local_context.is_none() {
-                    recommend =
-                        crate::books::recommendations::claim_after_summary(&mut tx, id, &language)
-                            .await;
                     radar = crate::radar::claim_after_summary_best_effort(
                         &mut tx,
                         id,
@@ -303,9 +358,6 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             tx.commit().await?;
             if updated > 0 {
                 state.summary_translation_wake.notify_one();
-            }
-            if recommend {
-                crate::books::recommendations::spawn(state.clone(), id, 1);
             }
             // 計算在背景進行，失敗不影響總結
             if let Some(claimed) = radar {

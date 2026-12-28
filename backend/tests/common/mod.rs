@@ -95,7 +95,7 @@ pub fn unlimited_api() -> ApiLimits {
 pub fn test_config() -> Config {
     Config {
         exploration_shadow: false,
-        exploration_local_active: false,
+        exploration_dynamic_experiment: false,
         exploration_view_enabled: false,
         exploration_parameters: Default::default(),
         exploration_strategy: None,
