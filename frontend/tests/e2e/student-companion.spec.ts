@@ -134,9 +134,9 @@ test('asks before leaving unsaved changes by any way out and puts focus back', a
     const bar = page.getByRole('navigation', { name: '主要區域' }).getByRole('link', { name: '個人練習' })
     await stay(() => bar.click(), bar)
     const opener = banner.getByRole('button', { name: /目前位置/ })
-    const sheet = page.getByRole('dialog', { name: /Pianta del Foro/i })
+    const sheet = page.getByRole('dialog', { name: '廣場平面圖' })
     await stay(async () => { await opener.click(); await sheet.getByRole('link', { name: '點數與任務' }).click() }, opener)
-    await stay(async () => { await opener.click(); await sheet.locator('[data-building="saturn"]').click() }, opener)
+    await stay(async () => { await opener.click(); await sheet.locator('[data-building="heroes"]').click() }, opener)
   } else {
     const home = banner.getByRole('link', { name: '蘇格拉底・教室' })
     await stay(() => home.click(), home)
@@ -144,11 +144,11 @@ test('asks before leaving unsaved changes by any way out and puts focus back', a
       const opener = page.getByRole('button', { name: '開啟導覽' })
       const drawer = page.getByRole('dialog', { name: '主導覽' })
       await stay(async () => { await opener.click(); await drawer.getByRole('link', { name: '點數與任務' }).click() }, opener)
-      await stay(async () => { await opener.click(); await drawer.locator('[data-building="saturn"]').click() }, opener)
+      await stay(async () => { await opener.click(); await drawer.locator('[data-building="heroes"]').click() }, opener)
     } else {
       const area = page.getByRole('navigation', { name: '主導覽' }).getByRole('link', { name: '點數與任務' })
       await stay(() => area.click(), area)
-      await stay(() => page.locator('aside [data-building="saturn"]').click())
+      await stay(() => page.locator('aside [data-building="heroes"]').click())
     }
   }
 

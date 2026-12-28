@@ -193,7 +193,7 @@ describe('dressing', () => {
       ['the 商店 tab', '/parts', () => screen.getByRole('link', { name: '商店' })],
       ['到商店解鎖更多', '/parts', () => screen.getByRole('link', { name: '到商店解鎖更多' })],
       ['the sidebar', '/tasks', () => nav('主導覽').getByRole('link', { name: /任務/ })],
-      ['the plan', '/tasks', () => document.querySelector('[data-vedute-sidebar] [data-building="saturn"]')!],
+      ['the plan', '/tasks', () => document.querySelector('[data-vedute-sidebar] [data-building="heroes"]')!],
       ['the phone tab bar', '/practice', () => nav('主要區域').getByRole('link', { name: /個人練習/ })],
       ['the header link', '/', () => within(screen.getByRole('banner')).getByRole('link', { name: '蘇格拉底・教室' })],
     ])('asks when leaving by %s', async (_, to, target) => {
@@ -216,7 +216,7 @@ describe('dressing', () => {
       await userEvent.click(screen.getByRole('link', { name: '商店' }))
       await waitFor(() => expect(path()).toBe('/parts'))
       await act(() => router.navigate(-1))
-      await screen.findByRole('region', { name: '古典長袍' })
+      await screen.findByRole('button', { name: '儲存' })
       await press('古典長袍', '卸下')
 
       for (const [delta, to] of [[1, '/parts'], [-1, '/companion']] as const) {
@@ -231,7 +231,7 @@ describe('dressing', () => {
         await waitFor(() => expect(path()).toBe(to))
         if (delta === 1) {
           await act(() => router.navigate(-1))
-          await screen.findByRole('region', { name: '古典長袍' })
+          await screen.findByRole('button', { name: '儲存' })
           await press('古典長袍', '卸下')
         }
       }
