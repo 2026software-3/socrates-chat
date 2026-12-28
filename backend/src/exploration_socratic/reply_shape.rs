@@ -4,7 +4,7 @@
 //! 空一行，最後一個問題。範例裡要避開的：一次問好幾題、把學生的立場說得比他說的多、替他下結論。
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改這裡的規則就要改版本。
-pub(crate) const DIALOGUE_VERSION: &str = "G4.1";
+pub(crate) const DIALOGUE_VERSION: &str = "G4.2";
 
 /// 只知道學生的立場、不知道理由時，先確認想法；做法寫在 `REPLY_SHAPE` 的 SHORT ANSWERS。
 pub(super) const CHECK_THE_THOUGHT: &str =
