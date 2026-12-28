@@ -313,7 +313,7 @@ test('archives, restores and deletes according to the existing classroom rules',
     await expect(page.getByRole('menuitem', { name: label, exact: true })).toHaveAttribute('aria-disabled', 'true')
   }
   await page.keyboard.press('Escape')
-  await expect(draft.getByRole('link', { name: ACTIVITY_TITLES.draft })).toBeVisible()
+  await expect(moreOf(draft)).toBeFocused()
   await choose(page, draft, '刪除')
   const confirmation = page.getByRole('dialog', { name: '永久刪除活動？' })
   await expect(button(confirmation, '永久刪除')).toBeDisabled()
