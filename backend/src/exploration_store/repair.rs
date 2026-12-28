@@ -100,37 +100,59 @@ pub(super) enum Origin {
     Rebuilt,
 }
 
-/// UPDATE or REVISE writes a different claim on an existing line. The live reply is never shown
-/// the claims, so it cannot know what it replaces: the turn is recorded again with the full
-/// ledger. There REVISE may change a claim, and UPDATE, which leaves every earlier event
-/// active, still may not.
+/// The batch would replace or retire something the ledger already holds. The live reply is
+/// never shown the claims, so it cannot know what it takes away: an exception must not end up
+/// as the whole position. The turn is recorded again with the full ledger.
 const CLAIM_CHANGED: &str = "claim_changed_without_view";
+/// A recorded statement is only "可以" or "不行", which means nothing without the question.
+const BARE_PROPOSITION: &str = "proposition_without_content";
 /// The pending debt is resolved, but the only new statements are on lines created this turn.
 /// Either the line or the resolution is wrong, and which one is a question of meaning.
 const ANSWER_ELSEWHERE: &str = "answer_on_another_line";
 /// The reply seems to ask for something without a question mark, and nothing was recorded.
 const UNRECORDED_REQUEST: &str = "unrecorded_request";
 
+/// Every operation is listed, so a new one cannot be added without deciding this. A rebuild
+/// has seen the claims and may change them, but not through UPDATE, which leaves every earlier
+/// event active.
 fn changes_claim_unseen(batch: &Batch, registry: &Registry, origin: Origin) -> bool {
-    batch.branch_operations.iter().any(|op| {
-        let (branch, proposition) = match op {
-            BranchOperation::Update {
-                branch,
-                proposition,
-                ..
-            } => (branch, proposition),
-            BranchOperation::Revise {
-                branch,
-                proposition,
-                ..
-            } if origin != Origin::Rebuilt => (branch, proposition),
-            _ => return false,
-        };
-        registry
+    let rewrites = |branch: &String, proposition: &String| {
+        !registry
             .branches
             .iter()
-            .any(|b| b.id == *branch && key(&b.proposition) != key(proposition))
+            .any(|b| b.id == *branch && key(&b.proposition) == key(proposition))
+    };
+    let unseen = origin != Origin::Rebuilt;
+    batch.branch_operations.iter().any(|op| match op {
+        BranchOperation::Add { supersedes, .. } => unseen && supersedes.is_some(),
+        BranchOperation::Update {
+            branch,
+            proposition,
+            ..
+        } => rewrites(branch, proposition),
+        BranchOperation::Revise {
+            branch,
+            proposition,
+            invalidate_events,
+            ..
+        } => unseen && (!invalidate_events.is_empty() || rewrites(branch, proposition)),
+        BranchOperation::Merge { .. } | BranchOperation::Retract { .. } => unseen,
     })
+}
+
+fn has_bare_proposition(batch: &Batch) -> bool {
+    let lines = batch.branch_operations.iter().filter_map(|op| match op {
+        BranchOperation::Add { proposition, .. }
+        | BranchOperation::Update { proposition, .. }
+        | BranchOperation::Revise { proposition, .. } => Some(proposition),
+        BranchOperation::Merge { .. } | BranchOperation::Retract { .. } => None,
+    });
+    batch
+        .events
+        .iter()
+        .map(|e| &e.proposition)
+        .chain(lines)
+        .any(|p| normalize::is_bare_answer(p))
 }
 
 fn answers_elsewhere(batch: &Batch, registry: &Registry) -> bool {
@@ -176,6 +198,8 @@ pub(super) fn apply(
     let recoverable = outcome.as_ref().err().is_none_or(|e| retryable(e));
     let reason = if recoverable && changes_claim_unseen(batch, &before, origin) {
         CLAIM_CHANGED
+    } else if recoverable && has_bare_proposition(batch) {
+        BARE_PROPOSITION
     } else if live
         && outcome.as_ref().err() == Some(&"unsupported_debt_resolution")
         && answers_elsewhere(batch, &before)
@@ -265,6 +289,8 @@ pub(super) fn retryable(reason: &str) -> bool {
             | "duplicate_evidence"
             | EARLIER_EVIDENCE
             | CLAIM_CHANGED
+            | BARE_PROPOSITION
+            | "branch_without_student_claim"
             | ANSWER_ELSEWHERE
             | UNRECORDED_REQUEST
     )
@@ -475,6 +501,8 @@ impl Work {
                     | "debt_question_mismatch"
                     | EARLIER_EVIDENCE
                     | CLAIM_CHANGED
+                    | BARE_PROPOSITION
+                    | "branch_without_student_claim"
                     | ANSWER_ELSEWHERE
                     | UNRECORDED_REQUEST
             )
@@ -483,15 +511,6 @@ impl Work {
             return None;
         }
         let b = &self.original_batch.as_ref()?.0;
-        // The claim was written without seeing any line, so naming the right one is not enough.
-        let rewrites = |op: &Value| op["op"] == "UPDATE" || op["op"] == "REVISE";
-        if self.initial_reason == "unknown_branch"
-            && b["branch_operations"]
-                .as_array()
-                .is_some_and(|ops| ops.iter().any(rewrites))
-        {
-            return None;
-        }
         Some(patch::paths(&self.initial_reason, b))
     }
 
@@ -557,6 +576,9 @@ impl Work {
              When the student corrects a line or adds an exception or condition, use REVISE: \
              write the whole claim, what still holds together with the change, and list in \
              invalidate_events every active event of that line that the message takes back. \
+             An exception, a condition or an answer about one case does not end a position: \
+             never use supersedes, RETRACT or MERGE for it. Use those only when the student \
+             says the earlier position no longer holds. \
              UPDATE must keep the claim of the line word for word. \
              Never use the same evidence for two events. \
              Follow the recording rules below for the already delivered reply.\n{}\nSchema: {}",

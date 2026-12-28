@@ -754,7 +754,7 @@ async fn keeps_the_evidence(pool: PgPool, repair: Script) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(debug["ledger_version"], "R3.12");
+    assert_eq!(debug["ledger_version"], "R3.13");
     assert_eq!(debug["repair_method"], "question_unconfirmed");
     assert_eq!(f.ai.request_count(), 2);
 }
@@ -957,7 +957,7 @@ async fn taking_back_an_unknown_event_is_recorded_again(pool: PgPool) {
         exception("REVISE", "Prefer pulling", json!(["E1"])),
     )
     .await;
-    assert_eq!(first_reason(&pool).await, "unknown_event");
+    assert_eq!(first_reason(&pool).await, "claim_changed_without_view");
     assert!(f.tick().await);
     let r = snapshot(&pool, &f.id).await;
     assert_eq!((r.revision, r.rejected_turns), (2, 0));
@@ -982,12 +982,14 @@ async fn a_short_answer_with_a_borrowed_negation_is_recorded_again(pool: PgPool)
     let ask = "If not reporting hurts them, would you report?";
     let mut b = first();
     b["next_question"]["text"] = json!(ask);
+    let mut meaning = rebuilt("yes");
+    meaning["events"][0]["proposition"] = json!("Would report even if it hurts");
     let f = Fixture::new(
         pool.clone(),
         vec![
             reply(ask, b),
             reply("I see.", rebuilt("yes not reporting")),
-            Script::Reply(vec![fixed(rebuilt("yes"))]),
+            Script::Reply(vec![fixed(meaning)]),
         ],
     )
     .await;
@@ -997,7 +999,7 @@ async fn a_short_answer_with_a_borrowed_negation_is_recorded_again(pool: PgPool)
     assert!(f.tick().await);
     assert_eq!(
         facts(&snapshot(&pool, &f.id).await),
-        ["Prefer pulling", "yes"]
+        ["Prefer pulling", "Would report even if it hurts"]
     );
 }
 
@@ -1094,7 +1096,7 @@ async fn a_field_patch_may_not_overwrite_the_claim(pool: PgPool) {
     unknown["branch_operations"][0]["branch"] = json!("B9");
     let whole = "Prefer pulling, except by accident";
     let f = adds_an_exception(&pool, unknown, exception("REVISE", whole, json!(["E1"]))).await;
-    assert_eq!(first_reason(&pool).await, "unknown_branch");
+    assert_eq!(first_reason(&pool).await, "claim_changed_without_view");
     assert!(f.tick().await);
     let r = snapshot(&pool, &f.id).await;
     assert_eq!((r.revision, r.rejected_turns), (2, 0));
@@ -1112,7 +1114,7 @@ async fn an_unknown_event_is_rebuilt_even_next_to_a_supporting_event(pool: PgPoo
     live["debt_operations"] = json!([{"op":"RESOLVE","debt":"D1","evidence":"accidents are fine",
         "supporting_event":"event:0","resolution_reason":"a reason"}]);
     let f = adds_an_exception(&pool, live, rebuilt("accidents are fine")).await;
-    assert_eq!(first_reason(&pool).await, "unknown_event");
+    assert_eq!(first_reason(&pool).await, "claim_changed_without_view");
     assert!(f.tick().await);
     let r = snapshot(&pool, &f.id).await;
     assert_eq!((r.revision, r.rejected_turns), (2, 0));
@@ -1273,4 +1275,83 @@ async fn questions_already_asked_are_listed_for_the_next_turn(pool: PgPool) {
     assert!(!last(0).contains("ALREADY ASKED"));
     assert!(last(1).contains("ALREADY ASKED"));
     assert!(last(1).contains(r#"["Why?"]"#));
+}
+
+#[sqlx::test]
+async fn an_exception_does_not_supersede_the_claim_unseen(pool: PgPool) {
+    let mut replaces = rebuilt("accidents are fine");
+    replaces["events"][0]["branch"] = json!("NEW1");
+    replaces["events"][0]["kind"] = json!("CORE_CLAIM");
+    replaces["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
+    replaces["branch_operations"] = json!([{"op":"ADD","reference":"NEW1","proposition":"Accidents are fine",
+        "label":"Exception","evidence":"accidents are fine","supersedes":"B1"}]);
+    let whole = "Prefer pulling, except by accident";
+    let f = adds_an_exception(&pool, replaces, exception("REVISE", whole, json!([]))).await;
+    assert_eq!(first_reason(&pool).await, "claim_changed_without_view");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(r.branches.len(), 1);
+    assert_eq!(r.branches[0].status, "active");
+    assert_eq!(r.branches[0].proposition, whole);
+}
+
+#[sqlx::test]
+async fn a_line_without_a_claim_is_recorded_again(pool: PgPool) {
+    let mut b = first();
+    b["branch_operations"].as_array_mut().unwrap().push(
+        json!({"op":"ADD","reference":"b","proposition":"Pulling is kind","label":"Reason","evidence":"pulling"}),
+    );
+    let f = Fixture::new(
+        pool.clone(),
+        vec![reply("Why?", b), Script::Reply(vec![fixed(first())])],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    assert_eq!(first_reason(&pool).await, "branch_without_student_claim");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (1, 0));
+    assert_eq!(facts(&r), ["Prefer pulling"]);
+}
+
+/// The student answers "no" to a question about one case.
+async fn answers_no(pool: &PgPool, live: &str, again: &str) -> Registry {
+    let answer = |proposition: &str| {
+        let mut b = rebuilt("no");
+        b["events"][0]["proposition"] = json!(proposition);
+        b
+    };
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reply("I see.", answer(live)),
+            Script::Reply(vec![fixed(answer(again))]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("no").await;
+    assert_eq!(first_reason(pool).await, "proposition_without_content");
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    snapshot(pool, &f.id).await
+}
+
+#[sqlx::test]
+async fn a_bare_answer_is_recorded_again_with_its_meaning(pool: PgPool) {
+    let r = answers_no(&pool, "no", "Pulling for convenience is wrong").await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(
+        facts(&r),
+        ["Prefer pulling", "Pulling for convenience is wrong"]
+    );
+}
+
+#[sqlx::test]
+async fn a_bare_answer_earns_nothing(pool: PgPool) {
+    let r = answers_no(&pool, "No.", "no").await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 1));
+    assert_eq!(facts(&r), ["Prefer pulling"]);
 }
