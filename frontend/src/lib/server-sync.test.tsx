@@ -104,6 +104,57 @@ describe('server synchronization', () => {
     expect(load).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the last successful data on reload, including a failed reload', async () => {
+    const error = new Error('offline')
+    const load = vi.fn().mockResolvedValueOnce('saved').mockRejectedValueOnce(error)
+    const { result } = renderHook(() => useServerResource('a', load))
+    await advance(0)
+
+    act(() => result.current.reload())
+    expect(result.current).toMatchObject({ loading: true, data: 'saved' })
+    await advance(0)
+    expect(result.current).toMatchObject({ loading: false, data: 'saved', error })
+  })
+
+  it('does not carry data or errors to a different request or a disabled read', async () => {
+    const error = new Error('offline')
+    const load = vi.fn().mockResolvedValueOnce('first').mockRejectedValueOnce(error).mockResolvedValueOnce('third')
+    const { result, rerender } = renderHook(({ key }) => useServerResource(key, load), {
+      initialProps: { key: 'a' as string | null },
+    })
+    await advance(0)
+    expect(result.current.data).toBe('first')
+
+    rerender({ key: 'b' })
+    expect(result.current).toMatchObject({ loading: true, data: undefined, error: undefined })
+    await advance(0)
+    expect(result.current).toMatchObject({ loading: false, data: undefined, error })
+    rerender({ key: 'c' })
+    expect(result.current).toMatchObject({ loading: true, data: undefined, error: undefined })
+    await advance(0)
+    expect(result.current.data).toBe('third')
+
+    rerender({ key: null })
+    expect(result.current).toMatchObject({ loading: false, data: undefined, error: undefined })
+    act(() => result.current.reload())
+    expect(load).toHaveBeenCalledTimes(3)
+  })
+
+  it('retains data across translations of the same conversation only', async () => {
+    const load = vi.fn().mockResolvedValueOnce('original').mockResolvedValueOnce('translated')
+    const { result, rerender } = renderHook(({ path, id }) => useServerResource(path, load, { dataKey: id }), {
+      initialProps: { path: 'c1?language=en', id: 'c1' },
+    })
+    await advance(0)
+    rerender({ path: 'c1?language=es', id: 'c1' })
+    expect(result.current).toMatchObject({ loading: true, data: 'original' })
+    await advance(0)
+    expect(result.current.data).toBe('translated')
+    rerender({ path: 'c2?language=es', id: 'c2' })
+    expect(result.current).toMatchObject({ loading: true, data: undefined })
+    await advance(0)
+  })
+
   it('ignores stale results on key changes, reports errors and reloads empty data', async () => {
     let resolveOld!: (value: string[]) => void
     const error = new Error('offline')

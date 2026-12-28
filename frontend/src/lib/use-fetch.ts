@@ -1,4 +1,4 @@
-import { useServerResource } from '@/lib/use-server-resource'
+import { useServerResource, type ResourceOptions } from '@/lib/use-server-resource'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, isAbortError, isApiError, isInvalidCursor, type ApiError } from '@/lib/api'
 import type { Page } from '@/lib/types'
@@ -13,13 +13,14 @@ export type FetchState<T> = {
 function useAsyncFetch<T>(
   path: string | null,
   load: (path: string, signal: AbortSignal) => Promise<T>,
+  options?: ResourceOptions,
 ): FetchState<T> {
-  const resource = useServerResource(path, load)
+  const resource = useServerResource(path, load, options)
   return { ...resource, error: isApiError(resource.error) ? resource.error : undefined }
 }
 
-export function useFetch<T>(path: string | null): FetchState<T> {
-  return useAsyncFetch<T>(path, api.get)
+export function useFetch<T>(path: string | null, options?: ResourceOptions): FetchState<T> {
+  return useAsyncFetch<T>(path, api.get, options)
 }
 
 export function useTextFetch(path: string | null): FetchState<string> {
