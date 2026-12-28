@@ -30,21 +30,6 @@ pub(super) fn current_request_context() -> RequestContext {
         })
 }
 
-#[cfg(test)]
-pub(crate) fn scope_request<F: Future>(
-    id: Uuid,
-    route: &str,
-    future: F,
-) -> impl Future<Output = F::Output> {
-    CONTEXT.scope(
-        RequestContext {
-            id,
-            route: RouteLabel::Owned(route.to_owned()),
-        },
-        future,
-    )
-}
-
 pub(crate) fn scope_request_label<F: Future>(
     id: Uuid,
     route: RouteLabel,
@@ -60,7 +45,8 @@ pub(crate) fn current_route() -> Option<String> {
 /// Tokio tasks do not inherit task-local state. Capture the initiating request,
 /// W3C trace context, and active tracing span before spawning a background task,
 /// without copying any request body or PII.
-pub(crate) fn inherit_request<F: Future>(future: F) -> impl Future<Output = F::Output> {
+#[doc(hidden)]
+pub fn inherit_request<F: Future>(future: F) -> impl Future<Output = F::Output> {
     // 先放到堆上，避免 `match` 分支內嵌多份 future 而在未最佳化的建置裡撐爆堆疊。
     let future = Box::pin(future);
     let context = CONTEXT.try_with(Clone::clone).ok();

@@ -122,7 +122,7 @@ export function ArgumentTreeCamera({ tree, labelLang, lens, stops, position, onM
   return (
     <div className="-mx-4 flex flex-col border-y border-ink md:mx-0" onKeyDown={onKeyDown}>
       <div ref={view} role="group" aria-label={t('chat.tree.camera')} data-testid="tree-view" onPointerDown={dragToPan}
-        className="relative h-[calc(100svh-19rem)] md:h-[calc(100svh-21rem)] min-h-90 cursor-grab overflow-auto overscroll-contain [scrollbar-width:none] active:cursor-grabbing">
+        className="relative h-[calc(100svh-19rem)] md:h-[calc(100svh-21rem)] min-h-90 cursor-grab overflow-auto overscroll-x-contain [scrollbar-width:none] active:cursor-grabbing">
         <div className="relative" style={{ width: scene.width, height: scene.height }}>
           <OliveTree scene={scene} />
           <ul>

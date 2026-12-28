@@ -130,6 +130,20 @@ test('the camera glides, and gives way when the student moves it', async ({ page
   expect(Math.abs(stopped.at(-1)! - start)).toBeGreaterThan(20)
 })
 
+test('on a phone held sideways, scrolling past the tree reaches the controls around it', async ({ page }) => {
+  await page.setViewportSize({ width: 667, height: 375 })
+  await page.goto('/conversations/dialogue-shift/argument-tree')
+  await expect(card(page, '目前主張不拉桿')).toBeVisible()
+  await view(page).evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await view(page).hover({ position: { x: 5, y: 40 } })
+  await page.mouse.wheel(0, 400)
+  await expect(page.getByRole('button', { name: '看起初的主張' })).toBeInViewport({ ratio: 1 })
+  await view(page).evaluate((element) => { element.scrollTop = 0 })
+  await view(page).hover({ position: { x: 5, y: 200 } })
+  await page.mouse.wheel(0, -600)
+  await expect(page.getByRole('button', { name: '改看清單' })).toBeInViewport({ ratio: 1 })
+})
+
 test('an arrow key takes over from a gliding camera and the chosen thought stays in view', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/conversations/dialogue-shift/argument-tree')

@@ -11,6 +11,8 @@ use serde_json::Value;
 
 use crate::ai::pii::mask;
 
+#[doc(hidden)]
+pub use client::parse_reasoning_effort;
 pub use client::{MainTreeClient, RawCompletion, model_input, parse_response};
 pub use render::render_html;
 pub use validate::{parse_and_build, validate_and_build};

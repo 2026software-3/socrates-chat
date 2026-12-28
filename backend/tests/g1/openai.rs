@@ -771,3 +771,71 @@ async fn stops_trying_fallbacks_once_the_caller_has_dropped_the_stream() {
     tokio::time::sleep(std::time::Duration::from_millis(800)).await;
     assert_eq!(models_seen(&seen), ["primary"]);
 }
+
+#[sqlx::test]
+async fn only_system_openai_keys_rotate_and_fail_over(pool: sqlx::PgPool) {
+    use serde_json::json;
+    use socrates_chat_backend::{ai::book_openai::BookOpenAi, system_ai::key_store, teacher_keys};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = BookOpenAi::synthetic(format!("http://{}/", listener.local_addr().unwrap()));
+    let cipher = BookOpenAi::test_cipher();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    let app = Router::new().route(
+        "/",
+        post(move |headers: HeaderMap| {
+            let mut events = observed.lock().unwrap();
+            let n = match headers["authorization"].to_str().unwrap() {
+                "Bearer first" => 1,
+                "Bearer second" => 2,
+                _ => panic!("unexpected credential"),
+            };
+            events.push(n);
+            let status = if events.len() == 3 {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::OK
+            };
+            async move { (status, Json(json!({"usage":{"total_tokens":8}}))) }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let id = sqlx::query_scalar(
+        "INSERT INTO users(email) VALUES ('key-owner@example.org') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    teacher_keys::store::add(&pool, &cipher, id, "openai", "teacher-only")
+        .await
+        .unwrap();
+    key_store::add(&pool, &cipher, id, "anthropic", "other-provider")
+        .await
+        .unwrap();
+    assert!(client.post(&pool, "model", json!({})).await.is_err());
+    assert!(calls.lock().unwrap().is_empty());
+    for key in ["first", "second"] {
+        key_store::add(&pool, &cipher, id, "openai", key)
+            .await
+            .unwrap();
+    }
+    for _ in 0..4 {
+        client.post(&pool, "model", json!({})).await.unwrap();
+    }
+    assert_eq!(*calls.lock().unwrap(), vec![1, 2, 1, 2, 2]);
+    let usage: (i64, i64, i64) = sqlx::query_as(
+        "SELECT sum(requests)::bigint, sum(input_tokens)::bigint, sum(unreported_requests)::bigint
+         FROM system_ai_usage WHERE provider='openai'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(usage, (5, 32, 1));
+    sqlx::query("DELETE FROM system_api_keys WHERE provider='openai'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(client.post(&pool, "model", json!({})).await.is_err());
+    server.abort();
+}

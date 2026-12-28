@@ -8,3 +8,5 @@ mod relay;
 mod transport;
 
 pub(crate) use relay::run;
+#[doc(hidden)]
+pub use transport::{ConnectError, NodeSocket, connect};
