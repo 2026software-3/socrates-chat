@@ -558,14 +558,14 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
         let reminder = opening::FIRST_ANSWER_REMINDER;
         let last = |i: usize| requests[i].messages.last().unwrap().content.as_str();
         assert!(last(0).starts_with("我覺得不算") && last(0).contains(reminder));
-        // 短回答：引用學生的話、說明想確認想法，舉一個別人這樣回答的理由，再問他自己的；要短、要口語
+        // 短回答又沒有理由：引用學生的話，問他自己的理由，不提示任何理由；已經有理由就直接說故事
         for rule in [
-            "Do not rephrase, explain or complete their answer",
+            "Do not rephrase their answer",
             "after a blank line",
-            "one reason why someone gives this same answer",
-            "cannot be answered with yes, no or 對",
-            "at most about 60 Chinese characters",
-            "no situation or example case",
+            "Suggest no reason, not even one other people give",
+            "do not ask only \"why?\"",
+            "at most about 40 Chinese characters",
+            "If it already gives a reason or a condition, tell a story",
         ] {
             assert!(last(0).contains(rule), "{rule}");
         }
@@ -589,7 +589,7 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
     .await
     .unwrap();
     assert!(
-        versions.iter().all(|v| v.ends_with("+opening-question-v8")),
+        versions.iter().all(|v| v.ends_with("+opening-question-v9")),
         "{versions:?}"
     );
 }

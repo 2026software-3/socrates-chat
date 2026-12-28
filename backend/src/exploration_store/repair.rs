@@ -962,7 +962,7 @@ mod tests {
             assert!(parts.system.contains("Silently predict"));
             assert!(parts.system.contains("a blank line"));
             assert!(parts.system.contains("interpret short replies"));
-            assert!(note.contains("A summary request alone"));
+            assert!(note.contains("They only ask for a summary"));
             assert!(parts.system.contains("both the judgment and the reason"));
             assert!(note.contains("No question, feedback request or final check"));
             let mut delayed = LocalPrompt {

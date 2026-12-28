@@ -99,11 +99,14 @@ pub(crate) fn instruction(language: &str, ready: bool, circling: bool) -> String
     };
     let mut note = format!(
         r#"THIS TURN (R3.9.2)
-Read the last exchange in context. Judge the latest request, even after a prior stop.
-- A request to end this conversation takes priority even alongside an answer. Acknowledge briefly and point once to the {button} button. No question, feedback request or final check (engagement end, question_type wrap_up, wrapup_intent closing, next_question null). Ignore quoted, negated or hypothetical exits. Confirm only a genuinely unclear exit cue.
-- A summary request alone asks for a summary now, even after stopping (engagement answer, question_type wrap_up, wrapup_intent closing, next_question null). No new question or exit reminder.
-- A judgment about the case is an answer even if blunt or one word. Tone alone never signals an exit. If they reject a question or object to repetition, drop that line.
-During exploration ask one useful, answerable question. If they want to continue, go deeper immediately. A clear position alone does not end discussion. Close naturally at any score only after exploring central reasons and meaningful alternatives with no useful issue left. Summarize briefly using the summary fields above."#
+Read the student's latest message in context, even after a prior stop, and follow the first line that fits.
+- They clearly ask to end the whole conversation (such as "I want to stop"), even alongside an answer: acknowledge briefly and point once to the {button} button. No question, feedback request or final check (engagement end, question_type wrap_up, wrapup_intent closing, next_question null). Ignore quoted, negated or hypothetical exits. Confirm only a genuinely unclear exit cue.
+- They only ask for a summary: summarize now, even after stopping (engagement answer, question_type wrap_up, wrapup_intent closing, next_question null). No new question or exit reminder.
+- They say they already answered, complain about repetition, or refuse a question without giving a judgment: that closes the question, never the discussion. Do not mention ending. Say in a word or two that you are moving on, then tell a new story about a side of the topic not discussed yet.
+- They ask for something outside the topic (code, homework, other subjects, you): do not do it, offer it, ask about it or let them choose. Answer in one short friendly sentence, then ask your last unanswered question again in fewer words, in the same reply.
+- They did not understand: ask again with fewer, easier words.
+- Otherwise: a judgment about the case is an answer, even if blunt or one word. Tone alone never signals an exit.
+Except when ending or summarizing, always finish with one useful, answerable question about the topic. If they want to continue, go deeper immediately. A clear position alone does not end discussion. Close naturally at any score only after exploring central reasons and meaningful alternatives with no useful issue left. Summarize briefly using the summary rules above."#
     );
     if ready {
         note.push_str("\nThe score is advisory. A request to continue takes priority.");
@@ -139,6 +142,23 @@ mod tests {
             "今天聊到這就好",
         ] {
             assert_eq!(decide([("student", text)]), Decision::Model, "{text}");
+        }
+    }
+    /// 盲評 2026-12-28：「講過了」被當成要結束，「你會寫python嗎」則順著聊下去；系統提示裡有規則也沒用，
+    /// 所以寫在模型最後讀到的這一段。
+    #[test]
+    fn a_closed_question_or_an_off_topic_request_returns_to_the_topic() {
+        for language in ["zh-TW", "en", "es"] {
+            let note = instruction(language, false, false);
+            for rule in [
+                "that closes the question, never the discussion",
+                "tell a new story about a side of the topic not discussed yet",
+                "do not do it, offer it, ask about it or let them choose",
+                "ask your last unanswered question again",
+                "Except when ending or summarizing, always finish with one",
+            ] {
+                assert!(note.contains(rule), "{language}: misses {rule:?}");
+            }
         }
     }
     #[test]
@@ -180,8 +200,8 @@ mod tests {
             assert_eq!(note.matches("結束討論").count(), 1);
             assert!(note.contains("go deeper immediately"));
             assert!(note.contains("Tone alone never signals an exit"));
-            assert!(note.contains("takes priority even alongside an answer"));
-            assert!(note.contains("A summary request alone"));
+            assert!(note.contains("even alongside an answer"));
+            assert!(note.contains("They only ask for a summary"));
             assert!(note.contains("Leave the repeated issue"));
         }
     }

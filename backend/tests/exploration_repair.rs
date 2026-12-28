@@ -504,7 +504,7 @@ async fn r392_blunt_answer_receives_exploration_prompt(pool: PgPool) {
     f.say("不會，關我屁事").await;
     let requests = f.ai.requests.lock().unwrap();
     let note = &requests[0].messages.last().unwrap().content;
-    assert!(note.contains("A judgment about the case is an answer"));
+    assert!(note.contains("a judgment about the case is an answer"));
     assert!(note.contains("Tone alone never signals an exit"));
 }
 
@@ -1086,7 +1086,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G4.5");
+    assert_eq!(debug["dialogue_policy"], "G6.0");
     assert!(debug["ledger_version"].is_string());
 }
 

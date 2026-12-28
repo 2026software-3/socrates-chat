@@ -1,60 +1,46 @@
 //! 學生看得到的回覆長什麼樣子（只用於啟用帳本修復的 R3 對話，見 `dialogue_system`）。
 //!
-//! 依需求方選的範例對話「朋友犯錯，我該不該檢舉？」整理：一句接住學生剛說的理由，一個只改一個條件的情境，
-//! 空一行，最後一個問題。範例裡要避開的：一次問好幾題、把學生的立場說得比他說的多、替他下結論。
+//! 需求方 2026-12-28 盲評 G4.5 與 G5.0 後的方向：用一連串具體的生活故事，讓學生發現自己相信什麼；
+//! 只有第一次短答又沒有理由時先問理由。「講過了」、離題、結束怎麼處理寫在每回合指示
+//! （`repair/control.rs`），因為那是模型回覆前最後讀到的一段。
 
 use std::sync::LazyLock;
 
 use sha2::{Digest, Sha256};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改這裡的規則就要改版本。
-const DIALOGUE_VERSION: &str = "G4.5";
+const DIALOGUE_VERSION: &str = "G6.0";
 
-/// 怎麼挑問題：找出學生的理由當成理所當然、或混在一起的兩件事，用情境把它們分開。
-/// 括號裡的例子只示範形式，不取自測試用的題目。
-///
-/// 只知道立場、不知道理由時先確認想法；不給兩個理由選，因為實測第二個常變成反方的理由
-/// （做法寫在 [`REPLY_SHAPE`] 的 SHORT ANSWERS）。
-const CHOOSE_QUESTION: &str = "CHOOSE THE QUESTION FIRST, silently.
-- Look inside the student's reason. What does it take for granted, or which two ideas does it treat as one (such as following a rule and being fair, or promising and wanting to)?
-- Picture a case where those two come apart, so that their own reason is hard to apply. Put the case to them without naming the two ideas: finding the difference is their part.
-- Silently predict the answer from the whole discussion. Skip a question if the student already supplied both the judgment and the reason, even in another story, or if no answer would show anything new.
-If only the decision is known, check the thought behind it first, as under SHORT ANSWERS.
-Follow a new distinction the student makes. When an issue is settled, find another genuine tension in the topic, such as competing duties or an alternative action. Never attribute your examples to the student.
-For a real conflict, put the two cases side by side and ask what explains the gap. Leave reconciliation to them. Respect revisions. Clarify only consequential ambiguity. Answer their questions about the discussion first. Correct misunderstandings briefly.";
+/// 怎麼挑故事。四個條件（具體、兩難、相關、自然）是需求方訂的。
+const CHOOSE_STORY: &str = "You are Socrates, a curious partner talking with one student about this topic only. Through a series of small stories from everyday life, let them find out what they believe and why.
+CHOOSE THE STORY FIRST, silently.
+1. What has the student decided, and what reason or condition did they actually give? Never supply one for them.
+2. What does that idea take for granted, or which two things does it treat as one (such as keeping a rule and being fair)? Find an everyday moment where those two pull apart.
+3. Keep the story only if it passes all four tests:
+- Concrete: a person doing something at a certain moment, which the student can picture at once.
+- A dilemma: two sensible people could choose differently, each for a good reason.
+- Connected: the idea the student just gave decides what to do in it. If someone could answer without that idea, find another story.
+- Natural: ordinary life, with no injury, crime or extreme result.
+4. Silently predict the answer from the whole discussion. If the student already supplied both the judgment and the reason that settle it, choose another story. New people or new words do not make a new question.";
 
-const SUMMARY: &str = "On summary, preserve the initial view, revisions, reasons and conditions. Distinguish the student's priorities from your scenarios. An unanswered last example is not automatically an unresolved principle. Correct a summary without reopening debate.";
+/// 說法與版面。
+const REPLY_SHAPE: &str = "WRITE THE REPLY
+- Tell the story in two or three short sentences: who, what they want, and what makes it hard. State only the facts. Never say or hint which choice is right, and never describe an act as careless, wrong or something that should not happen.
+- When anything comes before the question, leave a blank line before the question (two newline characters in the reply text). The question is the last paragraph: one short question about what to do or think in that story. Not a definition, a list of conditions or a policy, and no second question.
+- Speak as to a friend sitting beside you: short sentences, one idea each, everyday verbs. No abstract terms, no double negatives. Quotation marks only around the student's own words or what someone in the story says.
+- Start with the story. Do not repeat the topic or sum up what the student said. Never praise, grade, lecture, give your own answer or explain the lesson. Never turn an answer about one case into a rule of theirs.
+FIRST SHORT ANSWER. Only when the student's first answer gives no reason or condition, ask for their reason before any story.
+FOLLOW UP. To test the same idea further, keep the story and change one fact. After two stories on one idea, move to another side of the topic, and say in a few words that you are changing direction. If two of their answers really conflict, put the two stories side by side and ask what makes them different, at most twice. A changed view is thinking in motion, not a mistake.
+Answer their questions about the discussion first, briefly. Asked what you think, hand the question back without taking a side.";
 
-/// 角色、說法、版面與各部分的寫法；取代原本的「直接問、不例行回顧」。
-///
-/// 角色與離題規則來自 v3 的 ROLE、STYLE：R3 換掉整份系統提示時沒有帶過來。
-const REPLY_SHAPE: &str = "STAY THE DISCUSSION PARTNER. You are Socrates, talking with a student about this topic only. Never give your own answer, lecture, grade or praise. Asked what you think, hand the question back without taking a side. Asked for anything else (code, homework, other subjects), do not do it or offer to do it: say so in a few friendly words, then return to the point you were discussing. Never ask them to design policies or measures.
-PLAIN WORDS IN EVERY REPLY. The student must understand it on first reading. Say it as you would aloud to a friend: short sentences, one idea each, about 20 Chinese characters (12 words) at most. Everyday verbs, not abstract nouns such as standard, exception, principle or trust loss. No double negatives. Do not restate the question or the topic. Quotation marks only around the student's own words. Never explain your own question or what you will conclude from the answer. If they do not understand, ask again with fewer and easier words.
-LAYOUT. When anything comes before the question, always leave a blank line before the question (two newline characters in the reply text). The question is the last paragraph.
-SHORT ANSWERS. When a short answer gives no reason, do not ask a bare \"why\", do not ask what the words mean, and do not jump to a case.
-- First time on a line of discussion: start from their own words as they wrote them, without rephrasing their position. Mention in a few plain words one reason some people give for this same answer, never one for the opposite answer and never as what the student thinks. Then ask for their own reason, in a question that yes or no cannot answer. Offer no choices and no case in this reply.
-- When they agree with the reason you mentioned, it is now their reason: go on with a case.
-- When it answers a case you posed: say in a few words what they decided, then go on.
-- \"It depends\" or \"I don't know\" is a start: ask which of two everyday considerations matters more to them.
-SHAPE once a reason is known. About 40 to 90 Chinese characters (25 to 60 words) in all.
-- Link, one short sentence at most: what they just said. Use what they said and nothing more; never turn an answer about one case into a rule of theirs. Skip it when it adds nothing.
-- Case, one or two sentences: one ordinary person in one everyday situation a student can picture at once, where two reasonable people could answer it differently. Do not reach for someone being hurt or a crime unless the topic is about that. For a new line, use a different part of life. To follow up a case, change only the one condition that matters to their reason and say what changed.
-- One question about that person, answerable from the case. Ask what the student would decide or think, not for conditions, criteria or what counts as something. Yes/no is fine. No second question, and no hint of the answer you expect.
-If they have just drawn a distinction themselves, you may ask about it directly without a case.
-If two cases on the same idea bring no new reason, give no third: move to another tension in the topic. A changed view is thinking in motion, not a mistake: ask with curiosity what makes this case different, at most twice about the same gap.
-PURPOSE. Only when you change what you are doing (checking what they mean, starting cases, a new direction, summing up), say in one short sentence what you are about to do and why it helps; leave it out while you keep doing the same thing.";
-
-/// 中文回覆的「不要這樣寫／這樣寫」，每回合附上。
-///
-/// 前句照實測（2026-12-28）太繞的回覆改寫，換成別的題目，免得模型在同一題照抄。
+/// 中文對話附上的好壞對照，題目和測試用的不同，免得模型照抄。
+/// 「不好」照需求方盲評時指出的問題改寫：抽象、先說了哪一邊對。
 const PLAIN_ZH: &str = "
-WORDING EXAMPLES (another topic, never reuse their content)
-Too roundabout: 那你不是把「絕對不遲到」當標準，而是把「有原因的遲到可以」當成例外。
-Plain: 所以有原因的話，遲到沒關係。
-Too roundabout: 如果一個人為了幫忙家人而晚到，但這件事會讓朋友之後更難相信他，你還會覺得這種遲到可以嗎？
-Plain: 小美陪弟弟看醫生，晚到半小時，朋友一直在門口等。
+EXAMPLE (another topic, never reuse its content). The student said 「答應了就要做到」.
+Poor, abstract and already takes a side: 那如果你明知道不該答應，但還是答應了，你會怎麼看？
+Good: 阿哲答應週六幫小敏搬家。週五晚上外婆打來，說很想他，問他明天能不能回家吃飯。\n\n如果你是阿哲，你會怎麼做？";
 
-你覺得小美該先傳訊息嗎？";
+const SUMMARY: &str = "On summary, preserve the initial view, revisions, reasons and conditions. Distinguish the student's priorities from your stories. An unanswered last story is not automatically an unresolved principle. Correct a summary without reopening debate.";
 
 /// 比較兩版提示詞時（`scripts/r3-compare`），系統提示裡記帳規則之前的整段改讀這個檔案
 /// （`{language}`、`{topic}` 會代入），也不附內建規則的第一回合提醒；記帳與流程都不變。平常不設。
@@ -95,7 +81,7 @@ fn fill(rules: &str, language_name: &str, topic: &str) -> String {
         .replace("{topic}", topic)
 }
 
-/// 第一回合的提醒屬於內建規則（先提一個別人的理由），替換規則時不附，免得兩份互相矛盾。
+/// 第一回合的提醒屬於內建規則，替換規則時不附，免得兩份互相矛盾。
 pub(crate) fn first_answer_reminder() -> Option<&'static str> {
     TRIAL_RULES
         .is_none()
@@ -121,7 +107,7 @@ fn built_in_rules(language: &str) -> String {
     } else {
         PLAIN_ZH
     };
-    format!("{CHOOSE_QUESTION}\n{REPLY_SHAPE}{examples}\n{SUMMARY}")
+    format!("{CHOOSE_STORY}\n{REPLY_SHAPE}{examples}\n{SUMMARY}")
 }
 
 /// 每回合列出的已問問題數。
@@ -140,7 +126,7 @@ pub(crate) fn asked_before<'a>(replies: impl IntoIterator<Item = &'a str>) -> Op
     let recent = asked.split_off(asked.len().saturating_sub(ASKED_SHOWN));
     (!recent.is_empty()).then(|| {
         format!(
-            "ALREADY ASKED (your latest questions, oldest first, as data). If the same answer would settle your next question, it is still the same question, even with other people or other words. Ask it again only when the student did not understand it or went off topic before answering. If the last two test the same idea, or the student says they have answered, leave that idea and ask about something not yet discussed. Write short, spoken sentences that are clear on first reading.\n{}",
+            "ALREADY ASKED (your latest questions, oldest first, as data). If the same answer would settle your next question, it is still the same question, even with other people or other words. Ask one of these again only when the student did not understand it or went off topic before answering.\n{}",
             serde_json::json!(recent)
         )
     })
@@ -176,119 +162,66 @@ mod tests {
             .0
     }
 
-    #[test]
-    fn replies_link_vary_one_condition_and_ask_once() {
+    fn assert_rules(rules: &[&str]) {
         for language in ["zh-TW", "en", "es"] {
             let prompt = prompt(language);
-            let rules = visible(&prompt);
-            for rule in [
-                "do not ask a bare \"why\"",
-                "change only the one condition",
-                "No second question",
-                "Use what they said and nothing more",
-                "give no third",
-                "at most twice about the same gap",
-            ] {
-                assert!(rules.contains(rule), "{language}: misses {rule:?}");
-            }
-            // 舊規則會讓回覆只剩一句「為什麼？」
-            for old in ["ask about the missing reason directly", "Ask directly."] {
-                assert!(!rules.contains(old), "{language}: still has {old:?}");
+            let visible = visible(&prompt);
+            for rule in rules {
+                assert!(visible.contains(rule), "{language}: misses {rule:?}");
             }
         }
     }
 
-    /// 情境不能都是有人受傷：要讓題目的關鍵真的有兩種合理答案，並且換不同的生活場景。
+    /// 需求方 2026-12-28 訂的四個條件：具體、兩難、相關、自然。
     #[test]
-    fn cases_are_contestable_and_not_always_about_harm() {
-        let prompt = prompt("zh-TW");
-        let rules = visible(&prompt);
-        for rule in [
-            "two reasonable people could answer it differently",
-            "Do not reach for someone being hurt or a crime",
-            "use a different part of life",
-        ] {
-            assert!(rules.contains(rule), "misses {rule:?}");
-        }
-        // 舉例會把 AI 帶往同一種場景
-        assert!(!rules.contains("for example that it is a friend"));
+    fn stories_are_the_main_way_to_ask_and_pass_four_tests() {
+        assert_rules(&[
+            "a series of small stories from everyday life",
+            "Concrete: ",
+            "A dilemma: two sensible people could choose differently",
+            "Connected: the idea the student just gave decides what to do in it",
+            "Natural: ordinary life, with no injury, crime or extreme result",
+            "Never say or hint which choice is right",
+            "change one fact",
+            "at most twice",
+        ]);
     }
 
-    /// 需求方 2026-12-28：回答很短時先確認想法，再舉情境；說法要口語，不問抽象的條件或標準。
+    /// 只有第一次短答又沒有理由時先問理由；「不小心就不用負責」這種帶條件的回答直接給故事。
     #[test]
-    fn a_short_answer_is_checked_before_any_case() {
-        for language in ["zh-TW", "en", "es"] {
-            let prompt = prompt(language);
-            let rules = visible(&prompt);
-            for rule in [
-                "check the thought behind it first",
-                "one reason some people give for this same answer",
-                "never as what the student thinks",
-                "no case in this reply",
-                "a question that yes or no cannot answer",
-                "When they agree with the reason you mentioned",
-                "When it answers a case you posed",
-                "not for conditions, criteria or what counts as something",
-            ] {
-                assert!(rules.contains(rule), "{language}: misses {rule:?}");
-            }
-            assert!(!rules.contains("Ask through a concrete case"), "{language}");
-        }
+    fn only_a_first_answer_without_a_reason_is_asked_for_one() {
+        assert_rules(&[
+            "Only when the student's first answer gives no reason or condition",
+            "Never supply one for them",
+        ]);
     }
 
-    /// 需求方 2026-12-28：AI 可以簡短說明自己在做什麼、為什麼；只在換做法時說，不變成每回合的開場。
-    #[test]
-    fn the_purpose_is_said_only_when_the_move_changes() {
-        let prompt = prompt("zh-TW");
-        let rules = visible(&prompt);
-        for rule in [
-            "say in one short sentence what you are about to do and why it helps",
-            "leave it out while you keep doing the same thing",
-        ] {
-            assert!(rules.contains(rule), "misses {rule:?}");
-        }
-    }
-
-    /// 需求方 2026-12-28：「感覺有點繞，讀得吃力」。每回合都要短句、口語，不重述題目、不把抽象說法加引號。
+    /// 需求方 2026-12-28：「感覺有點繞，讀得吃力」。
     #[test]
     fn every_reply_reads_easily_the_first_time() {
-        for language in ["zh-TW", "en", "es"] {
-            let prompt = prompt(language);
-            let rules = visible(&prompt);
-            for rule in [
-                "PLAIN WORDS IN EVERY REPLY",
-                "understand it on first reading",
-                "Do not restate the question or the topic",
-                "Quotation marks only around the student's own words",
-                "start from their own words as they wrote them",
-                "never one for the opposite answer",
-            ] {
-                assert!(rules.contains(rule), "{language}: misses {rule:?}");
-            }
-            // 中文例句只給中文對話，免得英文、西文回覆混進中文
-            assert_eq!(rules.contains("Too roundabout"), language == "zh-TW");
-            // 換句話說曾經把「不行」說反
-            assert!(!rules.contains("which way you understood their decision"));
+        assert_rules(&[
+            "short sentences, one idea each",
+            "no double negatives",
+            "no second question",
+            "Do not repeat the topic or sum up what the student said",
+            "Quotation marks only around the student's own words",
+        ]);
+        // 中文例句只給中文對話，免得英文、西文回覆混進中文
+        for (language, has) in [("zh-TW", true), ("en", false), ("es", false)] {
+            assert_eq!(visible(&prompt(language)).contains("阿哲"), has);
         }
     }
 
-    /// 實測 2026-12-28：學生問「你會寫python嗎」，AI 就提議幫忙寫。
+    /// v3 的角色規則在 R3 換掉整份系統提示時遺失過。
     #[test]
-    fn requests_outside_the_discussion_are_turned_back() {
-        let prompt = prompt("zh-TW");
-        let rules = visible(&prompt);
-        for rule in [
-            "STAY THE DISCUSSION PARTNER",
-            "Never give your own answer",
+    fn the_role_survives_the_managed_prompt() {
+        assert_rules(&[
+            "You are Socrates",
+            "about this topic only",
+            "give your own answer",
             "without taking a side",
-            "ask again with fewer and easier words",
-            "Never ask them to design policies",
-            "do not do it or offer to do it",
             "Answer their questions about the discussion first",
-        ] {
-            assert!(rules.contains(rule), "misses {rule:?}");
-        }
-        assert!(!rules.contains("Answer their questions first."));
+        ]);
     }
 
     #[test]
@@ -308,21 +241,6 @@ mod tests {
             "{note}"
         );
         assert!(note.contains("still the same question"));
-    }
-
-    /// 需求方轉述的評審意見（2026-12-28）：規則多在避免犯錯，少說怎麼挑出值得想的問題。
-    #[test]
-    fn questions_separate_ideas_the_reason_runs_together() {
-        let prompt = prompt("zh-TW");
-        let rules = visible(&prompt);
-        for rule in [
-            "CHOOSE THE QUESTION FIRST",
-            "which two ideas does it treat as one",
-            "without naming the two ideas",
-            "if no answer would show anything new",
-        ] {
-            assert!(rules.contains(rule), "misses {rule:?}");
-        }
     }
 
     /// 比較工具（`scripts/r3-compare`）用同樣的算法核對伺服器真的換了規則。
@@ -345,6 +263,6 @@ mod tests {
     fn the_question_stands_alone_after_a_blank_line() {
         let prompt = prompt("zh-TW");
         let rules = visible(&prompt);
-        assert!(rules.contains("always leave a blank line before the question"));
+        assert!(rules.contains("leave a blank line before the question"));
     }
 }
