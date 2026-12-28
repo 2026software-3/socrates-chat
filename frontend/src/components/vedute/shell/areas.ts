@@ -287,7 +287,7 @@ export function resolveFocusConfig(pathname: string, role: ShellRole): FocusConf
   const argumentTree = pathname.match(ARGUMENT_TREE_RE)
   if (argumentTree) {
     return {
-      backTo: `/conversations/${argumentTree[1]}`,
+      backTo: `/conversations/${argumentTree[1]}#summary`,
       backLabelKey: 'shell.focus.backToConversation',
       titleKey: 'shell.focus.argumentTree',
       numeral: 'Γ',

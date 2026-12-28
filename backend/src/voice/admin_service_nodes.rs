@@ -16,12 +16,14 @@ use crate::{
     audit::{self, AuditAction, AuditEntry},
     auth::RequireAdmin,
     error::{ApiError, ErrorBody},
-    voice::admin_nodes::is_internal_host,
+    voice::admin_common::{audit_target, clean_internal_url, clean_name, clean_status, name_taken},
     voice::nodes::{ENV_NODE, NodeId, NodeStatus},
     voice::service_nodes::{ENV_ASR, ENV_SESSION, ENV_TTS, Kind, ServiceNode, session_url_is_safe},
 };
 
-const MAX_NAME_CHARS: usize = 100;
+const RESERVED_NAMES: [&str; 4] = [ENV_NODE, ENV_ASR, ENV_TTS, ENV_SESSION];
+const NAME_TAKEN_CODE: &str = "voice_service_node_name_taken";
+const MAX_TOKEN_CHARS: usize = 512;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -144,8 +146,6 @@ pub(crate) struct NewServiceNode {
     token: Option<String>,
 }
 
-const MAX_TOKEN_CHARS: usize = 512;
-
 fn clean_token(raw: &str) -> Result<String, ApiError> {
     let token = raw.trim();
     if token.chars().count() > MAX_TOKEN_CHARS || token.chars().any(char::is_control) {
@@ -175,22 +175,6 @@ fn seal_token(
     Ok(cipher.encrypt(token))
 }
 
-fn invalid_body(_: JsonRejection) -> ApiError {
-    ApiError::bad_request("invalid_request", "請求內容不正確")
-}
-
-fn clean_name(raw: &str) -> Result<String, ApiError> {
-    let name = raw.trim();
-    if name.is_empty()
-        || name.chars().count() > MAX_NAME_CHARS
-        || name.chars().any(char::is_control)
-        || [ENV_NODE, ENV_ASR, ENV_TTS, ENV_SESSION].contains(&name)
-    {
-        return Err(ApiError::bad_request("invalid_name", "節點名稱不符"));
-    }
-    Ok(name.to_string())
-}
-
 fn clean_kind(raw: &str) -> Result<Kind, ApiError> {
     Kind::parse(raw).ok_or(ApiError::bad_request(
         "invalid_kind",
@@ -200,25 +184,14 @@ fn clean_kind(raw: &str) -> Result<Kind, ApiError> {
 
 /// 回傳解析後的寫法（scheme 與主機小寫、一定有 `//`），存進資料庫的就是檢查過的網址。
 fn clean_url(raw: &str) -> Result<String, ApiError> {
-    let url = raw.trim();
-    let parsed = Url::parse(url)
-        .ok()
-        .filter(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
-        .filter(|u| u.username().is_empty() && u.password().is_none())
-        .filter(|_| !url.chars().any(char::is_control))
-        .ok_or_else(|| {
-            ApiError::bad_request(
-                "invalid_service_url",
-                "網址必須是 http:// 或 https://，且不能帶帳號密碼",
-            )
-        })?;
-    if !parsed.host_str().is_some_and(is_internal_host) {
-        return Err(ApiError::bad_request(
-            "service_url_not_internal",
-            "節點網址必須是內網位址或內部主機名稱",
-        ));
-    }
-    Ok(parsed.into())
+    clean_internal_url(
+        raw,
+        &["http", "https"],
+        true,
+        "invalid_service_url",
+        "網址必須是 http:// 或 https://，且不能帶帳號密碼",
+        "service_url_not_internal",
+    )
 }
 
 /// 語音節點（session）的明文 `http://` 只限本機與 tailnet 位址。
@@ -237,21 +210,6 @@ fn check_session_url(state: &AppState, url: &str) -> Result<(), ApiError> {
 /// 兩個網址是否指向同一個通訊協定、主機與埠。
 fn same_origin(a: &str, b: &str) -> bool {
     matches!((Url::parse(a), Url::parse(b)), (Ok(a), Ok(b)) if a.origin() == b.origin())
-}
-
-fn name_taken(e: sqlx::Error) -> ApiError {
-    if e.as_database_error()
-        .is_some_and(|d| d.is_unique_violation())
-    {
-        ApiError::conflict("voice_service_node_name_taken", "節點名稱已被使用")
-    } else {
-        e.into()
-    }
-}
-
-/// 稽核的對象：節點 `id` 與名稱（不含網址）。
-fn audit_target(id: Uuid, name: &str) -> String {
-    format!("{id} {name}")
 }
 
 #[utoipa::path(
@@ -273,8 +231,8 @@ pub(crate) async fn create(
     State(state): State<AppState>,
     body: Result<Json<NewServiceNode>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let Json(body) = body.map_err(invalid_body)?;
-    let name = clean_name(&body.name)?;
+    let Json(body) = body.map_err(ApiError::invalid_request_body)?;
+    let name = clean_name(&body.name, &RESERVED_NAMES)?;
     let kind = clean_kind(&body.kind)?;
     let url = clean_url(&body.url)?;
     let token = match body.token.as_deref().map(str::trim) {
@@ -304,7 +262,7 @@ pub(crate) async fn create(
     .bind(sealed.as_ref().map(|s| s.ciphertext.as_slice()))
     .fetch_one(&mut *tx)
     .await
-    .map_err(name_taken)?;
+    .map_err(|e| name_taken(e, NAME_TAKEN_CODE))?;
     audit::record(
         &mut tx,
         AuditEntry::new(
@@ -357,8 +315,12 @@ pub(crate) async fn update(
     Path(id): Path<Uuid>,
     body: Result<Json<ServiceNodePatch>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let Json(body) = body.map_err(invalid_body)?;
-    let name = body.name.as_deref().map(clean_name).transpose()?;
+    let Json(body) = body.map_err(ApiError::invalid_request_body)?;
+    let name = body
+        .name
+        .as_deref()
+        .map(|s| clean_name(s, &RESERVED_NAMES))
+        .transpose()?;
     let url = body.url.as_deref().map(clean_url).transpose()?;
     // None：不動；Some(None)：清除；Some(Some(t))：設定新密鑰
     let token: Option<Option<String>> = match body.token.as_deref().map(str::trim) {
@@ -371,15 +333,7 @@ pub(crate) async fn update(
         Some(None) => Some(None),
         None => None,
     };
-    let status = body
-        .status
-        .as_deref()
-        .map(|s| {
-            NodeStatus::parse(s)
-                .ok_or(ApiError::bad_request("invalid_status", "狀態不符"))
-                .map(NodeStatus::as_str)
-        })
-        .transpose()?;
+    let status = body.status.as_deref().map(clean_status).transpose()?;
     let mut tx = state.pool.begin().await?;
     if token.is_some() || url.is_some() {
         let current: Option<(String, String)> =
@@ -426,7 +380,7 @@ pub(crate) async fn update(
     .bind(ciphertext)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(name_taken)?;
+    .map_err(|e| name_taken(e, NAME_TAKEN_CODE))?;
     let row = row.ok_or_else(ApiError::not_found)?;
     audit::record(
         &mut tx,

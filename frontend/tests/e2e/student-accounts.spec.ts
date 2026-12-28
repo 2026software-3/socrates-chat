@@ -223,6 +223,34 @@ test('the no-classroom management link has a full touch target', async ({ page, 
   await expect(link).toHaveAttribute('href', '/teacher/classrooms')
 })
 
+test('one Escape closes the dialog even while a name tooltip is open, and none appears when focus returns', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, 'teacher')
+  const add = page.getByRole('button', { name: '新增學生' })
+  await add.press('Enter')
+  const dialog = page.getByRole('dialog', { name: '匯入學生名單' })
+  const close = dialog.getByRole('button', { name: '關閉匯入學生名單' })
+  const tooltip = page.locator('[data-vedute-icon-tooltip]')
+  // 焦點在對話框內循環：離開關閉鈕再回來
+  await expect(close).toBeFocused()
+  await expect(tooltip).toHaveCount(0)
+  await page.keyboard.press('Tab')
+  await expect(close).not.toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(close).toBeFocused()
+  await expect(tooltip).toHaveText('關閉匯入學生名單')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(tooltip).toHaveCount(0)
+
+  // 選單用鍵盤關閉，焦點回到按鈕時也不出現
+  await more(page).press('Enter')
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(more(page)).toBeFocused()
+  await expect(tooltip).toHaveCount(0)
+})
+
 test('mobile teacher checks import, removal and permanent deletion confirmation', async ({ page, loginAs, context }, info) => {
   test.skip(info.project.name !== 'mobile', 'Mobile evidence for the shared dialogs')
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])

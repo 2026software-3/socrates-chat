@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     extract::{Query, State, rejection::QueryRejection},
-    http::{HeaderValue, StatusCode, header},
+    http::StatusCode,
     routing::get,
 };
 use chrono::{DateTime, Utc};
@@ -15,6 +15,7 @@ use crate::{
     auth::RequireAdmin,
     auth::store::display_name_sql,
     error::{ApiError, ErrorBody},
+    observability::timed_db,
     pagination::{self, DbTime, Page, Pagination},
 };
 
@@ -23,16 +24,7 @@ const MAX_ACTION_CHARS: usize = 64;
 const MAX_TARGET_CHARS: usize = 200;
 
 pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/admin/audit-logs", get(list))
-        .route_layer(axum::middleware::map_response(
-            |mut response: axum::response::Response| async move {
-                response
-                    .headers_mut()
-                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-                response
-            },
-        ))
+    Router::new().route("/api/admin/audit-logs", get(list))
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -123,22 +115,12 @@ pub(crate) async fn list(
     let mut filters = query.filters;
     filters.action = normalize_opt(filters.action, MAX_ACTION_CHARS)?;
     filters.target = normalize_opt(filters.target, MAX_TARGET_CHARS)?;
-    if filters
-        .from
-        .zip(filters.to)
-        .is_some_and(|(from, to)| from >= to)
-    {
-        return Err(ApiError::invalid_filter());
-    }
+    pagination::validate_time_range(filters.from, filters.to)?;
     let limit = query.pagination.limit()?;
     let fingerprint = pagination::fingerprint(&filters);
-    let cursor = query.pagination.cursor::<Cursor>(PAGE_RESOURCE)?;
-    if cursor
-        .as_ref()
-        .is_some_and(|cursor| cursor.filter != fingerprint)
-    {
-        return Err(ApiError::invalid_cursor());
-    }
+    let cursor = query
+        .pagination
+        .filtered_cursor::<Cursor>(PAGE_RESOURCE, &fingerprint, |c| &c.filter)?;
     let target_like = filters.target.as_deref().map(pagination::like_pattern);
     let sql = concat!(
         "SELECT a.id, a.created_at, a.actor_id, u.email AS actor_email, ",
@@ -167,17 +149,9 @@ pub(crate) async fn list(
         .bind((limit + 1) as i64)
         .fetch_all(&state.pool);
 
-    let rows = match tokio::time::timeout(crate::READY_DB_TIMEOUT, load).await {
-        Ok(Ok(rows)) => rows,
-        Ok(Err(error)) => {
-            tracing::warn!(class = %crate::error::db_error_class(&error), "audit log read failed");
-            return Err(unavailable());
-        }
-        Err(_) => {
-            tracing::warn!(class = "timeout", "audit log read failed");
-            return Err(unavailable());
-        }
-    };
+    let rows = timed_db(crate::READY_DB_TIMEOUT, "audit log read", load)
+        .await
+        .ok_or_else(unavailable)?;
     pagination::page(rows, limit, PAGE_RESOURCE, |last| Cursor {
         created_at: DbTime::trusted(last.created_at),
         id: last.id,

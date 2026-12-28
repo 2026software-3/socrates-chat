@@ -308,8 +308,8 @@ Figma 頁面：[466:702](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/soc
 | R08 他人查看的檔案 | 尚無路由 | — | — | —（待確認） | 已重畫 |
 | R09 單場對話雷達圖 | `/conversations/:id` | `chat/radar-panel.tsx` | — | —（待確認） | 已重畫 |
 | R10 單場雷達圖 · 維度說明 | `/conversations/:id` | `chat/radar-panel.tsx` | — | —（待確認） | 已重畫 |
-| R11 邏輯樹總覽 | `/conversations/:id`、`/conversations/:id/argument-tree` | `chat/argument-tree-panel.tsx` | `chat/argument-tree-page.test.tsx` | —（待確認） | 已重畫，部分狀態尚未重畫 |
-| R12 邏輯樹詳情 | `/conversations/:id` | `chat/argument-tree-panel.tsx` | — | —（待確認） | 已重畫 |
+| R11 邏輯樹總覽 | `/conversations/:id/argument-tree` | `chat/argument-tree-list.tsx` | `chat/argument-tree-list.test.tsx`<br>`chat/argument-tree-page.test.tsx` | —（待確認） | 已重畫，部分狀態尚未重畫 |
+| R12 邏輯樹詳情 | `/conversations/:id/argument-tree` | `chat/argument-tree-list.tsx` | `chat/argument-tree-list.test.tsx` | —（待確認） | 已重畫 |
 | R13–R16 AI 學習總結（含產生中、等待、失敗） | `/conversations/:id`（結束後的總結區塊） | `chat/summary-panel.tsx` | — | #686 | 已重畫，部分狀態尚未重畫 |
 
 覆蓋層（殼層 #672，不逐一列出）：Overlays · 帳號選單 [2840:28772](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2840-28772)、Overlays · 平面圖面板 [2892:10721](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2892-10721)

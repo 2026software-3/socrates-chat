@@ -195,7 +195,7 @@ fn targets_genai(directive: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod test_capture {
     use std::{
         io,
         sync::{Arc, Mutex},
@@ -203,16 +203,23 @@ mod tests {
 
     use tracing_subscriber::fmt::MakeWriter;
 
-    use super::*;
+    use crate::mutex::lock;
 
+    /// 測試共用的 tracing 輸出擷取器，避免各模組重複定義 `MakeWriter`。
     #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
+    pub(crate) struct Captured(Arc<Mutex<Vec<u8>>>);
 
-    struct Sink(Arc<Mutex<Vec<u8>>>);
+    pub(crate) struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl Captured {
+        pub(crate) fn text(&self) -> String {
+            String::from_utf8_lossy(&lock(&self.0)).into_owned()
+        }
+    }
 
     impl io::Write for Sink {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
+            lock(&self.0).extend_from_slice(buf);
             Ok(buf.len())
         }
         fn flush(&mut self) -> io::Result<()> {
@@ -226,6 +233,14 @@ mod tests {
             Sink(self.0.clone())
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) use test_capture::Captured;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
 
     #[test]
     fn genai_events_are_dropped_even_when_rust_log_asks_for_them() {
@@ -246,7 +261,7 @@ mod tests {
                 tracing::error!(target: "genai::adapter::gemini", "GENAI-LEAK-SENTINEL");
                 tracing::error!(target: "socrates_chat_backend::chat::reply", "APP-EVENT-SENTINEL");
             });
-            let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+            let out = captured.text();
             assert_eq!(
                 out.contains("APP-EVENT-SENTINEL"),
                 app_visible,
@@ -297,7 +312,7 @@ mod tests {
             let span = tracing::info_span!("component", component = "ai", operation = "chat_reply");
             let _enter = span.enter();
         });
-        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let out = captured.text();
         let entry: serde_json::Value =
             serde_json::from_str(out.lines().next().expect("span close log")).unwrap();
         assert_eq!(entry["fields"]["message"], "close");

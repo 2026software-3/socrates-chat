@@ -1,7 +1,7 @@
 //! 決策模型：對一個是非題直接回傳機率，不產生文字。
 //! Gemini 與 OpenAI 的端點都是 `POST {base}decisions`，但認證、請求與回應格式不同。
 
-use std::{collections::HashMap, sync::OnceLock};
+use std::collections::HashMap;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -44,15 +44,7 @@ struct OpenAiAnswer {
 }
 
 fn client() -> Result<&'static reqwest::Client, AiError> {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    if let Some(client) = CLIENT.get() {
-        return Ok(client);
-    }
-    let created = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| AiError::transport(&e))?;
-    Ok(CLIENT.get_or_init(|| created))
+    crate::ai::http_client().map_err(|e| AiError::transport(&e))
 }
 
 pub(crate) fn supports(provider: &str) -> bool {

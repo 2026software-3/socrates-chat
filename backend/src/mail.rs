@@ -1,6 +1,6 @@
-use std::{env, fmt};
+use std::fmt;
 
-use crate::config::ConfigError;
+use crate::config::{ConfigError, trimmed_env};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Security {
@@ -47,24 +47,22 @@ impl fmt::Debug for SmtpConfig {
     }
 }
 
-fn var(name: &str) -> Option<String> {
-    env::var(name)
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-}
-
 impl SmtpConfig {
     /// 讀環境變數：`SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURITY`（`starttls`／`tls`／`none`）、`SMTP_USERNAME`、
     /// `SMTP_PASSWORD`、`SMTP_FROM`、`COMPLAINT_TO`（逗號分隔）。缺主機、寄件人或收件信箱就回 `None`；
     /// 有設定但格式錯誤則回錯，讓設定錯誤在啟動時就看得到。
     pub fn from_env() -> Result<Option<Self>, ConfigError> {
-        let (Some(host), Some(from), Some(to_raw)) =
-            (var("SMTP_HOST"), var("SMTP_FROM"), var("COMPLAINT_TO"))
-        else {
+        let (Some(host), Some(from), Some(to_raw)) = (
+            trimmed_env("SMTP_HOST"),
+            trimmed_env("SMTP_FROM"),
+            trimmed_env("COMPLAINT_TO"),
+        ) else {
             return Ok(None);
         };
-        let security = match var("SMTP_SECURITY").as_deref().map(str::to_ascii_lowercase) {
+        let security = match trimmed_env("SMTP_SECURITY")
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+        {
             None => Security::StartTls,
             Some(s) if s == "starttls" => Security::StartTls,
             Some(s) if s == "tls" => Security::Tls,
@@ -75,7 +73,7 @@ impl SmtpConfig {
                 ));
             }
         };
-        let port = match var("SMTP_PORT") {
+        let port = match trimmed_env("SMTP_PORT") {
             None => security.default_port(),
             Some(p) => p
                 .parse()
@@ -90,8 +88,8 @@ impl SmtpConfig {
         let config = Self {
             host,
             port,
-            username: var("SMTP_USERNAME"),
-            password: var("SMTP_PASSWORD"),
+            username: trimmed_env("SMTP_USERNAME"),
+            password: trimmed_env("SMTP_PASSWORD"),
             security,
             from,
             to,
