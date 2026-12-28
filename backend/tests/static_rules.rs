@@ -536,14 +536,27 @@ fn route_policy_completeness() {
         .expect("MAX_TEXT_CHARS constant")[1]
         .parse()
         .unwrap();
-    let max_translation_mult: usize = regex::Regex::new(
-        r"const MAX_TRANSLATION_CHARS:\s*usize\s*=\s*MAX_TEXT_CHARS\s*\*\s*(\d+);",
+    let max_translation_re = regex::Regex::new(
+        r"const MAX_TRANSLATION_CHARS:\s*usize\s*=\s*MAX_TEXT_CHARS\s*\*\s*(\w+);",
     )
-    .unwrap()
-    .captures(&ann_src)
-    .expect("MAX_TRANSLATION_CHARS constant")[1]
-        .parse()
-        .unwrap();
+    .unwrap();
+    let max_translation_rhs = &max_translation_re
+        .captures(&ann_src)
+        .expect("MAX_TRANSLATION_CHARS constant")[1];
+    let max_translation_mult: usize = match max_translation_rhs {
+        "TRANSLATION_FACTOR" => {
+            let input_src =
+                fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/input_text.rs"))
+                    .expect("input_text.rs is readable");
+            regex::Regex::new(r"pub const TRANSLATION_FACTOR:\s*usize\s*=\s*(\d+);")
+                .unwrap()
+                .captures(&input_src)
+                .expect("TRANSLATION_FACTOR constant")[1]
+                .parse()
+                .unwrap()
+        }
+        digits => digits.parse().expect("numeric translation multiplier"),
+    };
     let max_translation = max_text * max_translation_mult;
     assert_ne!(max_text, max_translation);
 
