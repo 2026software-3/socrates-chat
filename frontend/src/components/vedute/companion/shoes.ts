@@ -1,6 +1,6 @@
 import type { Group } from 'three'
 import { ankle } from './figure'
-import { group, oval, ring, sides, turned } from './shapes'
+import { furBand, group, oval, ring, sides, turned } from './shapes'
 
 const pair = (build: (foot: Group, side: number) => void) => (part: Group) => {
   for (const side of sides) build(group(part, { position: ankle(side) }), side)
@@ -27,6 +27,14 @@ export const boots = pair((foot, side) => {
   turned(foot, 'strap', [[0.235, 0.79], [0.256, 0.8], [0.262, 0.89], [0.235, 0.9]], {}, 28)
   ring(foot, 'strap', 0.212, 0.02, { position: [0, 0.5, 0], rotation: [Math.PI / 2 + 0.12, 0, 0] })
   oval(foot, 'gold', [0.215 * side, 0.5, 0.03], [0.022, 0.042, 0.042])
+})
+
+/** Black boots with a fur cuff. They end lower than the riding boots, so the wider cuff fits under every hem. */
+export const santaBoots = pair((foot) => {
+  oval(foot, 'black', [0, 0.265, 0.13], [0.255, 0.065, 0.39])
+  oval(foot, 'black', [0, 0.38, 0.13], [0.24, 0.17, 0.36])
+  turned(foot, 'black', [[0.2, 0.36], [0.21, 0.46], [0.213, 0.56], [0.224, 0.68], [0.228, 0.74], [0.2, 0.75]], {}, 28)
+  furBand(foot, 0.215, 0.05, { position: [0, 0.74, 0] })
 })
 
 /** Worn when the shoes slot is empty. */

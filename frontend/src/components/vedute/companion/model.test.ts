@@ -5,9 +5,9 @@ import { defaultOutfit, isPart, partIds, slots, type Slot } from './parts-index'
 import { pigments, type Pigment } from './pigments'
 
 /** Shoes with shafts that reach under a hem and swallow trouser legs. */
-const tallShoes = ['boots', 'santa_boots']
+const tallShoes: (string | null)[] = ['boots', 'santa_boots']
 /** Clothes that end in trouser legs instead of a hem. */
-const trousers = ['top_06', 'santa_suit']
+const trousers: (string | null)[] = ['top_06', 'santa_suit']
 const everyId = (slot: Slot) => [...partIds[slot], null]
 const meshes = (root: Object3D) => root.getObjectsByProperty('isMesh', true) as Mesh<BufferGeometry>[]
 const bounds = (root: Object3D) => new Box3().setFromObject(root, true)
@@ -86,7 +86,7 @@ it('keeps every clothes and shoes pair grounded and clear of each other', () => 
       const feet = bounds(companion.slots.shoes)
       expect(feet.min.y).toBeCloseTo(0.2, 2)
       // Boots reach under the hem; the next test keeps their shafts inside the cloth.
-      if (!trousers.includes(clothes ?? '') && !tallShoes.includes(shoes ?? '')) expect(bounds(companion.slots.clothes).min.y).toBeGreaterThan(feet.max.y)
+      if (!trousers.includes(clothes) && !tallShoes.includes(shoes)) expect(bounds(companion.slots.clothes).min.y).toBeGreaterThan(feet.max.y)
     }
   }
 })
@@ -115,7 +115,7 @@ it('lets the tip of the Santa hat hang to one side, clear of the hair', () => {
   const { min, max } = bounds(companion.slots.hat)
   expect(max.x + min.x).toBeGreaterThan(0.2)
   // The camera cuts the picture off above this height.
-  expect(max.y).toBeLessThan(5.3)
+  expect(max.y).toBeLessThan(5.25)
 })
 
 it('keeps every hat above the glasses', () => {

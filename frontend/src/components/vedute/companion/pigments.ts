@@ -36,6 +36,8 @@ export const pigments = definePigments({
   shirt: { wash: 'companion-eye', hatch: 0.6, rim: 0.75 },
   lapel: { wash: 'companion-lapel', hatch: 0.7, rim: 0.75 },
   sage: { wash: 'companion-sage', hatch: 0.9, rim: 1 },
+  red: { wash: 'companion-red', hatch: 0.85, rim: 1 },
+  fur: { wash: 'companion-hair', hatch: 0.45, rim: 0.78, cut: 'hair' },
   ivory: { wash: 'color-ochra-wash', hatch: 0, rim: 0 },
 
   // Leather, metal and other materials
@@ -43,6 +45,7 @@ export const pigments = definePigments({
   strap: { wash: 'companion-strap', hatch: 0.8, rim: 0.75 },
   rubber: { wash: 'companion-rubber', hatch: 0.6, rim: 0.75 },
   navy: { wash: 'companion-navy', hatch: 0.9, rim: 1 },
+  black: { wash: 'companion-black', hatch: 0.8, rim: 0.8 },
   glass: { wash: 'color-caeruleum', hatch: 1.1, rim: 1 },
   gold: { wash: 'color-ochra-graphic', hatch: 0.4, rim: 0.65 },
   bronze: { wash: 'companion-bronze', hatch: 0.7, rim: 0.6 },
