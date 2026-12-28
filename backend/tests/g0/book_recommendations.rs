@@ -5593,3 +5593,311 @@ mod knowledge_and_trace_and_ranking {
         }
     }
 }
+
+mod migrated_digest_and_embedding_tests {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use axum::{Json as AxumJson, Router, http::HeaderMap, routing::post};
+    use serde_json::{Value, json};
+    use sqlx::{PgPool, types::Json};
+    use uuid::Uuid;
+
+    use socrates_chat_backend::{
+        ai::{
+            book_openai::BookOpenAi,
+            embeddings::{DIMENSIONS, Embeddings},
+        },
+        books::{
+            recommendations::{
+                Candidate, Edition, RecommendationCategory,
+                digest::{BookDigests, Notes, apply, prepare, source},
+                embedding::{index_catalog, refresh},
+                knowledge,
+                selection::{Proposal, external_candidates},
+                verification::Resolution,
+            },
+            sources::{BookCandidate, RecommendationEdition},
+            store::{Book, get_work},
+        },
+    };
+
+    async fn writer(pool: &PgPool) -> (BookOpenAi, Arc<AtomicUsize>) {
+        BookOpenAi::seed(pool).await;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |headers: HeaderMap, AxumJson(body): AxumJson<Value>| {
+                assert!(headers["authorization"] == "Bearer synthetic");
+                assert!(!body.to_string().contains("private note"));
+                assert!(!body.to_string().contains("person@example.org"));
+                assert_eq!(body["store"], false);
+                assert_eq!(body["text"]["format"]["name"], "book_digest");
+                seen.fetch_add(1, Ordering::Relaxed);
+                let content = json!({
+                    "question": "Who decides?",
+                    "argument": "A public vote",
+                    "concepts": "consent",
+                    "reflection": "Compare vetoes"
+                })
+                .to_string();
+                async move {
+                    AxumJson(json!({
+                        "status": "completed",
+                        "output": [{
+                            "type": "message",
+                            "role": "assistant",
+                            "status": "completed",
+                            "content": [{"type": "output_text", "text": content}]
+                        }],
+                        "usage": {"input_tokens": 11, "output_tokens": 7}
+                    }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = BookOpenAi::synthetic(format!("http://{}/", listener.local_addr().unwrap()));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (client, calls)
+    }
+
+    #[sqlx::test]
+    async fn external_digest_backfill_is_reusable_and_preserves_source(pool: PgPool) {
+        let proposal = Proposal {
+            title: "Synthetic votes".into(),
+            author: "Synthetic Author".into(),
+            ..Default::default()
+        };
+        let text = "A public vote and consent. ".repeat(50);
+        let edition = RecommendationEdition {
+            work_id: None,
+            book: BookCandidate {
+                title: proposal.title.clone(),
+                authors: Some(proposal.author.clone()),
+                source: "Google Books".into(),
+                source_id: "votes".into(),
+                language: Some("en".into()),
+                isbn: None,
+                publication_year: None,
+                description: Some(text.clone()),
+                source_url: None,
+            },
+        };
+        knowledge::remember(
+            &pool,
+            "en",
+            &proposal,
+            &Resolution::original(proposal.clone()),
+            std::slice::from_ref(&edition),
+        )
+        .await
+        .unwrap();
+        let (client, calls) = writer(&pool).await;
+        let service = BookDigests::for_test(client, "fake".into());
+        let failed = BookDigests::for_test(
+            BookOpenAi::synthetic("http://127.0.0.1:0/".into()),
+            "fake".into(),
+        );
+        assert!(failed.index_external_for_test(&pool).await.is_err());
+        assert_eq!(service.index_external_for_test(&pool).await.unwrap(), 1);
+        assert_eq!(service.index_external_for_test(&pool).await.unwrap(), 0);
+        assert_eq!(service.index_for_test(&pool, None).await.unwrap(), 0);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        let saved = knowledge::find(&pool, "en", &proposal)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.editions[0].book.description.as_ref(), Some(&text));
+        let mut candidates = external_candidates(
+            saved.editions,
+            RecommendationCategory::GoogleBooks,
+            &[],
+            "en",
+        );
+        service.load_external_for_test(&pool, &mut candidates).await;
+        assert!(
+            candidates[0].editions[0]
+                .description
+                .as_ref()
+                .unwrap()
+                .len()
+                < text.len()
+        );
+    }
+
+    #[sqlx::test]
+    async fn selection_uses_only_current_shorter_notes(pool: PgPool) {
+        let original = "A public vote and consent. ".repeat(40);
+        let work_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO books(title,language,description,recommendation_note)
+             VALUES('Votes','en',$1,'private note') RETURNING work_id",
+        )
+        .bind(&original)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let work = get_work(&pool, work_id).await.unwrap().unwrap();
+        let candidate = Candidate::from_work(work, true, "en").unwrap();
+        let mut books = [candidate.clone()];
+        let mut service = BookDigests::for_test(writer(&pool).await.0, "fake".into());
+        service.load_for_test(&pool, &mut books).await;
+        assert_eq!(books[0].editions[0].description.as_ref(), Some(&original));
+        assert_eq!(
+            service.index_for_test(&pool, Some(work_id)).await.unwrap(),
+            1
+        );
+        assert_eq!(service.index_for_test(&pool, None).await.unwrap(), 0);
+        service.load_for_test(&pool, &mut books).await;
+        assert!(
+            books[0].editions[0]
+                .description
+                .as_deref()
+                .unwrap()
+                .contains("Who decides?")
+        );
+        assert_eq!(
+            books[0].editions[0].teacher_note.as_deref(),
+            Some("private note")
+        );
+        books[0] = candidate;
+        service.set_model_for_test("other".into());
+        service.load_for_test(&pool, &mut books).await;
+        assert_eq!(books[0].editions[0].description.as_ref(), Some(&original));
+        let e = &mut books[0].editions[0];
+        e.description = Some("Short".into());
+        let hash = source(e).unwrap().1;
+        let mut notes = Notes {
+            question: "a longer question".into(),
+            argument: String::new(),
+            concepts: String::new(),
+            reflection: String::new(),
+        };
+        assert!(!apply(e, &hash, &notes));
+        notes.question.clear();
+        assert!(!apply(e, &hash, &notes));
+        assert_eq!(e.description.as_deref(), Some("Short"));
+    }
+
+    #[sqlx::test]
+    async fn reuse_and_invalidate(pool: PgPool) {
+        let b: Book = sqlx::query_as(
+            "INSERT INTO books(title,language,description,recommendation_note)
+             VALUES('Example','en',$1,'private note') RETURNING *",
+        )
+        .bind(format!(
+            "{} person@example.org",
+            "Public votes depend on consent. ".repeat(30)
+        ))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mut e = Edition::from(b);
+        let (ai, calls) = writer(&pool).await;
+        assert!(prepare(&pool, &ai, "fake", &e).await.unwrap());
+        assert!(!prepare(&pool, &ai, "fake", &e).await.unwrap());
+        e.teacher_note = None;
+        assert!(!prepare(&pool, &ai, "fake", &e).await.unwrap());
+        let (hash, Json(notes)) = sqlx::query_as::<_, (Vec<u8>, Json<Notes>)>(
+            "SELECT content_hash,digest FROM book_digests",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mut copy = e.clone();
+        assert!(apply(&mut copy, &hash, &notes));
+        assert!(copy.description.as_deref().unwrap().contains("consent"));
+        assert!(
+            e.description
+                .as_ref()
+                .unwrap()
+                .contains("person@example.org")
+        );
+        e.description = Some("New book content. ".repeat(40));
+        assert!(!apply(&mut e, &hash, &notes));
+        sqlx::query("UPDATE books SET description=$1 WHERE id=$2")
+            .bind(&e.description)
+            .bind(e.book_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(prepare(&pool, &ai, "fake", &e).await.unwrap());
+        e.description = None;
+        assert!(!prepare(&pool, &ai, "fake", &e).await.unwrap());
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        let usage: (i64, i64, i64) = sqlx::query_as(
+            "SELECT requests,input_tokens,output_tokens FROM system_ai_usage WHERE model='fake'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(usage, (2, 22, 14));
+    }
+
+    #[sqlx::test]
+    async fn catalog_reuses_vectors_and_reindexes_changed_teacher_notes(pool: PgPool) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let observed = calls.clone();
+        let app = Router::new().route(
+            "/",
+            post(move |AxumJson(payload): AxumJson<Value>| {
+                let input = payload["input"].as_array().unwrap();
+                observed.lock().unwrap().push(input.clone());
+                let rows = input
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(index, _)| json!({"index": index, "embedding": vec![1.0; DIMENSIONS]}))
+                    .collect::<Vec<_>>();
+                async move {
+                    AxumJson(json!({
+                        "model": "synthetic-model",
+                        "data": rows,
+                        "usage": {"total_tokens": 7}
+                    }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Embeddings::synthetic(format!("http://{}/", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO books(title,authors,language,description,recommendation_note)
+             VALUES('Example','Author','en',$1,'First note') RETURNING id",
+        )
+        .bind(format!("{}End marker", "段".repeat(3000)))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let work_id: Uuid = sqlx::query_scalar("SELECT work_id FROM books WHERE id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(refresh(&pool, &client, work_id).await.is_err());
+        assert!(calls.lock().unwrap().is_empty());
+        BookOpenAi::seed(&pool).await;
+        refresh(&pool, &client, work_id).await.unwrap();
+        assert_eq!(index_catalog(&pool, &client).await.unwrap().calls, 0);
+        sqlx::query("UPDATE books SET recommendation_note='New note' WHERE id=$1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        refresh(&pool, &client, work_id).await.unwrap();
+        assert_eq!(index_catalog(&pool, &client).await.unwrap().indexed, 0);
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM book_embeddings")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        let events = calls.lock().unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(events[0][0].as_str().unwrap().contains("First note"));
+        assert!(events[0][1].as_str().unwrap().contains("End marker"));
+        assert!(events[1][0].as_str().unwrap().contains("New note"));
+        server.abort();
+    }
+}
