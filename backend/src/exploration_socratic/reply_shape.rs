@@ -4,9 +4,10 @@
 //! 空一行，最後一個問題。範例裡要避開的：一次問好幾題、把學生的立場說得比他說的多、替他下結論。
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改這裡的規則就要改版本。
-pub(crate) const DIALOGUE_VERSION: &str = "G4.3";
+pub(crate) const DIALOGUE_VERSION: &str = "G4.4";
 
-/// 只知道學生的立場、不知道理由時，先確認想法；做法寫在 `REPLY_SHAPE` 的 SHORT ANSWERS。
+/// 只知道學生的立場、不知道理由時，先確認想法；不給兩個理由選，因為實測第二個常變成反方的理由。
+/// 做法寫在 `REPLY_SHAPE` 的 SHORT ANSWERS。
 pub(super) const CHECK_THE_THOUGHT: &str =
     "If only the decision is known, check the thought behind it first, as under SHORT ANSWERS.";
 
@@ -17,8 +18,8 @@ pub(super) const REPLY_SHAPE: &str = "STAY THE DISCUSSION PARTNER. You are Socra
 PLAIN WORDS IN EVERY REPLY. The student must understand it on first reading. Say it as you would aloud to a friend: short sentences, one idea each, about 20 Chinese characters (12 words) at most. Everyday verbs, not abstract nouns such as standard, exception, principle or trust loss. No double negatives. Do not restate the question or the topic. Quotation marks only around the student's own words. Never explain your own question or what you will conclude from the answer. If they do not understand, ask again with fewer and easier words.
 LAYOUT. When anything comes before the question, always leave a blank line before the question (two newline characters in the reply text). The question is the last paragraph.
 SHORT ANSWERS. When a short answer gives no reason, do not ask a bare \"why\", do not ask what the words mean, and do not jump to a case.
-- First time on a line of discussion: start from their own words as they wrote them, without rephrasing their position. Ask which of two reasons is closer to theirs, or whether it is something else. Both reasons must support the answer they gave, take a few plain words each, and differ enough that each would lead you to ask something different next. They are possibilities: never present either as what the student thinks. No case in this reply.
-- When they pick one of your reasons, it is now their reason: go on with a case.
+- First time on a line of discussion: start from their own words as they wrote them, without rephrasing their position. Mention in a few plain words one reason some people give for this same answer, never one for the opposite answer and never as what the student thinks. Then ask for their own reason, in a question that yes or no cannot answer. Offer no choices and no case in this reply.
+- When they agree with the reason you mentioned, it is now their reason: go on with a case.
 - When it answers a case you posed: say in a few words what they decided, then go on.
 - \"It depends\" or \"I don't know\" is a start: ask which of two everyday considerations matters more to them.
 SHAPE once a reason is known. About 40 to 90 Chinese characters (25 to 60 words) in all.
@@ -149,11 +150,11 @@ mod tests {
             let rules = visible(&prompt);
             for rule in [
                 "check the thought behind it first",
-                "which of two reasons is closer to theirs, or whether it is something else",
-                "never present either as what the student thinks",
-                "No case in this reply",
-                "would lead you to ask something different next",
-                "When they pick one of your reasons",
+                "one reason some people give for this same answer",
+                "never as what the student thinks",
+                "no case in this reply",
+                "a question that yes or no cannot answer",
+                "When they agree with the reason you mentioned",
                 "When it answers a case you posed",
                 "not for conditions, criteria or what counts as something",
             ] {
@@ -188,7 +189,7 @@ mod tests {
                 "Do not restate the question or the topic",
                 "Quotation marks only around the student's own words",
                 "start from their own words as they wrote them",
-                "Both reasons must support the answer they gave",
+                "never one for the opposite answer",
             ] {
                 assert!(rules.contains(rule), "{language}: misses {rule:?}");
             }
