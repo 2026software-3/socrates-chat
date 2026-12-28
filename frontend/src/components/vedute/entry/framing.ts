@@ -22,8 +22,8 @@ const clamp = (low: number, high: number, value: number) => Math.max(low, Math.m
 /** 一單位要佔 unit 像素，鏡頭（fov 30）要多遠 */
 const distance = (height: number, unit: number) => height / (2 * Math.tan(Math.PI / 12) * unit)
 
-/** 直放手機的表單從哪裡開始：地圖和畫面同寬、貼著頁首，其餘的高度都留給表單 */
-export const phoneForm = (width: number) => width * 0.59 + 116
+/** 直放手機的表單從哪裡開始：地圖和畫面同寬，和頁首留一小段空間，其餘的高度都留給表單 */
+export const phoneForm = (width: number) => width * 0.59 + 132
 
 /** 句點、地圖與鏡頭在各種版面的位置 */
 export function framing({ width: W, height: H, visible, mode, formTop }: Screen): Framing {
