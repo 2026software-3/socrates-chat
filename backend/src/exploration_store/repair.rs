@@ -1,7 +1,7 @@
 //! R3. A conversation has one ordered stream of commits. Only a failed or
 //! out-of-date turn takes the background path. No DB lock spans a model call.
-pub(super) mod dialogue;
 pub(crate) mod control;
+pub(super) mod dialogue;
 mod patch;
 mod policy;
 #[cfg(test)]
@@ -44,7 +44,9 @@ pub(crate) async fn reset_first_edit(
     )
     .bind(id).bind(seq).bind(LOCAL_PROMPT_VERSION)
     .fetch_optional(&mut **tx).await?;
-    let Some(Json(old)) = prior else { return Ok(()); };
+    let Some(Json(old)) = prior else {
+        return Ok(());
+    };
     if !old.local_autonomy || old.strategy.is_some() || old.strategy_ab.is_some() {
         return Ok(());
     }
@@ -499,7 +501,14 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
             && let Some(Json(raw)) = job.original_batch.as_ref()
             && let Some(candidate) = patch::without_phantom_question(raw, &job.reply)
         {
-            finish(&state.pool, &job, &c, Some(&candidate), "local_wrap_no_question").await?;
+            finish(
+                &state.pool,
+                &job,
+                &c,
+                Some(&candidate),
+                "local_wrap_no_question",
+            )
+            .await?;
             return Ok(true);
         }
         if matches!(
@@ -639,7 +648,10 @@ mod tests {
             assert!(note.contains("A summary request alone"));
             assert!(parts.system.contains("both the judgment and the reason"));
             assert!(note.contains("No question, feedback request or final check"));
-            let mut delayed = LocalPrompt { system: String::new(), turn_state: None };
+            let mut delayed = LocalPrompt {
+                system: String::new(),
+                turn_state: None,
+            };
             Mode::Delayed.adjust(&mut delayed, &c, "Topic", "en");
             let delayed_note = delayed.turn_state.unwrap();
             assert!(delayed_note.contains("THIS TURN (R3.9.2)"));

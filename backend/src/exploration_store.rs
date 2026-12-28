@@ -101,7 +101,9 @@ pub async fn initialize_assigned(
     state.local_autonomy = local;
     state.strategy = strategy.map(crate::exploration_strategy::State::new);
     state.strategy_ab = assignment;
-    let opt_in = local && state.strategy.is_none() && state.strategy_ab.is_none()
+    let opt_in = local
+        && state.strategy.is_none()
+        && state.strategy_ab.is_none()
         && std::env::var("EXPLORATION_ASYNC_REPAIR").is_ok_and(|s| s == "true");
     sqlx::query("INSERT INTO exploration_states (conversation_id,mode,rule_version,parameter_version,prompt_version,state) VALUES ($1,$2,$3,$4,$5,$6)")
         .bind(id).bind(if local {"local_active"} else {"shadow"})
@@ -224,16 +226,34 @@ async fn write_turn(
     // The reason is set exclusively by Rust in save_reply, not by model META.
     let control_reason: Option<String> = if enabled && repair::eligible(context) && raw.is_none() {
         sqlx::query_scalar("SELECT advance_reason FROM messages WHERE id=$1 AND conversation_id=$2")
-            .bind(ai_message).bind(conversation).fetch_one(&mut **tx).await?
-    } else { None };
-    let control_only = control_reason.as_deref().is_some_and(repair::control::unscored);
+            .bind(ai_message)
+            .bind(conversation)
+            .fetch_one(&mut **tx)
+            .await?
+    } else {
+        None
+    };
+    let control_only = control_reason
+        .as_deref()
+        .is_some_and(repair::control::unscored);
     let stale = revision as u64 != context.registry.revision;
     if stale && !managed {
         return Ok(None);
     }
     if managed && (stale || repair::pending(tx, conversation).await?) {
-        repair::enqueue(tx, conversation, ai_message, context, raw,
-            if control_only { repair::control::UNSCORED } else { "waiting_for_previous" }).await?;
+        repair::enqueue(
+            tx,
+            conversation,
+            ai_message,
+            context,
+            raw,
+            if control_only {
+                repair::control::UNSCORED
+            } else {
+                "waiting_for_previous"
+            },
+        )
+        .await?;
         return Ok(None);
     }
     let rule_version = if registry.local_autonomy {
@@ -242,7 +262,7 @@ async fn write_turn(
         RULE_VERSION
     };
     let before = registry.clone();
-    let transcript_first=enabled && repair::eligible(context);
+    let transcript_first = enabled && repair::eligible(context);
 
     let batch = if control_only {
         Err(repair::control::UNSCORED)
@@ -253,7 +273,11 @@ async fn write_turn(
             .and_then(|value| parse_batch(context, value))
     };
     let mut result = batch.as_ref().map_err(|e| *e).and_then(|batch| {
-        if transcript_first && let Some(code)=raw.and_then(|v|repair::dialogue::review(v,&context.student_text)) {return Err(code);}
+        if transcript_first
+            && let Some(code) = raw.and_then(|v| repair::dialogue::review(v, &context.student_text))
+        {
+            return Err(code);
+        }
         registry.apply(
             batch,
             TurnEvidence {
@@ -349,8 +373,9 @@ async fn write_turn(
             debug["dialogue_control"] = serde_json::json!(control_reason);
         }
         if transcript_first {
-            debug["dialogue_policy"]=serde_json::json!("R3.4");
-            debug["review_gate"]=serde_json::json!(reason.starts_with("review_").then_some(&reason));
+            debug["dialogue_policy"] = serde_json::json!("R3.4");
+            debug["review_gate"] =
+                serde_json::json!(reason.starts_with("review_").then_some(&reason));
         }
         debug["prompt_version"] = serde_json::json!(context.prompt_version);
         if historical {

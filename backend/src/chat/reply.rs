@@ -436,9 +436,10 @@ async fn generate(
     let local = exploration
         .as_ref()
         .is_some_and(|c| c.registry.local_autonomy);
-    let repair_mode = crate::exploration_store::repair::mode(&state.pool, conv.id, exploration.as_ref())
-        .await
-        .map_err(|_| event("error", json!({"code":"internal"})))?;
+    let repair_mode =
+        crate::exploration_store::repair::mode(&state.pool, conv.id, exploration.as_ref())
+            .await
+            .map_err(|_| event("error", json!({"code":"internal"})))?;
     let exploration_structured = exploration
         .as_ref()
         .and_then(|c| c.registry.strategy.as_ref())
@@ -446,8 +447,15 @@ async fn generate(
     if local && !state.config.exploration_dynamic_available() {
         return Err(event("error", json!({"code":"local_experiment_disabled"})));
     }
-    let decision = if !matches!(repair_mode, crate::exploration_store::repair::Mode::Original) {
-        control::decide(messages.iter().map(|m| (m.role.as_str(), m.content.as_str())))
+    let decision = if !matches!(
+        repair_mode,
+        crate::exploration_store::repair::Mode::Original
+    ) {
+        control::decide(
+            messages
+                .iter()
+                .map(|m| (m.role.as_str(), m.content.as_str())),
+        )
     } else {
         Decision::Continue
     };
@@ -460,7 +468,18 @@ async fn generate(
             dimensions: Default::default(),
         };
         // No model call, even if scoring or the repair worker is unavailable.
-        return persist_generated(state, conv, reply, text, &meta, false, exploration.as_ref(), decision, true).await;
+        return persist_generated(
+            state,
+            conv,
+            reply,
+            text,
+            &meta,
+            false,
+            exploration.as_ref(),
+            decision,
+            true,
+        )
+        .await;
     }
     if crate::off_topic::blocks_reply(state, user, conv, &messages).await {
         return reply_off_topic(state, conv, &messages, reply).await;
@@ -763,7 +782,18 @@ async fn generate(
         return Err(event("error", json!({"code": "ai_unavailable"})));
     };
 
-    persist_generated(state, conv, reply, &text, &meta, structured, exploration.as_ref(), decision, false).await
+    persist_generated(
+        state,
+        conv,
+        reply,
+        &text,
+        &meta,
+        structured,
+        exploration.as_ref(),
+        decision,
+        false,
+    )
+    .await
 }
 
 // Deterministic control replies are saved before display, just like the fixed
@@ -1375,11 +1405,17 @@ async fn save_reply(
     } else {
         meta.question_type.clone()
     };
-    let field = |key: &str| meta.exploration.as_ref()
-        .and_then(|v| v.get(key)).and_then(serde_json::Value::as_str);
+    let field = |key: &str| {
+        meta.exploration
+            .as_ref()
+            .and_then(|v| v.get(key))
+            .and_then(serde_json::Value::as_str)
+    };
     let audit = decision.audit(
-        field("engagement"), field("wrapup_intent"),
-        question_type.as_deref() == Some("wrap_up"), ends_with_question(text),
+        field("engagement"),
+        field("wrapup_intent"),
+        question_type.as_deref() == Some("wrap_up"),
+        ends_with_question(text),
     );
     let managed_dialogue = decision != Decision::Continue;
     let control_only = audit.is_some_and(control::unscored);
@@ -1438,19 +1474,25 @@ async fn save_reply(
             conv.id,
             message_id,
             context,
-            if control_only { None } else { meta.exploration.as_ref() },
+            if control_only {
+                None
+            } else {
+                meta.exploration.as_ref()
+            },
             text,
         )
         .await?;
         if local {
             // The server's freshly evaluated scores decide, not legacy sticky readiness
             // or the model's question_type/closing flag. Never end a rejected/replayed turn.
-            closing = !managed_dialogue && applied
-                .as_ref()
-                .is_some_and(|r| r.candidate == crate::argument_registry::Candidate::WrappingUp);
-            converge_ready = !managed_dialogue && applied
-                .as_ref()
-                .is_some_and(|r| r.candidate != crate::argument_registry::Candidate::Exploring);
+            closing = !managed_dialogue
+                && applied.as_ref().is_some_and(|r| {
+                    r.candidate == crate::argument_registry::Candidate::WrappingUp
+                });
+            converge_ready = !managed_dialogue
+                && applied
+                    .as_ref()
+                    .is_some_and(|r| r.candidate != crate::argument_registry::Candidate::Exploring);
             release = release && !closing;
             sqlx::query("UPDATE conversations SET converge_ready=$2 WHERE id=$1")
                 .bind(conv.id)

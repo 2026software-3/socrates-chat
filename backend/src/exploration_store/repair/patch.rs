@@ -327,26 +327,35 @@ mod binding_tests {
 // Only called for a server-audited wrap without a question and a current snapshot.
 // Preserve all student evidence and all pre-existing debts. Normal validation still runs.
 pub(super) fn without_phantom_question(raw: &Value, reply: &str) -> Option<Value> {
-    if reply.trim().is_empty() || reply.contains(['?', '？', '¿'])
+    if reply.trim().is_empty()
+        || reply.contains(['?', '？', '¿'])
         || !reply.trim_end().ends_with(['。', '.', '!', '！'])
-        || raw["wrapup_intent"] != "closing" || raw["engagement"] != "answer"
-        || raw["context_incomplete"] != false || raw["relation"] != "related"
+        || raw["wrapup_intent"] != "closing"
+        || raw["engagement"] != "answer"
+        || raw["context_incomplete"] != false
+        || raw["relation"] != "related"
     {
         return None;
     }
     let q = &raw["next_question"];
     let text = q["text"].as_str()?.trim();
-    if text.is_empty() || reply.contains(text) { return None; }
+    if text.is_empty() || reply.contains(text) {
+        return None;
+    }
     let ops = raw["debt_operations"].as_array()?;
     let mut v = raw.clone();
     match ops.as_slice() {
         [] if q.get("debt")?.is_null() => {}
-        [op] if op["op"] == "OPEN" && op["critical"] == false
+        [op] if op["op"] == "OPEN"
+            && op["critical"] == false
             && op["kind"] != "CORE_CONTRADICTION"
-            && q["debt"] == "debt:0" && q["branch"].is_string()
-            && q["branch"] == op["branch"] && op["question"] == q["text"] => {
-                v["debt_operations"] = Value::Array(Vec::new());
-            }
+            && q["debt"] == "debt:0"
+            && q["branch"].is_string()
+            && q["branch"] == op["branch"]
+            && op["question"] == q["text"] =>
+        {
+            v["debt_operations"] = Value::Array(Vec::new());
+        }
         _ => return None,
     }
     v["next_question"] = Value::Null;

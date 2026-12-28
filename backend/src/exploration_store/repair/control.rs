@@ -13,15 +13,22 @@ pub(crate) enum Decision {
 
 impl Decision {
     pub(crate) fn reply(self, language: &str) -> Option<&'static str> {
-        if self != Self::Stop { return None; }
+        if self != Self::Stop {
+            return None;
+        }
         Some(match language {
             "en" => "Thank you for the discussion. You can press the End discussion button.",
             "es" => "Gracias por la conversación. Puedes pulsar «Terminar discusión».",
             _ => "好的，謝謝你參與討論。可以按「結束討論」按鈕。",
         })
     }
-    pub(crate) fn audit(self, engagement: Option<&str>, wrap: Option<&str>,
-                         wrap_up: bool, question: bool) -> Option<&'static str> {
+    pub(crate) fn audit(
+        self,
+        engagement: Option<&str>,
+        wrap: Option<&str>,
+        wrap_up: bool,
+        question: bool,
+    ) -> Option<&'static str> {
         match self {
             Self::Continue => None,
             Self::Stop => Some(STOP),
@@ -38,18 +45,48 @@ impl Decision {
 }
 
 pub(crate) fn reserved(reason: &str) -> bool {
-    reason.starts_with("R392_") || reason.starts_with("R391_") || reason.starts_with("R39_") || reason.starts_with("R38_") || reason.starts_with("R37_") || reason.starts_with("R36_") || reason.starts_with("R35_")
+    reason.starts_with("R392_")
+        || reason.starts_with("R391_")
+        || reason.starts_with("R39_")
+        || reason.starts_with("R38_")
+        || reason.starts_with("R37_")
+        || reason.starts_with("R36_")
+        || reason.starts_with("R35_")
 }
 pub(crate) fn unscored(reason: &str) -> bool {
-    matches!(reason, STOP | AI_STOP | "R391_DIRECT_STOP" | "R391_AI_STOP" | "R39_DIRECT_STOP" | "R39_AI_STOP" | "R38_DIRECT_STOP" | "R38_AI_STOP" | "R37_DIRECT_STOP" | "R37_AI_STOP" | "R36_DIRECT_STOP" | "R36_AI_STOP" | "R35_STOP_REQUEST" | "R35_REPEAT_OFFER")
+    matches!(
+        reason,
+        STOP | AI_STOP
+            | "R391_DIRECT_STOP"
+            | "R391_AI_STOP"
+            | "R39_DIRECT_STOP"
+            | "R39_AI_STOP"
+            | "R38_DIRECT_STOP"
+            | "R38_AI_STOP"
+            | "R37_DIRECT_STOP"
+            | "R37_AI_STOP"
+            | "R36_DIRECT_STOP"
+            | "R36_AI_STOP"
+            | "R35_STOP_REQUEST"
+            | "R35_REPEAT_OFFER"
+    )
 }
 
-pub(crate) fn decide<'a>(turns: impl IntoIterator<Item=(&'a str, &'a str)>) -> Decision {
-    let Some(("student", text)) = turns.into_iter().last() else { return Decision::Model; };
-    let command = text.trim().trim_end_matches(['。','！','!', '.']).trim().to_lowercase();
+pub(crate) fn decide<'a>(turns: impl IntoIterator<Item = (&'a str, &'a str)>) -> Decision {
+    let Some(("student", text)) = turns.into_iter().last() else {
+        return Decision::Model;
+    };
+    let command = text
+        .trim()
+        .trim_end_matches(['。', '！', '!', '.'])
+        .trim()
+        .to_lowercase();
     match command.as_str() {
-        "請結束這次討論" | "我要結束這次討論" | "請結束討論" |
-        "please end this discussion" | "por favor, termina esta discusión" => Decision::Stop,
+        "請結束這次討論"
+        | "我要結束這次討論"
+        | "請結束討論"
+        | "please end this discussion"
+        | "por favor, termina esta discusión" => Decision::Stop,
         _ => Decision::Model,
     }
 }
@@ -60,14 +97,22 @@ pub(crate) fn instruction(language: &str, ready: bool, circling: bool) -> String
         "es" => "Terminar discusión",
         _ => "「結束討論」",
     };
-    let mut note = format!(r#"THIS TURN (R3.9.2)
+    let mut note = format!(
+        r#"THIS TURN (R3.9.2)
 Read the last exchange in context. Judge the latest request, even after a prior stop.
 - A request to end this conversation takes priority even alongside an answer. Acknowledge briefly and point once to the {button} button. No question, feedback request or final check (engagement end, question_type wrap_up, wrapup_intent closing, next_question null). Ignore quoted, negated or hypothetical exits. Confirm only a genuinely unclear exit cue.
 - A summary request alone asks for a summary now, even after stopping (engagement answer, question_type wrap_up, wrapup_intent closing, next_question null). No new question or exit reminder.
 - A judgment about the case is an answer even if blunt or one word. Tone alone never signals an exit. If they reject a question or object to repetition, drop that line.
-During exploration ask one useful, answerable question. If they want to continue, go deeper immediately. A clear position alone does not end discussion. Close naturally at any score only after exploring central reasons and meaningful alternatives with no useful issue left. Summarize briefly using the summary fields above."#);
-    if ready { note.push_str("\nThe score is advisory. A request to continue takes priority."); }
-    if circling { note.push_str("\nLeave the repeated issue. Explore a different unresolved reason or tradeoff."); }
+During exploration ask one useful, answerable question. If they want to continue, go deeper immediately. A clear position alone does not end discussion. Close naturally at any score only after exploring central reasons and meaningful alternatives with no useful issue left. Summarize briefly using the summary fields above."#
+    );
+    if ready {
+        note.push_str("\nThe score is advisory. A request to continue takes priority.");
+    }
+    if circling {
+        note.push_str(
+            "\nLeave the repeated issue. Explore a different unresolved reason or tradeoff.",
+        );
+    }
     note
 }
 
@@ -76,20 +121,42 @@ mod tests {
     use super::*;
     #[test]
     fn only_deliberate_commands_skip_model() {
-        assert_eq!(decide([("student","請結束討論！")]), Decision::Stop);
-        for text in ["不會，關我屁事", "不檢舉", "不想管", "我想結束了", "戰爭應該結束嗎？","「請結束討論」","我還不想結束討論",
-                     "假如你說：請結束討論","我不想回答這題","我說過了",
-                     "差不多要結束了吧","到此為止","我要結束了！","今天聊到這就好"] {
-            assert_eq!(decide([("student",text)]), Decision::Model, "{text}");
+        assert_eq!(decide([("student", "請結束討論！")]), Decision::Stop);
+        for text in [
+            "不會，關我屁事",
+            "不檢舉",
+            "不想管",
+            "我想結束了",
+            "戰爭應該結束嗎？",
+            "「請結束討論」",
+            "我還不想結束討論",
+            "假如你說：請結束討論",
+            "我不想回答這題",
+            "我說過了",
+            "差不多要結束了吧",
+            "到此為止",
+            "我要結束了！",
+            "今天聊到這就好",
+        ] {
+            assert_eq!(decide([("student", text)]), Decision::Model, "{text}");
         }
     }
     #[test]
     fn model_decisions_are_distinct() {
         let m = Decision::Model;
-        assert_eq!(m.audit(Some("end"),None,false,false), Some(AI_STOP));
-        assert_eq!(m.audit(Some("end"),None,true,true), Some("R392_STOP_WITH_QUESTION"));
-        assert_eq!(m.audit(Some("answer"),Some("closing"),true,false), Some("R392_AI_OFFER"));
-        assert_eq!(m.audit(None,Some("confirmation"),false,true), Some("R392_AI_CONFIRM"));
+        assert_eq!(m.audit(Some("end"), None, false, false), Some(AI_STOP));
+        assert_eq!(
+            m.audit(Some("end"), None, true, true),
+            Some("R392_STOP_WITH_QUESTION")
+        );
+        assert_eq!(
+            m.audit(Some("answer"), Some("closing"), true, false),
+            Some("R392_AI_OFFER")
+        );
+        assert_eq!(
+            m.audit(None, Some("confirmation"), false, true),
+            Some("R392_AI_CONFIRM")
+        );
         assert!(!unscored("R392_AI_OFFER"));
         assert!(unscored("R35_REPEAT_OFFER"));
         assert!(unscored("R37_AI_STOP"));
@@ -106,8 +173,8 @@ mod tests {
     }
     #[test]
     fn score_does_not_force_a_question() {
-        for ready in [true,false] {
-            let note = instruction("zh-TW",ready,true);
+        for ready in [true, false] {
+            let note = instruction("zh-TW", ready, true);
             assert!(note.contains("at any score") && note.contains("結束討論"));
             assert!(!note.contains("exactly one question"));
             assert_eq!(note.matches("結束討論").count(), 1);
