@@ -1,9 +1,9 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { useAuth } from '@/auth/auth-context'
-import { apiError, makeMe, renderApp } from '@/test/render'
+import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 describe('language picked before logging in', () => {
@@ -99,5 +99,59 @@ describe('a leftover pre-login pick must not reach the next account', () => {
     sessionStorage.setItem(KEY, stored('es', 1_000))
     await userEvent.click(screen.getByRole('button', { name: 'bye' }))
     await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull())
+  })
+})
+
+describe('another tab of this browser signs in with a different account', () => {
+  const teacher = makeMe({ teacher: true }, { id: '00000000-0000-4000-8000-00000000000a' })
+  const student = makeMe({ student: true }, { id: '00000000-0000-4000-8000-00000000000b' })
+
+  /** 瀏覽器只對「其他」分頁發 storage 事件；測試裡只有一個 window，由這裡代發。 */
+  function signInElsewhere(id: string) {
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'signed-in-account', newValue: id }))
+    })
+  }
+
+  async function openClassroomsAsTeacher() {
+    mockMe(teacher)
+    server.use(http.get('/api/classrooms', () => HttpResponse.json([])))
+    renderApp(null, { route: '/teacher/classrooms' })
+    await screen.findByRole('heading', { level: 1, name: '我的教室' })
+  }
+
+  it('announces its account to other tabs without leaving it on the device', async () => {
+    const setItem = vi.spyOn(localStorage, 'setItem')
+    await openClassroomsAsTeacher()
+    expect(setItem).toHaveBeenCalledWith('signed-in-account', teacher.id)
+    expect(localStorage.getItem('signed-in-account')).toBeNull()
+    setItem.mockRestore()
+  })
+
+  it('explains the switch instead of leaving a page that answers 403', async () => {
+    await openClassroomsAsTeacher()
+    signInElsewhere(student.id)
+    expect(await screen.findByRole('alertdialog', { name: '你已在另一個分頁登入其他帳號' })).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: '主導覽' })).not.toBeInTheDocument()
+    // 整頁重新載入，前一個帳號留在記憶體裡的資料才會清掉
+    expect(screen.getByRole('link', { name: '改用目前登入的帳號' })).toHaveAttribute('href', '/')
+  })
+
+  it('returns to the same page when the original account signs in again', async () => {
+    await openClassroomsAsTeacher()
+    signInElsewhere(student.id)
+    await screen.findByRole('alertdialog')
+    signInElsewhere(teacher.id)
+    expect(await screen.findByRole('heading', { level: 1, name: '我的教室' })).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('leaves the login page alone', async () => {
+    mockMe(null)
+    renderApp(null, { route: '/login' })
+    await screen.findByLabelText('學號或電子郵件')
+    signInElsewhere(student.id)
+    expect(screen.getByLabelText('學號或電子郵件')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 })

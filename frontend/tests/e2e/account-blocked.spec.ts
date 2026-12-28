@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { E2E_ACCOUNTS, E2E_ACCOUNT_BLOCK_KEY, type E2eAccountBlock } from '../../src/test/e2e-accounts'
+import { E2E_ACCOUNTS, E2E_ACCOUNT_BLOCK_KEY, E2E_PASSWORD, type E2eAccountBlock } from '../../src/test/e2e-accounts'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 async function block(page: Page, reason: E2eAccountBlock) {
@@ -73,6 +73,36 @@ test('維護中：顯示公告，恢復後重新檢查就離開', async ({ page 
   await unblock(page)
   await card.getByRole('button', { name: '重新檢查' }).click()
   await expect(page.getByLabel('學號或電子郵件')).toBeVisible()
+})
+
+const home = (page: Page) => page.getByRole('heading', { level: 1, name: '我的教室' })
+
+test('另一個分頁改用其他帳號登入：說明原因，可以改用目前的帳號', async ({ page, context, loginAs }) => {
+  await loginAs('teacher')
+  await expect(home(page)).toBeVisible()
+
+  const other = await context.newPage()
+  await other.goto('/')
+  await expect(home(other)).toBeVisible()
+  // 同一個帳號在別的分頁載入時，這個分頁不受影響
+  await expect(home(page)).toBeVisible()
+  await other.evaluate(() => fetch('/api/auth/logout', { method: 'POST' }))
+  await other.goto('/login')
+  await other.getByLabel('學號或電子郵件').fill(E2E_ACCOUNTS.student)
+  await other.getByLabel('密碼').fill(E2E_PASSWORD)
+  await other.getByRole('button', { name: '登入', exact: true }).click()
+  await other.waitForURL((url) => url.pathname !== '/login')
+
+  const card = page.getByRole('alertdialog', { name: '你已在另一個分頁登入其他帳號' })
+  await expect(card).toBeVisible()
+  expect(await fitsWidth(page)).toBe(true)
+  await expectNoA11yViolations(page)
+  expect(await page.evaluate(() => localStorage.getItem('signed-in-account'))).toBeNull()
+
+  await card.getByRole('link', { name: '改用目前登入的帳號' }).click()
+  await expect(home(page)).toBeVisible()
+  // 教師的首頁會轉到 /teacher/classrooms，留在 / 表示已換成學生
+  await expect(page).toHaveURL('/')
 })
 
 for (const [lang, title] of [['en', 'Not enabled yet'], ['es', 'Aún no habilitado']] as const) {

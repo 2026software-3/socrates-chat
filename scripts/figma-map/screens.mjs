@@ -632,5 +632,6 @@ export const routesWithoutFigma = [
   ['/dashboard', 'features/dashboard/index.tsx', '舊網址，導向 `/account`'],
   ['（任何路由）', 'features/announcements/maintenance-page.tsx', '維護模式'],
   ['（任何路由）', 'features/auth/disabled-page.tsx', '帳號停用'],
+  ['（任何路由）', 'features/auth/switched-page.tsx', '另一個分頁改用其他帳號登入（尚無 Figma 畫面，待設計確認）'],
   ['（任何路由）', 'features/auth/change-password-page.tsx', '臨時密碼須先改密碼'],
 ]

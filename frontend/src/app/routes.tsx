@@ -11,6 +11,7 @@ import { DisabledPage } from '@/features/auth/disabled-page'
 import { LoginPage } from '@/features/auth/login-page'
 import { ChangePasswordPage } from '@/features/auth/change-password-page'
 import { PendingPage } from '@/features/auth/pending-page'
+import { SwitchedPage } from '@/features/auth/switched-page'
 import { chatFeature } from '@/features/chat'
 import { complaintsFeature } from '@/features/complaints'
 import { dashboardFeature } from '@/features/dashboard'
@@ -49,6 +50,7 @@ function Shell() {
   if (auth.status === 'anon') return <Navigate to="/login" replace />
   if (auth.status === 'disabled') return <DisabledPage />
   if (auth.status === 'maintenance') return <MaintenancePage />
+  if (auth.status === 'switched') return <SwitchedPage />
   const { me } = auth
   if (me.must_change_password) return <ChangePasswordPage />
   if (!hasAnyRole(me.roles)) return <PendingPage />

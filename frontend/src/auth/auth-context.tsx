@@ -3,6 +3,7 @@ import { api, isApiError } from '@/lib/api'
 import { useI18n } from '@/i18n'
 import { isLang, type Lang } from '@/i18n/define'
 import { rememberLogin } from '@/lib/returning'
+import { announceAccount, onAccountAnnounced } from '@/lib/signed-in-account'
 import type { Me, Roles } from '@/lib/types'
 
 const LOGIN_PICK_KEY = 'lang-picked-before-login'
@@ -53,6 +54,8 @@ type AuthState =
   | { status: 'error' }
   | { status: 'disabled' }
   | { status: 'maintenance' }
+  /** 另一個分頁改用別的帳號登入，這個分頁的 `me` 已不是 cookie 對應的帳號 */
+  | { status: 'switched'; me: Me }
   | { status: 'authed'; me: Me }
 
 type AuthValue = AuthState & {
@@ -87,6 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (signal?.aborted) return
       setLang(me.language)
       rememberLogin()
+      announceAccount(me.id)
       setState({ status: 'authed', me })
     } catch (e) {
       if (signal?.aborted) return
@@ -103,6 +107,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  useEffect(() => onAccountAnnounced((id) => {
+    setState((current) => {
+      if (current.status !== 'authed' && current.status !== 'switched') return current
+      const status = current.me.id === id ? 'authed' : 'switched'
+      return status === current.status ? current : { status, me: current.me }
+    })
+  }), [])
 
   const logout = useCallback(async () => {
     try {

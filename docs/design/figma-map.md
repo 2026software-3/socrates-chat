@@ -751,4 +751,5 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | `/dashboard` | `dashboard/index.tsx` | 舊網址，導向 `/account` |
 | （任何路由） | `announcements/maintenance-page.tsx` | 維護模式 |
 | （任何路由） | `auth/disabled-page.tsx` | 帳號停用 |
+| （任何路由） | `auth/switched-page.tsx` | 另一個分頁改用其他帳號登入（尚無 Figma 畫面，待設計確認） |
 | （任何路由） | `auth/change-password-page.tsx` | 臨時密碼須先改密碼 |
