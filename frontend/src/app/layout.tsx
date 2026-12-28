@@ -3,6 +3,7 @@ import { useLocation } from 'react-router'
 import { toast } from 'sonner'
 import { useAuth } from '@/auth/auth-context'
 import type { NavItem } from '@/app/feature'
+import { useOnboarding } from '@/app/onboarding'
 import {
   AREAS_BY_ROLE,
   AreaSubTabs,
@@ -46,6 +47,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const currentArea = resolveCurrentArea(role, pathname, hash)
   const subTabs = resolveAreaSubTabs(currentArea, pathname)
   const focusConfig = resolveFocusConfig(pathname, role)
+
+  const onboarding = useOnboarding(me, role === 'student')
 
   const locationKey = `${pathname}${hash}`
   const isMobile = useMediaQuery('(max-width: 767px)', true)
@@ -188,6 +191,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             >
               {children}
             </main>
+            {onboarding.guide}
           </div>
         </ShellHeaderContext.Provider>
       </WorkspaceContext.Provider>
@@ -220,7 +224,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
           />
 
           <div className="flex min-h-0 flex-1">
-            <div className="vedute-sidebar-fixed hidden shrink-0 border-r border-ink-faint bg-paper lg:block">
+            <div data-guide-shell="" className="vedute-sidebar-fixed hidden shrink-0 border-r border-ink-faint bg-paper lg:block">
               <aside className="sticky top-13 h-[calc(100svh-52px)] overflow-x-hidden overflow-y-auto">
                 <Sidebar
                   role={role}
@@ -268,7 +272,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
                 </div>
               </main>
 
-              <Colophon showReportLink={showReportLink} />
+              <Colophon showReportLink={showReportLink} onOpenGuide={onboarding.replay} />
             </div>
           </div>
 
@@ -287,6 +291,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             onClose={handleCloseSheet}
             returnFocusTo={sheetTriggerRef}
           />
+          {onboarding.guide}
         </div>
       </ShellHeaderContext.Provider>
     </WorkspaceContext.Provider>

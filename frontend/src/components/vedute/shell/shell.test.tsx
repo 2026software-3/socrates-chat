@@ -314,8 +314,9 @@ describe('Vedute shell primitives', () => {
     expect(screen.getByText('宙斯柱廊・第 5 輪')).toBeInTheDocument()
   })
 
-  it('renders Colophon with guide/privacy coming-soon toast and role-gated report link', async () => {
+  it('renders Colophon with a coming-soon privacy note, and the guide and report link only when offered', async () => {
     const infoSpy = vi.spyOn(toast, 'info')
+    const openGuide = vi.fn()
     const { rerender } = render(
       <I18nProvider initial="zh-TW">
         <MemoryRouter>
@@ -326,20 +327,22 @@ describe('Vedute shell primitives', () => {
     expect(screen.getByRole('contentinfo')).toBeInTheDocument()
     expect(screen.getByText('ΣΩΚΡΑΤΟΥΣ ΔΙΑΤΡΙΒΗ · 2026')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '回報問題' })).toHaveAttribute('href', '/complaint')
-    await userEvent.click(screen.getByRole('button', { name: '使用說明' }))
+    expect(screen.queryByRole('button', { name: '使用說明' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '紀錄與隱私' }))
     expect(infoSpy).toHaveBeenCalledWith('你發現了神秘頁面，敬請期待。')
-    expect(infoSpy).toHaveBeenCalledTimes(2)
+    expect(infoSpy).toHaveBeenCalledTimes(1)
     infoSpy.mockRestore()
 
     rerender(
       <I18nProvider initial="zh-TW">
         <MemoryRouter>
-          <Colophon showReportLink={false} />
+          <Colophon showReportLink={false} onOpenGuide={openGuide} />
         </MemoryRouter>
       </I18nProvider>,
     )
     expect(screen.queryByRole('link', { name: '回報問題' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '使用說明' }))
+    expect(openGuide).toHaveBeenCalledOnce()
   })
 })
 

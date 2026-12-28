@@ -333,6 +333,7 @@ export function TopicDetailPage() {
           {existing ? (
             <Button
               variant={existing.ended || isActivityClosed ? 'quiet' : 'primary'}
+              data-guide={existing.ended || isActivityClosed ? undefined : 'topic'}
               className="w-full md:w-auto"
               onClick={() => navigate(`/conversations/${existing.conversation_id}`)}
               aria-label={t(
@@ -357,7 +358,7 @@ export function TopicDetailPage() {
               {t(activityStatus === 'upcoming' ? 'student.activities.upcoming' : 'student.classrooms.unavailable')}
             </Button>
           ) : !isActivityClosed ? (
-            <Button className="w-full md:w-auto" onClick={startDiscussion} disabled={starting}>
+            <Button data-guide={starting || startError ? undefined : 'topic'} className="w-full md:w-auto" onClick={startDiscussion} disabled={starting}>
               {t(starting ? 'student.available.starting' : fromPractice ? 'student.available.startPractice' : 'student.available.start')}
               <Play aria-hidden="true" />
             </Button>
