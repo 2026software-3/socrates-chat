@@ -21,12 +21,17 @@ use uuid::Uuid;
 use crate::{
     AppState,
     ai::{
-        AiRequest, ChatRole, ChatTurn, PromptContext, build_system_prompt, closing_instruction,
-        language_instruction,
+        AiRequest, ChatRole, ChatTurn, PromptContext, TurnMeta, build_system_prompt,
+        closing_instruction, language_instruction,
     },
     auth::RequireStudent,
     chat::{Conversation, Message, load_ai_history},
     error::ApiError,
+    exploration_store::repair::{
+        self,
+        control::{self, Decision},
+        guidance,
+    },
     observability::diagnostics::{self, AiActivity, AiSnapshot, Failure},
 };
 
@@ -263,10 +268,45 @@ struct RequestInputs<'a> {
     note_tag: &'a str,
     dimension_context: Option<&'a (serde_json::Value, Vec<String>, Vec<String>)>,
     exploration: Option<&'a crate::exploration_store::Context>,
+    repair_mode: &'a repair::Mode,
     vague_note: Option<&'a str>,
     local: bool,
     exploration_structured: bool,
     risky: bool,
+}
+
+/// 這回合的狀態後面再接已問過的問題、第一次回答的提醒與題目，離模型寫回覆的地方最近。
+fn with_reminders(
+    inputs: &RequestInputs<'_>,
+    context: &crate::exploration_store::Context,
+    hints: guidance::Hints,
+    turn_state: &str,
+) -> String {
+    let conv = inputs.conv;
+    // AI 還沒回覆過：學生這一則是在回答開場白
+    let first_answer = !conv.guiding_questions.is_empty()
+        && !inputs.history.iter().any(|m| m.role == ChatRole::Assistant);
+    let managed = !matches!(inputs.repair_mode, repair::Mode::Original);
+    // 帳本還沒更新完（Delayed）時不收尾
+    let closing =
+        hints == guidance::Hints::Close && matches!(inputs.repair_mode, repair::Mode::Current);
+    let asked = (managed && !closing)
+        .then(|| crate::exploration_socratic::asked_before(ai_replies(inputs.history)))
+        .flatten();
+    let turn_state = if let Some(asked) = asked {
+        format!("{turn_state}\n\n{asked}")
+    } else if first_answer {
+        let reminder = crate::exploration_socratic::first_answer_reminder(&context.prompts);
+        format!("{turn_state}\n\n{reminder}")
+    } else {
+        turn_state.to_owned()
+    };
+    if !managed {
+        return turn_state;
+    }
+    let opening = crate::chat::opening::pick(conv.id, &conv.guiding_questions);
+    let topic = crate::exploration_socratic::topic_reminder(&conv.title, opening, closing);
+    format!("{turn_state}\n\n{topic}")
 }
 
 fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiRequest {
@@ -340,8 +380,16 @@ fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiReques
     }
     if let Some(context) = inputs.exploration {
         if inputs.local {
-            let parts =
+            let mut parts =
                 crate::exploration_store::local_prompt_parts(context, &conv.title, &conv.language);
+            let hints = guidance::hints(
+                &inputs.state.config.exploration_parameters,
+                &context.registry,
+                crate::exploration_socratic::closed_before(ai_replies(inputs.history)),
+            );
+            inputs
+                .repair_mode
+                .adjust(&mut parts, context, &conv.title, &conv.language, hints);
             req.system = parts.system;
             if let Some(guard) = crate::exploration_store::loop_guard(context) {
                 req.system.push_str(&guard);
@@ -362,7 +410,8 @@ fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiReques
                 req.system = crate::exploration_store::structured_transport(&req.system);
             }
             if let Some(turn_state) = &parts.turn_state {
-                crate::exploration_store::attach_turn_state(&mut req, turn_state, inputs.note_tag);
+                let turn_state = with_reminders(inputs, context, hints, turn_state);
+                crate::exploration_store::attach_turn_state(&mut req, &turn_state, inputs.note_tag);
             }
         } else {
             req.system
@@ -434,21 +483,58 @@ async fn generate(
     messages: Vec<Message>,
     reply: &LiveReply,
 ) -> Result<Done, Event> {
-    if crate::off_topic::blocks_reply(state, user, conv, &messages).await {
-        return reply_off_topic(state, conv, &messages, reply).await;
-    }
     let exploration = crate::exploration_store::context(&state.pool, conv.id)
         .await
         .map_err(|_| event("error", json!({"code":"internal"})))?;
     let local = exploration
         .as_ref()
         .is_some_and(|c| c.registry.local_autonomy);
+    let repair_mode = repair::mode(&state.pool, conv.id, exploration.as_ref())
+        .await
+        .map_err(|_| event("error", json!({"code":"internal"})))?;
     let exploration_structured = exploration
         .as_ref()
         .and_then(|c| c.registry.strategy.as_ref())
         .is_some_and(|s| s.policy.structured_output);
     if local && !state.config.exploration_dynamic_available() {
         return Err(event("error", json!({"code":"local_experiment_disabled"})));
+    }
+    let decision = if matches!(repair_mode, repair::Mode::Original) {
+        Decision::Continue
+    } else {
+        control::decide(
+            messages
+                .iter()
+                .map(|m| (m.role.as_str(), m.content.as_str())),
+        )
+    };
+    if let Some(text) = decision.reply(&conv.language) {
+        let meta = TurnMeta {
+            exploration: None,
+            question_type: Some("wrap_up".into()),
+            advance: false,
+            reason: None,
+            dimensions: Default::default(),
+            off_topic: false,
+        };
+        // No model call, even if scoring or the repair worker is unavailable.
+        return persist_generated(
+            state,
+            conv,
+            reply,
+            text,
+            &meta,
+            false,
+            exploration.as_ref(),
+            decision,
+            true,
+        )
+        .await;
+    }
+    if crate::off_topic::blocks_reply(state, user, conv, &messages).await {
+        let student = messages.last().map(|m| m.id);
+        let text = crate::off_topic::warning(&conv.language);
+        return reply_off_topic(state, conv, student, text, reply).await;
     }
     let activity = AiActivity::new("chat_reply", Some(user), conv.classroom_id).statuses(200, 200);
     let dim_fut = async {
@@ -481,6 +567,7 @@ async fn generate(
     let settings = state.config.language_guard;
     let risky = is_risky_language(conv, &messages, settings);
     let vague_note = compute_vague_note(conv, local, &messages);
+    let student_message = messages.last().map(|m| m.id);
     let history: Vec<ChatTurn> = messages
         .into_iter()
         .map(|m| ChatTurn {
@@ -497,6 +584,7 @@ async fn generate(
         note_tag: &note_tag,
         dimension_context: dimension_context.as_ref(),
         exploration: exploration.as_ref(),
+        repair_mode: &repair_mode,
         vague_note: vague_note.as_deref(),
         local,
         exploration_structured,
@@ -526,11 +614,7 @@ async fn generate(
                         let use_guard = exploration.is_none() || structured;
                         let schema = structured.then(|| {
                             if local {
-                                crate::exploration_structured::reply_schema(
-                                    exploration
-                                        .as_ref()
-                                        .is_some_and(|c| c.registry.strategy.is_some()),
-                                )
+                                repair_mode.reply_schema(exploration.as_ref())
                             } else {
                                 crate::chat::dimension_dialogue::reply_schema()
                             }
@@ -613,6 +697,44 @@ async fn generate(
         return Err(event("error", json!({"code": "ai_unavailable"})));
     };
 
+    if meta.off_topic {
+        let last_question = crate::exploration_socratic::last_question(ai_replies(&history))
+            .or_else(|| crate::chat::opening::pick(conv.id, &conv.guiding_questions));
+        let text = crate::off_topic::back_to(&conv.language, last_question);
+        return reply_off_topic(state, conv, student_message, &text, reply).await;
+    }
+
+    persist_generated(
+        state,
+        conv,
+        reply,
+        &text,
+        &meta,
+        structured,
+        exploration.as_ref(),
+        decision,
+        false,
+    )
+    .await
+}
+
+// Deterministic control replies are saved before display, just like the fixed
+// off-topic warning. Ordinary model output has already streamed.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "保存回覆需要這一回合的完整資料，兩個呼叫端都在本檔"
+)]
+async fn persist_generated(
+    state: &AppState,
+    conv: &Conversation,
+    reply: &LiveReply,
+    text: &str,
+    meta: &TurnMeta,
+    structured: bool,
+    exploration: Option<&crate::exploration_store::Context>,
+    decision: Decision,
+    show_after_save: bool,
+) -> Result<Done, Event> {
     let claim = if reply.is_voice() {
         GenerationClaim::ReleaseAfterHeardSaved
     } else {
@@ -621,26 +743,32 @@ async fn generate(
     match save_reply(
         state,
         conv,
-        &text,
-        &meta,
+        text,
+        meta,
         claim,
         structured,
-        exploration.as_ref(),
+        exploration,
+        decision,
     )
     .await
     {
-        Ok(Some(saved)) => Ok(Done {
-            event: event(
-                "done",
-                json!({
-                    "message_id": saved.message_id,
-                    "question_type": saved.question_type,
-                    "suggest_end": saved.suggest_end,
-                    "ended": saved.ended,
-                }),
-            ),
-            released: saved.released,
-        }),
+        Ok(Some(saved)) => {
+            if show_after_save {
+                reply.delta(text);
+            }
+            Ok(Done {
+                event: event(
+                    "done",
+                    json!({
+                        "message_id": saved.message_id,
+                        "question_type": saved.question_type,
+                        "suggest_end": saved.suggest_end,
+                        "ended": saved.ended,
+                    }),
+                ),
+                released: saved.released,
+            })
+        }
         Ok(None) => Err(event("error", json!({"code": "conflict"}))),
         Err(e) => {
             tracing::error!(class = %crate::error::db_error_class(&e), "failed to save AI reply");
@@ -649,16 +777,22 @@ async fn generate(
     }
 }
 
-/// 判定離題：回固定提示，不呼叫教學 LLM。先存再顯示，存不成就不讓學生看到。
+fn ai_replies(history: &[ChatTurn]) -> impl DoubleEndedIterator<Item = &str> {
+    history
+        .iter()
+        .filter(|m| m.role == ChatRole::Assistant)
+        .map(|m| m.content.as_str())
+}
+
+/// 判定離題：回固定提示，不顯示也不使用教學 LLM 的回覆。先存再顯示，存不成就不讓學生看到。
 async fn reply_off_topic(
     state: &AppState,
     conv: &Conversation,
-    messages: &[Message],
+    student: Option<Uuid>,
+    text: &str,
     reply: &LiveReply,
 ) -> Result<Done, Event> {
-    let text = crate::off_topic::warning(&conv.language);
     let release = !reply.is_voice();
-    let student = messages.last().map(|m| m.id);
     let message_id = match save_off_topic_reply(state, conv.id, student, text, release).await {
         Ok(Some(id)) => id,
         Ok(None) => return Err(event("error", json!({"code": "conflict"}))),

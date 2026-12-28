@@ -515,6 +515,7 @@ fn parse_meta_accepts_valid_and_falls_back_on_garbage() {
             advance: false,
             reason: None,
             dimensions: Default::default(),
+            off_topic: false,
         }
     );
 }

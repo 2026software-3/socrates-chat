@@ -496,6 +496,19 @@ fn valid(probability: f64) -> Option<f64> {
     (0.0..=1.0).contains(&probability).then_some(probability)
 }
 
+/// 模型在回覆前判斷離題時的固定回覆：一句話，再問回原本的問題（需求方 2026-12-28：不做、也不讓學生選）。
+pub(crate) fn back_to(language: &str, question: Option<&str>) -> String {
+    let Some(question) = question else {
+        return warning(language).to_owned();
+    };
+    let line = match language {
+        "en" => "I can't help with that here. Let's get back to our discussion.",
+        "es" => "Aquí no puedo ayudarte con eso. Volvamos a nuestra conversación.",
+        _ => "這個我在這裡幫不上忙，我們回到剛才的討論。",
+    };
+    format!("{line}\n\n{question}")
+}
+
 pub(crate) fn warning(language: &str) -> &'static str {
     match language {
         "en" => {

@@ -11,6 +11,7 @@ pub(super) struct ExplorationConfig {
     pub strategy_ab: Option<u8>,
     pub active_classrooms: Vec<uuid::Uuid>,
     pub dynamic_all: bool,
+    pub ledger_model: Option<String>,
 }
 
 impl ExplorationConfig {
@@ -60,7 +61,8 @@ impl ExplorationConfig {
             || parameters.ambiguous_limit.is_some()
             || parameters.settle_answered
             || parameters.faithful_closing
-            || parameters.novelty_tau.is_some())
+            || parameters.novelty_tau.is_some()
+            || parameters.guidance)
             && !research_parameters_allowed(
                 dynamic_experiment,
                 shadow,
@@ -69,7 +71,7 @@ impl ExplorationConfig {
         {
             return Err(ConfigError(
                 "uncapped axes, validated evidence updates, drill_limit, ambiguous_limit, settle_answered, \
-                 faithful_closing and novelty_tau require dynamic-experiment exploration, \
+                 faithful_closing, novelty_tau and guidance require dynamic-experiment exploration, \
                  or EXPLORATION_ACTIVE_CLASSROOMS / EXPLORATION_DYNAMIC_ALL without shadow mode"
                     .into(),
             ));
@@ -93,6 +95,10 @@ impl ExplorationConfig {
             strategy_ab,
             active_classrooms,
             dynamic_all,
+            ledger_model: env::var("EXPLORATION_LEDGER_MODEL")
+                .ok()
+                .map(|model| model.trim().to_owned())
+                .filter(|model| !model.is_empty()),
         })
     }
 }
