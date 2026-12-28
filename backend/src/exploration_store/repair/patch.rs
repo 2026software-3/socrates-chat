@@ -92,7 +92,6 @@ pub(super) fn paths(reason: &str, b: &Value) -> Vec<String> {
                     "branch"
                 }
                 "unknown_debt" if group == "debt_operations" => "debt",
-                "unknown_event" if group == "debt_operations" => "supporting_event",
                 _ => continue,
             };
             add(format!("/{group}/{i}/{k}"));

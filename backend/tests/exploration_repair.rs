@@ -712,36 +712,98 @@ async fn editing_a_turn_saved_without_a_snapshot_keeps_no_deleted_fact(pool: PgP
     assert!(r.partial && r.events.is_empty() && r.pending_question.is_none());
 }
 
-#[sqlx::test]
-async fn phantom_question_is_dropped_live_without_a_repair(pool: PgPool) {
+/// The reply only restates the student, but the metadata describes a question.
+async fn describes_an_unasked_question(pool: &PgPool, repair: Script) -> (Fixture, Value) {
     let mut b = first();
     b["debt_operations"][0]["critical"] = json!(false);
     for field in ["schema_version", "progress_class", "major_change"] {
         b.as_object_mut().unwrap().remove(field);
     }
-    let f = Fixture::new(pool.clone(), vec![reply("You prefer pulling.", b.clone())]).await;
+    let live = reply("You prefer pulling.", b.clone());
+    let f = Fixture::new(pool.clone(), vec![live, repair]).await;
     f.say("I prefer pulling").await;
-    assert!(!f.tick().await, "no background repair is needed");
+    assert_eq!(first_reason(pool).await, "question_reply_mismatch");
+    (f, b)
+}
+
+#[sqlx::test]
+async fn a_question_nobody_asked_is_judged_in_the_background(pool: PgPool) {
+    let mut none = first();
+    none["debt_operations"] = json!([]);
+    none["next_question"] = Value::Null;
+    let (f, _) = describes_an_unasked_question(&pool, Script::Reply(vec![fixed(none)])).await;
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
     let r = snapshot(&pool, &f.id).await;
-    assert_eq!((r.revision, r.events.len(), r.debts.len()), (1, 1, 0));
+    assert_eq!((r.revision, r.rejected_turns), (1, 0));
+    assert_eq!((r.events.len(), r.debts.len()), (1, 0));
     assert!(r.pending_question.is_none());
-    let (stored, debug): (Value, Value) =
-        sqlx::query_as("SELECT batch,debug FROM exploration_evaluations")
+}
+
+async fn keeps_the_evidence(pool: PgPool, repair: Script) {
+    let (f, _) = describes_an_unasked_question(&pool, repair).await;
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (1, 0));
+    assert_eq!((r.events.len(), r.debts.len()), (1, 0));
+    assert!(r.pending_question.is_none());
+    let debug: Value =
+        sqlx::query_scalar("SELECT debug FROM exploration_evaluations WHERE conversation_id=$1")
+            .bind(f.id.parse::<Uuid>().unwrap())
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(stored, b, "what the model sent is kept as it was");
-    assert_eq!(debug["ledger_version"], "R3.11");
-    let rules: Vec<_> = debug["normalization"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| c["rule"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        rules,
-        ["debt_for_undelivered_question", "question_not_delivered"]
-    );
+    assert_eq!(debug["ledger_version"], "R3.12");
+    assert_eq!(debug["repair_method"], "question_unconfirmed");
+    assert_eq!(f.ai.request_count(), 2);
+}
+
+#[sqlx::test]
+async fn no_answer_about_the_question_keeps_the_student_evidence(pool: PgPool) {
+    keeps_the_evidence(pool, Script::Fail).await;
+}
+
+#[sqlx::test]
+async fn an_invalid_answer_about_the_question_keeps_the_student_evidence(pool: PgPool) {
+    let mut wrong = first();
+    wrong["events"][0]["evidence"] = json!("never said");
+    keeps_the_evidence(pool, Script::Reply(vec![fixed(wrong)])).await;
+}
+
+async fn left_out_request(pool: PgPool, usable: bool, pending: Option<&str>) {
+    let mut live = first();
+    live["debt_operations"] = json!([]);
+    live["next_question"] = Value::Null;
+    let mut asked = live.clone();
+    asked["next_question"] = json!({"text":"Give me an example.","branch":"a","debt":null,
+            "opens_topic":false,"pending_label":null});
+    let repair = if usable {
+        Script::Reply(vec![fixed(asked)])
+    } else {
+        Script::Fail
+    };
+    let f = Fixture::new(
+        pool.clone(),
+        vec![reply("I see. Give me an example.", live), repair],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    assert_eq!(first_reason(&pool).await, "unrecorded_request");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns, r.events.len()), (1, 0, 1));
+    assert_eq!(r.pending_question.map(|q| q.text).as_deref(), pending);
+}
+
+#[sqlx::test]
+async fn a_request_the_metadata_left_out_is_recorded(pool: PgPool) {
+    left_out_request(pool, true, Some("Give me an example.")).await;
+}
+
+#[sqlx::test]
+async fn a_left_out_request_nobody_confirms_costs_no_evidence(pool: PgPool) {
+    left_out_request(pool, false, None).await;
 }
 
 /// One NEW_REASON on the first line with the given quote, as a background rebuild returns it.
@@ -945,6 +1007,7 @@ async fn a_request_without_a_question_mark_stays_pending(pool: PgPool) {
     asked["next_question"]["text"] = json!("Give me an example.");
     let mut described = first();
     described["next_question"]["text"] = json!("Which example?");
+    described["debt_operations"][0]["critical"] = json!(false);
     let f = Fixture::new(
         pool.clone(),
         vec![
@@ -1023,4 +1086,93 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .unwrap();
     assert_eq!(debug["dialogue_policy"], "G4.1");
     assert!(debug["ledger_version"].is_string());
+}
+
+#[sqlx::test]
+async fn a_field_patch_may_not_overwrite_the_claim(pool: PgPool) {
+    let mut unknown = exception("REVISE", "Accidents are fine", json!([]));
+    unknown["branch_operations"][0]["branch"] = json!("B9");
+    let whole = "Prefer pulling, except by accident";
+    let f = adds_an_exception(&pool, unknown, exception("REVISE", whole, json!(["E1"]))).await;
+    assert_eq!(first_reason(&pool).await, "unknown_branch");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(r.branches[0].proposition, whole);
+    let requests = f.ai.requests.lock().unwrap();
+    assert!(
+        !requests[2].messages[0].content.contains("allowed_paths"),
+        "one field cannot make an unseen claim safe"
+    );
+}
+
+#[sqlx::test]
+async fn an_unknown_event_is_rebuilt_even_next_to_a_supporting_event(pool: PgPool) {
+    let mut live = exception("REVISE", "Prefer pulling", json!(["E8"]));
+    live["debt_operations"] = json!([{"op":"RESOLVE","debt":"D1","evidence":"accidents are fine",
+        "supporting_event":"event:0","resolution_reason":"a reason"}]);
+    let f = adds_an_exception(&pool, live, rebuilt("accidents are fine")).await;
+    assert_eq!(first_reason(&pool).await, "unknown_event");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+}
+
+/// The student speaks about something else, on a new line, and the pending debt is closed.
+fn answers_elsewhere() -> Value {
+    let mut b = rebuilt("intent decides punishment");
+    b["branch_operations"] = json!([{"op":"ADD","reference":"NEW1","proposition":"Intent decides punishment",
+        "label":"Punishment","evidence":"intent decides punishment","supersedes":null}]);
+    b["events"][0]["branch"] = json!("NEW1");
+    b["debt_operations"] = json!([{"op":"RESOLVE","debt":"D1","evidence":"not sure yet"}]);
+    b
+}
+
+#[sqlx::test]
+async fn an_answer_on_a_new_line_is_recorded_again_not_moved(pool: PgPool) {
+    let mut again = answers_elsewhere();
+    again["events"][0]["kind"] = json!("CORE_CLAIM");
+    again["debt_operations"] = json!([]);
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reply("I see.", answers_elsewhere()),
+            Script::Reply(vec![fixed(again)]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("not sure yet, but intent decides punishment").await;
+    assert_eq!(first_reason(&pool).await, "answer_on_another_line");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(r.debts[0].status, "open");
+    assert_eq!(r.events[1].branch, r.branches[1].id);
+}
+
+/// Each reason for recording a turn again costs one call, even when the second attempt fails.
+async fn fails_twice(pool: PgPool, bad: Value) {
+    let f = adds_an_exception(&pool, bad.clone(), bad).await;
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 1));
+    assert_eq!(facts(&r), ["Prefer pulling"]);
+    assert_eq!(f.ai.request_count(), 3);
+}
+
+#[sqlx::test]
+async fn one_quote_for_two_facts_twice_is_final(pool: PgPool) {
+    let mut two = rebuilt("accidents are fine");
+    let mut other = two["events"][0].clone();
+    other["proposition"] = json!("Intent matters");
+    two["events"].as_array_mut().unwrap().push(other);
+    fails_twice(pool, two).await;
+}
+
+#[sqlx::test]
+async fn an_unknown_event_twice_is_final(pool: PgPool) {
+    fails_twice(pool, exception("REVISE", "Prefer pulling", json!(["E8"]))).await;
 }

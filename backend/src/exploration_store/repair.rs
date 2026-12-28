@@ -11,8 +11,8 @@ use super::{Context, LOCAL_PROMPT_VERSION, LocalPrompt};
 use crate::{
     AppState,
     ai::{AiError, AiRequest, ChatRole, ChatTurn, collect_background},
-    argument_registry::{Candidate, Registry, key},
-    exploration_events::{Batch, BranchOperation},
+    argument_registry::{Candidate, Evaluation, Registry, TurnEvidence, key},
+    exploration_events::{Batch, BranchOperation, DebtOperation, Engagement, Wrapup},
     exploration_socratic as socratic,
     observability::diagnostics::AiActivity,
 };
@@ -91,13 +91,27 @@ pub(crate) async fn rewind(
     Ok(())
 }
 
+/// Where a batch comes from. Only a rebuild was made with the full ledger in view; correcting
+/// one field of a live batch does not make the rest of it any better informed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Origin {
+    Live,
+    Patched,
+    Rebuilt,
+}
+
 /// UPDATE or REVISE writes a different claim on an existing line. The live reply is never shown
 /// the claims, so it cannot know what it replaces: the turn is recorded again with the full
 /// ledger. There REVISE may change a claim, and UPDATE, which leaves every earlier event
 /// active, still may not.
-pub(super) const CLAIM_CHANGED: &str = "claim_changed_without_view";
+const CLAIM_CHANGED: &str = "claim_changed_without_view";
+/// The pending debt is resolved, but the only new statements are on lines created this turn.
+/// Either the line or the resolution is wrong, and which one is a question of meaning.
+const ANSWER_ELSEWHERE: &str = "answer_on_another_line";
+/// The reply seems to ask for something without a question mark, and nothing was recorded.
+const UNRECORDED_REQUEST: &str = "unrecorded_request";
 
-pub(super) fn changes_claim_unseen(batch: &Batch, registry: &Registry, historical: bool) -> bool {
+fn changes_claim_unseen(batch: &Batch, registry: &Registry, origin: Origin) -> bool {
     batch.branch_operations.iter().any(|op| {
         let (branch, proposition) = match op {
             BranchOperation::Update {
@@ -109,7 +123,7 @@ pub(super) fn changes_claim_unseen(batch: &Batch, registry: &Registry, historica
                 branch,
                 proposition,
                 ..
-            } if !historical => (branch, proposition),
+            } if origin != Origin::Rebuilt => (branch, proposition),
             _ => return false,
         };
         registry
@@ -117,6 +131,69 @@ pub(super) fn changes_claim_unseen(batch: &Batch, registry: &Registry, historica
             .iter()
             .any(|b| b.id == *branch && key(&b.proposition) != key(proposition))
     })
+}
+
+fn answers_elsewhere(batch: &Batch, registry: &Registry) -> bool {
+    let pending = registry
+        .pending_question
+        .as_ref()
+        .and_then(|q| q.debt.as_ref())
+        .and_then(|id| registry.debts.iter().find(|d| d.id == *id));
+    let created = |line: &str| {
+        batch
+            .branch_operations
+            .iter()
+            .any(|op| matches!(op, BranchOperation::Add { reference, .. } if reference == line))
+    };
+    let resolves = |id: &str| {
+        batch
+            .debt_operations
+            .iter()
+            .any(|op| matches!(op, DebtOperation::Resolve { debt, .. } if debt == id))
+    };
+    !batch.events.is_empty()
+        && batch.events.iter().all(|e| created(&e.branch))
+        && pending.is_some_and(|debt| resolves(&debt.id))
+}
+
+/// Apply one batch, plus the rules of managed conversations (`guarded`). Shared by the live
+/// path, the background path and the historical replay. A rejected batch changes nothing.
+pub(super) fn apply(
+    registry: &mut Registry,
+    batch: &Batch,
+    turn: TurnEvidence<'_>,
+    origin: Origin,
+    guarded: bool,
+) -> Result<Evaluation, &'static str> {
+    let before = registry.clone();
+    let reply = turn.reply_text;
+    let outcome = registry.apply(batch, turn);
+    if !guarded {
+        return outcome;
+    }
+    let live = origin == Origin::Live;
+    // A turn that fails for a reason nobody may retry keeps that reason.
+    let recoverable = outcome.as_ref().err().is_none_or(|e| retryable(e));
+    let reason = if recoverable && changes_claim_unseen(batch, &before, origin) {
+        CLAIM_CHANGED
+    } else if live
+        && outcome.as_ref().err() == Some(&"unsupported_debt_resolution")
+        && answers_elsewhere(batch, &before)
+    {
+        ANSWER_ELSEWHERE
+    } else if live
+        && outcome.is_ok()
+        && batch.next_question.is_none()
+        && batch.wrapup_intent == Wrapup::None
+        && batch.engagement != Engagement::End
+        && normalize::starts_a_request(reply)
+    {
+        UNRECORDED_REQUEST
+    } else {
+        return outcome;
+    };
+    *registry = before;
+    Err(reason)
 }
 
 /// The quote is the student's, but from a message before this one. That is a wrong reference,
@@ -188,6 +265,8 @@ pub(super) fn retryable(reason: &str) -> bool {
             | "duplicate_evidence"
             | EARLIER_EVIDENCE
             | CLAIM_CHANGED
+            | ANSWER_ELSEWHERE
+            | UNRECORDED_REQUEST
     )
 }
 
@@ -382,27 +461,64 @@ impl Work {
                     | "metadata_too_large"
                     | "operation_limit"
                     | "duplicate_evidence"
+                    | "unknown_event"
+                    | "unasked_question"
+                    | "debt_question_mismatch"
                     | EARLIER_EVIDENCE
                     | CLAIM_CHANGED
+                    | ANSWER_ELSEWHERE
+                    | UNRECORDED_REQUEST
             )
-            || self.unmarked_request()
+            || self.question_unclear()
         {
             return None;
         }
         let b = &self.original_batch.as_ref()?.0;
-        let paths = patch::paths(&self.initial_reason, b);
-        // The unknown reference is in a list (`invalidate_events`), which no field patch covers.
-        if paths.is_empty() && self.initial_reason == "unknown_event" {
+        // The claim was written without seeing any line, so naming the right one is not enough.
+        let rewrites = |op: &Value| op["op"] == "UPDATE" || op["op"] == "REVISE";
+        if self.initial_reason == "unknown_branch"
+            && b["branch_operations"]
+                .as_array()
+                .is_some_and(|ops| ops.iter().any(rewrites))
+        {
             return None;
         }
-        Some(paths)
+        Some(patch::paths(&self.initial_reason, b))
     }
 
-    /// The described question is not in the reply, which may ask for something else without a
-    /// question mark. Only the model can say what was asked.
-    fn unmarked_request(&self) -> bool {
+    /// The described question is not in the reply, and the reply has no question mark. It may ask
+    /// for something in other words, or for nothing: only the model can say which.
+    fn question_unclear(&self) -> bool {
         self.initial_reason == "question_reply_mismatch"
-            && normalize::may_ask_without_mark(&self.reply)
+            && !normalize::has_question_mark(&self.reply)
+    }
+
+    /// When only the question of the reply is in doubt, a second recording that cannot be used
+    /// must not cost the student's evidence: the first one is kept without that question.
+    fn unless_confirmed(&self, c: &Context, answer: Option<&Value>) -> Option<Value> {
+        if self.base_revision != c.registry.revision as i64
+            || !(self.question_unclear() || self.initial_reason == UNRECORDED_REQUEST)
+        {
+            return None;
+        }
+        let accepted = |v: &Value, origin| {
+            let v = normalize::normalize(v, c).value;
+            dialogue::review(&v, &c.student_text).is_none()
+                && super::parse_batch(c, &v).is_ok_and(|batch| {
+                    let turn = TurnEvidence {
+                        student_id: c.student_id,
+                        student_text: &c.student_text,
+                        reply_text: &self.reply,
+                        previous_question_heard: c.previous_question_heard,
+                    };
+                    apply(&mut c.registry.clone(), &batch, turn, origin, true).is_ok()
+                })
+        };
+        if answer.is_some_and(|v| accepted(v, Origin::Rebuilt)) {
+            return None;
+        }
+        let first = normalize::without_question(&self.original_batch.as_ref()?.0)?;
+        accepted(&first, Origin::Patched).then_some(first)
     }
 
     fn request(&self, context: &Context) -> AiRequest {
@@ -443,7 +559,7 @@ impl Work {
             "student_text": self.student,
             "delivered_reply": self.reply,
             "reason": self.initial_reason,
-            "rejected": if stale || matches!(self.initial_reason.as_str(), EARLIER_EVIDENCE | CLAIM_CHANGED) { None } else { self.original_batch.as_ref().map(|v| &v.0) }
+            "rejected": if stale || matches!(self.initial_reason.as_str(), EARLIER_EVIDENCE | CLAIM_CHANGED | ANSWER_ELSEWHERE) { None } else { self.original_batch.as_ref().map(|v| &v.0) }
         });
         AiRequest {
             system,
@@ -507,6 +623,8 @@ async fn mark(tx: &mut Tx<'_>, job: &Work, status: &str) -> Db<()> {
     .await?;
     Ok(())
 }
+
+const REBUILD: &str = "rebuild";
 
 async fn finish(
     pool: &PgPool,
@@ -591,7 +709,11 @@ async fn finish(
         c,
         fixed,
         &job.reply,
-        true,
+        if method == REBUILD {
+            Origin::Rebuilt
+        } else {
+            Origin::Patched
+        },
     )
     .await?
     .is_some();
@@ -629,7 +751,7 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
     // the audit keep the original.
     let normalized = match job.original_batch.as_mut() {
         Some(Json(raw)) if job.base_revision == c.registry.revision as i64 => {
-            let n = normalize::normalize(raw, &c, &job.reply);
+            let n = normalize::normalize(raw, &c);
             *raw = n.value;
             n.changes
         }
@@ -657,7 +779,7 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
         if matches!(
             job.initial_reason.as_str(),
             "question_reply_mismatch" | "missing_question_binding"
-        ) && !job.unmarked_request()
+        ) && !job.question_unclear()
         {
             // A stale or ambiguous reference is never an excuse to guess an old binding.
             let original = job
@@ -726,10 +848,14 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
                             };
                         }
                     } else {
-                        method = "rebuild";
+                        method = REBUILD;
                         fixed = Some(answer);
                     }
                 }
+            }
+            if let Some(first) = job.unless_confirmed(&c, fixed.as_ref()) {
+                fixed = Some(first);
+                method = "question_unconfirmed";
             }
             // Do not turn an invalid patch into an unrelated missing_metadata diagnosis.
             if fixed.is_none() && job.scope(&c).is_some() {

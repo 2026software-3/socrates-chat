@@ -1,7 +1,6 @@
 // Replay one historical prefix at a time. Never reuse experimental edits as facts.
 #![expect(clippy::print_stdout, reason = "這是在終端機看結果的唯讀診斷工具")]
 use super::*;
-use crate::argument_registry::TurnEvidence;
 use crate::exploration_store::{
     bind_rejected_question, context_complete, honor_offered_close, parse_batch,
 };
@@ -43,7 +42,7 @@ fn run(c: &Context, row: &Row, v: Option<&Value>, historical: bool) -> (Registry
     } else {
         None
     };
-    run_mapped(c, c, row, v, historical, gate)
+    run_mapped(c, c, row, v, historical, gate, row.normalized)
 }
 fn run_mapped(
     c: &Context,
@@ -52,11 +51,12 @@ fn run_mapped(
     v: Option<&Value>,
     historical: bool,
     gate: Option<&'static str>,
+    guarded: bool,
 ) -> (Registry, bool, String) {
     let mut next = c.registry.clone();
     let normalized = v
         .filter(|_| row.normalized)
-        .map(|raw| normalize::normalize(raw, source, &row.reply).value);
+        .map(|raw| normalize::normalize(raw, source).value);
     let v = normalized.as_ref().or(v);
     let b = if row.reason == control::UNSCORED {
         Err(control::UNSCORED)
@@ -70,7 +70,15 @@ fn run_mapped(
         if let Some(code) = gate {
             return Err(code);
         }
-        next.apply(
+        // A background row does not say here whether it was patched or rebuilt; the
+        // rebuild rules are the wider ones, and the saved result is compared below.
+        let origin = if historical {
+            Origin::Rebuilt
+        } else {
+            Origin::Live
+        };
+        super::apply(
+            &mut next,
             batch,
             TurnEvidence {
                 student_id: c.student_id,
@@ -78,6 +86,8 @@ fn run_mapped(
                 reply_text: &row.reply,
                 previous_question_heard: c.previous_question_heard,
             },
+            origin,
+            guarded,
         )
     });
     let ok = result.is_ok();
@@ -265,6 +275,7 @@ async fn historical_read_only() {
             chosen,
             row.historical || alternate.is_some(),
             gate,
+            row.normalized,
         );
         credited += usize::from(good);
         flagged += usize::from(gate.is_some());
@@ -431,8 +442,10 @@ struct Comparison {
     turns: usize,
     before: usize,
     after: usize,
-    /// Accepted before, rejected after. Must stay zero.
+    /// Accepted before, rejected for good after. Must stay zero.
     lost: usize,
+    /// Accepted before, now sent to the background to be recorded again.
+    again: usize,
     /// Accepted both times, but the ledger differs.
     changed: usize,
     rejected_before: BTreeMap<String, usize>,
@@ -477,11 +490,11 @@ fn compare(
             && let Some(raw) = live
         {
             let gate = |v: &Value| dialogue::review(v, &row.student);
-            let n = normalize::normalize(&raw, &c, &row.reply);
+            let n = normalize::normalize(&raw, &c);
             row.normalized = false;
-            let before = run_mapped(&c, &c, row, Some(&raw), false, gate(&raw));
+            let before = run_mapped(&c, &c, row, Some(&raw), false, gate(&raw), false);
             let review = gate(&raw).or_else(|| gate(&n.value));
-            let after = run_mapped(&c, &c, row, Some(&n.value), false, review);
+            let after = run_mapped(&c, &c, row, Some(&n.value), false, review, true);
             found.push((before, after, n.changes));
         }
         registry = next;
@@ -490,7 +503,9 @@ fn compare(
         total.turns += 1;
         total.before += usize::from(was);
         total.after += usize::from(is);
-        total.lost += usize::from(was && !is);
+        let again = retryable(&new_reason);
+        total.again += usize::from(was && !is && again);
+        total.lost += usize::from(was && !is && !again);
         total.changed += usize::from(was && is && old != new);
         if !was {
             *total.rejected_before.entry(old_reason).or_default() += 1;
@@ -509,7 +524,7 @@ fn compare(
 /// `DATABASE_URL=... cargo test --lib before_after_read_only -- --ignored --nocapture`
 /// Prints counts only, never message text.
 #[tokio::test]
-#[ignore = "R3.10 local historical comparison only"]
+#[ignore = "R3.12 local historical comparison only"]
 async fn before_after_read_only() {
     let pool = PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
         .await
@@ -546,6 +561,7 @@ async fn before_after_read_only() {
         "conversations={} skipped={skipped:?}\n{total:#?}",
         conversations.len()
     );
+    assert!(total.turns > 0, "nothing could be compared");
     assert_eq!(total.lost, 0, "normalisation must not reject a valid turn");
 }
 
@@ -651,13 +667,17 @@ fn synthetic_dialogue_before_and_after() {
     .unwrap();
     assert_eq!(
         (total.turns, total.before, total.after),
-        (5, 1, 4),
+        (5, 1, 2),
         "{total:#?}"
     );
     assert_eq!((total.lost, total.changed), (0, 0));
-    // Evidence the student never gave is still refused.
+    // Borrowed words and a question missing from the reply go to the background; evidence the
+    // student never gave is still refused.
     assert_eq!(
         total.rejected_after,
-        BTreeMap::from([("invalid_evidence".into(), 1)])
+        BTreeMap::from([
+            ("invalid_evidence".into(), 2),
+            ("question_reply_mismatch".into(), 1)
+        ])
     );
 }
