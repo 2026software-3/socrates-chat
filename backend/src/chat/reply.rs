@@ -30,8 +30,10 @@ use crate::{
     observability::diagnostics::{self, AiActivity, AiSnapshot, Failure},
 };
 
-pub(crate) use live::{Abandoned, LiveReply, ReplyText};
+pub(crate) use live::Abandoned;
 pub use live::{EventStream, LiveReplies, event, single_event};
+#[doc(hidden)]
+pub use live::{LiveReply, ReplyText};
 pub use persistence::claim_generation;
 pub(crate) use persistence::{current_suggest_end, release_generation, save_heard};
 
