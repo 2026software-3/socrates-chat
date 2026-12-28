@@ -15,7 +15,7 @@ use crate::{
     AppState,
     ai::{AiError, AiRequest, ChatRole, ChatTurn, collect_background},
     argument_registry::{Candidate, Evaluation, Registry, TurnEvidence, key},
-    exploration_events::{Batch, BranchOperation, DebtOperation, Engagement, Wrapup},
+    exploration_events::{Batch, BranchOperation, DebtOperation, Engagement, StudentAdded, Wrapup},
     exploration_socratic as socratic,
     observability::diagnostics::AiActivity,
 };
@@ -114,8 +114,7 @@ const BARE_PROPOSITION: &str = "proposition_without_content";
 const ANSWER_ELSEWHERE: &str = "answer_on_another_line";
 /// The reply seems to ask for something without a question mark, and nothing was recorded.
 const UNRECORDED_REQUEST: &str = "unrecorded_request";
-/// The whole message is a short answer such as "可以" or "後者", and nothing was recorded. It may
-/// carry a position or a choice, or only a nod: that depends on what was asked.
+/// The student answered and nothing was recorded: see [`answer_left_out`].
 const UNRECORDED_ANSWER: &str = "unrecorded_answer";
 
 /// Every operation is listed, so a new one cannot be added without deciding this. A rebuild
@@ -159,6 +158,21 @@ fn has_bare_proposition(batch: &Batch) -> bool {
         .map(|e| &e.proposition)
         .chain(lines)
         .any(|p| normalize::is_bare_answer(p))
+}
+
+/// Nothing was recorded, although the model itself says the student added something, or the whole
+/// message is a short answer such as "可以" or "後者". A short answer may carry a position or a
+/// choice, or only a nod: that depends on what was asked. A closing reply asks nothing further, so
+/// a short answer counts there only when it answers a recorded question.
+fn answer_left_out(batch: &Batch, registry: &Registry, student: &str) -> bool {
+    if !batch.events.is_empty() || matches!(batch.engagement, Engagement::End | Engagement::Refusal)
+    {
+        return false;
+    }
+    let asked = batch.wrapup_intent == Wrapup::None
+        || (registry.parameters.guidance && registry.pending_question.is_some());
+    batch.student_added == Some(StudentAdded::SomethingNew)
+        || (asked && normalize::is_bare_answer(student))
 }
 
 fn answers_elsewhere(batch: &Batch, registry: &Registry) -> bool {
@@ -220,13 +234,7 @@ pub(super) fn apply(
         && normalize::starts_a_request(reply)
     {
         UNRECORDED_REQUEST
-    } else if live
-        && outcome.is_ok()
-        && batch.events.is_empty()
-        && batch.wrapup_intent == Wrapup::None
-        && !matches!(batch.engagement, Engagement::End | Engagement::Refusal)
-        && normalize::is_bare_answer(student)
-    {
+    } else if live && outcome.is_ok() && answer_left_out(batch, &before, student) {
         UNRECORDED_ANSWER
     } else {
         return outcome;

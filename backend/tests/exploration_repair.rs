@@ -754,7 +754,7 @@ async fn keeps_the_evidence(pool: PgPool, repair: Script) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(debug["ledger_version"], "R3.15");
+    assert_eq!(debug["ledger_version"], "R3.16");
     assert_eq!(debug["repair_method"], "question_unconfirmed");
     assert_eq!(f.ai.request_count(), 2);
 }
@@ -1776,4 +1776,93 @@ async fn a_discussion_that_can_end_is_summed_up_once(pool: PgPool) {
 #[sqlx::test]
 async fn without_the_setting_nothing_is_summed_up(pool: PgPool) {
     assert_eq!(talk_past_the_end(&pool, false).await, [(false, true); 4]);
+}
+
+const LEFT_OUT: &str = "The teacher is responsible too";
+
+/// The student gives a first position, then says `text`, which the reply records as `live`.
+/// Whether that second turn was recorded again, and the ledger afterwards.
+async fn left_out(pool: &PgPool, on: bool, text: &str, live: Script) -> (bool, Registry) {
+    let mut added = rebuilt(text);
+    added["events"][0]["proposition"] = json!(LEFT_OUT);
+    let scripts = vec![
+        reply("Why?", first()),
+        live,
+        Script::Reply(vec![fixed(added)]),
+    ];
+    let f = guided_fixture(pool, on, scripts).await;
+    if !on {
+        sqlx::query(
+            "UPDATE exploration_states SET state=jsonb_set(state,'{parameters,guidance}','false')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    for text in ["I prefer pulling", text] {
+        offers_the_end(&f, text).await;
+    }
+    let again = f.tick().await;
+    assert!(!f.tick().await, "recorded again once at most");
+    (again, snapshot(pool, &f.id).await)
+}
+
+/// A reply without a question that records nothing.
+fn records_nothing(added: &str, wrapup: &str) -> Script {
+    let mut b = batch();
+    b["student_added"] = json!(added);
+    b["wrapup_intent"] = json!(wrapup);
+    reply("You began with pulling.", b)
+}
+
+#[sqlx::test]
+async fn an_answer_the_model_calls_new_is_recorded_again(pool: PgPool) {
+    let live = records_nothing("something_new", "none");
+    let (again, r) = left_out(&pool, true, "you are responsible too", live).await;
+    assert!(again);
+    assert_eq!(first_reason(&pool).await, "unrecorded_answer");
+    assert!(facts(&r).contains(&LEFT_OUT));
+}
+
+#[sqlx::test]
+async fn an_empty_record_the_model_explains_is_not_recorded_again(pool: PgPool) {
+    let live = records_nothing("did_not_understand", "none");
+    let (again, _) = left_out(&pool, true, "that is hard to follow for me", live).await;
+    assert!(!again);
+}
+
+#[sqlx::test]
+async fn a_short_answer_left_out_by_the_closing_is_recorded_again(pool: PgPool) {
+    let (again, r) = left_out(
+        &pool,
+        true,
+        "yes",
+        records_nothing("nothing_new", "closing"),
+    )
+    .await;
+    assert!(again);
+    assert!(facts(&r).contains(&LEFT_OUT));
+    assert_ne!(
+        r.candidate,
+        socrates_chat_backend::argument_registry::Candidate::Exploring
+    );
+}
+
+#[sqlx::test]
+async fn a_request_for_a_summary_is_not_recorded_again(pool: PgPool) {
+    let live = records_nothing("other", "closing");
+    let (again, _) = left_out(&pool, true, "please sum it up for me", live).await;
+    assert!(!again);
+}
+
+#[sqlx::test]
+async fn without_the_setting_a_closing_records_nothing_again(pool: PgPool) {
+    let (again, _) = left_out(
+        &pool,
+        false,
+        "yes",
+        records_nothing("nothing_new", "closing"),
+    )
+    .await;
+    assert!(!again);
 }
