@@ -41,7 +41,7 @@
 
 ## Kokoro 替換驗證
 
-Kokoro 的 GPU 單請求評估見 [`scripts/voice-benchmark/RESULTS.md`](../../scripts/voice-benchmark/RESULTS.md)。隔離容器以 RTX 4050 測試中文，Kokoro API 與 `sglang-omni` 原生 TTS 客戶端經轉接層均可取得 24 kHz PCM。該評估用 `zf_xiaobei` 與繁體原文，部署則是 `zm_yunjian` 與轉接層轉成的簡體文字，數字只能當量級參考。這不代表 Rust／WebSocket／ASR 的完整語音鏈路已用 Kokoro 重測，或已確認多人容量；部署前須以部署設定重測。
+原 2026-11-12 的 Kokoro GPU 單請求評估紀錄（`scripts/voice-benchmark/RESULTS.md`，已移除）以隔離容器在 RTX 4050 測試中文，Kokoro API 與 `sglang-omni` 原生 TTS 客戶端經轉接層均可取得 24 kHz PCM。該評估用 `zf_xiaobei` 與繁體原文，部署則是 `zm_yunjian` 與轉接層轉成的簡體文字，數字只能當量級參考。這不代表 Rust／WebSocket／ASR 的完整語音鏈路已用 Kokoro 重測，或已確認多人容量；部署前須以部署設定重測。
 
 ## 先前 Qwen 實測結果
 
