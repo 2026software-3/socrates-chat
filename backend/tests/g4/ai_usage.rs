@@ -199,8 +199,8 @@ async fn voice_calls_count_against_the_same_budget(pool: PgPool) {
     assert_eq!(usage(&app, Some(&a.student)).await.1["used"], 2);
 }
 
-#[test]
-fn refund_with_overlapping_requests_keeps_the_other_requests_slot() {
+#[tokio::test]
+async fn refund_with_overlapping_requests_keeps_the_other_requests_slot() {
     use std::time::Instant;
 
     use sqlx::postgres::PgPoolOptions;
