@@ -728,7 +728,11 @@ async fn run_translation(state: AppState, task: TranslateTask) {
         "summary_translation",
         async {
             let job_metric = state.metrics.track_background_job("summary_translation");
-            let _ = job_store::mark_running(&state.pool, task.job).await;
+            if !job_store::try_start(&state.pool, task.job).await {
+                state.translation_limit.refund(task.user, task.slot);
+                job_metric.finish("failed");
+                return;
+            }
             let outcome = translate_and_store(&state, &task).await;
             let status = if outcome.is_ok() { "ok" } else { "failed" };
             let finished = match outcome {
