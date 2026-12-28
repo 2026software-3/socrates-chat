@@ -2,8 +2,8 @@ import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { AssistantRuntimeProvider, useAuiState, useLocalRuntime } from '@assistant-ui/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useNavigate } from 'react-router'
-import { ArrowRight, ChartColumn, Eye, Flag } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router'
+import { ArrowRight, ChartColumn, Eye, Flag, Network } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { useConversationWorkspace } from '@/components/vedute/shell/shell-context'
 import { Button as VeduteButton } from '@/components/vedute/button'
@@ -22,7 +22,6 @@ import type { RecognitionSource } from '@/features/chat/voice/recognizer'
 import { ChatThread } from '@/features/chat/chat-thread'
 import { createEditHandoff, MessageEditProvider, useMessageEdit } from '@/features/chat/message-edit-context'
 import { DiscussionCompleted, EndConfirmation } from '@/features/chat/dialogue-end-dialogs'
-import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
 import { RecommendationsPanel } from '@/features/chat/recommendations-panel'
@@ -32,6 +31,11 @@ import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
 import { useServerResource } from '@/lib/use-server-resource'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
+
+function showSummary(element: HTMLElement) {
+  element.scrollIntoView?.({ block: 'start' })
+  element.focus({ preventScroll: true })
+}
 
 export type SummaryTiming = { pollMs?: number; maxPollMs?: number }
 
@@ -207,9 +211,17 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     }
   }
 
+  // 從邏輯樹返回時直接停在總結；只看進頁當下的網址
+  const returning = useRef(useLocation().hash === '#summary' && detail.status === 'ended')
+  const summaryRef = useCallback((element: HTMLElement | null) => {
+    endedSummary.current = element
+    if (!element || !returning.current) return
+    returning.current = false
+    showSummary(element)
+  }, [])
+
   function goToSummary() {
-    endedSummary.current?.scrollIntoView?.({ block: 'start' })
-    endedSummary.current?.focus({ preventScroll: true })
+    if (endedSummary.current) showSummary(endedSummary.current)
   }
 
   function reviewConversation() {
@@ -312,7 +324,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       </div>
         {ended ? (
           <section
-            ref={endedSummary}
+            ref={summaryRef}
             tabIndex={-1}
             aria-label={t('chat.end.summary')}
             className="mx-auto flex w-full max-w-192 scroll-mt-18 flex-col gap-6 px-4 py-6 wrap-anywhere md:px-6 lg:grid lg:max-w-262 lg:grid-cols-[minmax(0,1fr)_--spacing(94)] lg:items-start lg:py-10"
@@ -340,7 +352,9 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
               <VeduteButton variant="quiet" className="whitespace-normal" onClick={reviewConversation}>
                 <Eye aria-hidden />{t('chat.summary.reviewConversation')}
               </VeduteButton>
-              <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
+              <VeduteButton asChild variant="quiet">
+                <Link to={`/conversations/${detail.id}/argument-tree`}><Network aria-hidden />{t('chat.tree.button')}</Link>
+              </VeduteButton>
               {radarDetail ? (
                 <VeduteButton variant="quiet" className="whitespace-normal" onClick={() => {
                   radarDetail.scrollIntoView({ block: 'center' })

@@ -20,9 +20,9 @@ test('a saved argument tree has its own page, survives a reload and leads back t
 test('every thought can be reached and its quote opened with the keyboard', async ({ page }) => {
   await page.goto('/conversations/dialogue-shift/argument-tree')
   const cards = page.locator('details > summary')
-  await expect(cards).toHaveCount(9)
+  await expect(cards).toHaveCount(10)
   await cards.first().focus()
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 10; i++) {
     await expect(cards.nth(i)).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.locator('details').nth(i).locator('blockquote')).toBeVisible()
@@ -32,6 +32,7 @@ test('every thought can be reached and its quote opened with the keyboard', asyn
   await expect(page.getByText('你在第 2 回合說').first()).toBeVisible()
   await expect(page.getByText('蘇格拉底在第 2 回合問')).toBeVisible()
   await expectNoA11yViolations(page)
+  await page.evaluate(() => window.scrollTo(0, 0))
   await expectScreenshot(page, 'quotes.png')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })

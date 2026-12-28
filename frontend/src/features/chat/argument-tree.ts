@@ -37,19 +37,55 @@ export type ArgumentTreeView = {
   completed_at: string | null
 }
 
-export type KeyedNode = Omit<ArgumentNode, 'children'> & { key: string; children: KeyedNode[] }
+type RootName = 'current' | 'original'
+export type KeyedNode = Omit<ArgumentNode, 'children'> & {
+  key: string
+  /** 只有根節點有值。 */
+  root?: RootName
+  /** 往上每一層都是理由，直接支撐目前的主張。 */
+  supports: boolean
+  children: KeyedNode[]
+}
 
-function withKeys(node: ArgumentNode, key: string): KeyedNode {
-  return { ...node, key, children: node.children.map((child, index) => withKeys(child, `${key}-${index}`)) }
+function withKeys(node: ArgumentNode, key: string, supports: boolean, root?: RootName): KeyedNode {
+  return {
+    ...node, key, root, supports,
+    children: node.children.map((child, index) => withKeys(child, `${key}-${index}`, supports && child.kind === 'premise')),
+  }
 }
 
 /** 整理成畫面用的樹：每個節點有自己的編號；立場沒有改變或舊資料時，`original` 與 `transition` 是 null。 */
 export function readTree(tree: ArgumentTree) {
   return {
-    current: withKeys(tree.root, 'current'),
-    original: tree.original_root ? withKeys(tree.original_root, 'original') : null,
+    current: withKeys(tree.root, 'current', true, 'current'),
+    original: tree.original_root ? withKeys(tree.original_root, 'original', false, 'original') : null,
     transition: tree.transitions?.[0] ?? null,
   }
+}
+
+/** 想看什麼：全部、什麼支撐目前的主張、想法在哪裡改變、還沒想清楚的。 */
+export const LENSES = ['all', 'support', 'change', 'open'] as const
+export type Lens = (typeof LENSES)[number]
+
+/** 這個想法之後的回合有反駁。只陳述看得出來的事實，不代表學生放棄了它。 */
+export function rebuttedLater(node: KeyedNode): boolean {
+  return !node.root && node.children.some((child) => child.relation === 'attack' && child.source_round > node.source_round)
+}
+
+export function inLens(node: KeyedNode, lens: Lens): boolean {
+  switch (lens) {
+    case 'all': return true
+    case 'support': return node.supports
+    case 'change': return Boolean(node.root) || node.kind === 'rebuttal' || rebuttedLater(node)
+    case 'open': return node.kind === 'independent_judgment'
+  }
+}
+
+export function countBelow(node: KeyedNode): number {
+  return node.children.reduce((sum, child) => sum + 1 + countBelow(child), 0)
+}
+export function someBelow(node: KeyedNode, test: (node: KeyedNode) => boolean): boolean {
+  return node.children.some((child) => test(child) || someBelow(child, test))
 }
 
 /**

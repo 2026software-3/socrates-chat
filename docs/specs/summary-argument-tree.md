@@ -16,7 +16,7 @@
 ## API 與資料
 
 - GET /api/conversations/{id}/argument-tree：200，回傳 status、tree、prompt_version、completed_at。
-- status 為 missing／pending／ready／failed；tree 只有 ready 時有值。新 DisplayTree 保留 `root` 作目前根，並包含 `views` 和 `transitions`。雙根時加上 `original_root`，前端於同一可水平捲動區域連結原先根與目前根。舊版已保存的單根 JSON 仍可顯示，不重算。
+- status 為 missing／pending／ready／failed；tree 只有 ready 時有值。新 DisplayTree 保留 `root` 作目前根，並包含 `views` 和 `transitions`。雙根時加上 `original_root`，前端在獨立頁由上往下列出目前根、轉向與原先根。舊版已保存的單根 JSON 仍可顯示，不重算。
 - POST 同一路徑：無需 request body；202 表示產生中，200 表示重用成功結果。資料庫主鍵與條件式更新保證只啟動一個工作，不重複扣額度。
 - 使用既有 sid cookie 與 CSRF 規則。未登入 401、名單外或角色不符 403；他人的或不存在的對話一律 404。管理者不得讀取分析結果；教師不提供此功能。
 - 進行中對話回 409 conversation_not_ended；沒有學生發言回 409 empty_conversation；無法轉接的逐字稿回 409 argument_tree_input_invalid。

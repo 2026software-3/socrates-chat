@@ -35,7 +35,7 @@ const shifted = treeOf(
   ]),
 )
 const show = (tree: ArgumentTree, labelLang: 'zh-TW' | 'en' = 'zh-TW') =>
-  render(<I18nProvider><ArgumentTreeList tree={tree} labelLang={labelLang} /></I18nProvider>)
+  render(<I18nProvider initial="zh-TW"><ArgumentTreeList tree={tree} labelLang={labelLang} /></I18nProvider>)
 /** 某個想法自己的卡片，不含下一層。 */
 const card = (label: string) => screen.getAllByText(label).map((el) => el.closest('summary')).find(Boolean)!
 const lens = (name: string) => userEvent.click(within(screen.getByRole('group', { name: '想看什麼' })).getByRole('button', { name }))
