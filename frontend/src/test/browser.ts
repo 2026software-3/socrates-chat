@@ -708,6 +708,7 @@ export function startWorker() {
           activity_title: '什麼是正義？',
           topic_id: 'topic-justice',
           title: '正義是強者的利益嗎？',
+          title_pending: false,
           description: '',
           language: 'zh-TW',
           status: 'ended',
@@ -732,6 +733,7 @@ export function startWorker() {
           generating: false,
           voice_realtime: false,
           guiding_questions: [],
+          suggest_end: false,
         }),
       ),
       http.get('/api/conversations/e2e-summary-conv/summary', () => {
