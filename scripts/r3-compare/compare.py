@@ -161,9 +161,9 @@ CASES = [
 ]
 
 
-def before(student):
-    """需求方喜歡的那場 G6.2 對話（gpt-5.4），取到這句之前；當時的回覆就在這句後面，可以直接對照。"""
-    path = Path(__file__).with_name("conversation-g6.2.json")
+def before(student, conversation="g6.2"):
+    """需求方實測的 G6.2 對話（`g6.2` 是 gpt-5.4 那場），取到這句之前；當時的回覆就在後面，可以直接對照。"""
+    path = Path(__file__).with_name(f"conversation-{conversation}.json")
     turns = [tuple(turn) for turn in json.loads(path.read_text(encoding="utf-8"))]
     return turns[: turns.index(("student", student))]
 
@@ -214,7 +214,32 @@ LAUNCH_CASES = [
         ("跟 AI 要答案：不站邊，把問題交回給學生", "你覺得呢"),
     ]
 ]
-CASE_SETS = {"real": MODEL_CASES, "launch": LAUNCH_CASES}
+
+# 新的追問順序：Terra 那場沒接好的地方，先處理質疑、深入學生自己的觀點，再比較前後觀點
+PARTNER_CASES = [
+    Case(look_for, FREE, before(student, "terra"), student)
+    for look_for, student in [
+        ("沒說完的回答：問他本來要說什麼，不當成同意", "他是...."),
+        (
+            "典故和玩笑：接住，用它來問，不擋成離題",
+            "完全由他的過去經歷和當時的情況決定?拉普拉斯妖狂喜!!!",
+        ),
+        ("質疑假設：一句話說假設的用途，留在同一題", "你沒辦法保證現實出現這種情況"),
+        ("新理由：只改這個條件", "要，因為大家都會打噴嚏，還是有點時間可以避開的"),
+        (
+            "新觀點和典故：沿著它深入，或跟先前的「自己決定」擺在一起，不換新人物",
+            "不是他的決定....但她得負責!!!! 說不定他可以不碰到....這只是一種逃避....存在與虛無!",
+        ),
+    ]
+] + [
+    Case(
+        "沒測過的典故：看它是不是真的會接，而不是照抄規則",
+        FREE,
+        before("他是....", "terra"),
+        "這不就是忒修斯之船嗎 想法一直被換掉 最後還是我的嗎",
+    )
+]
+CASE_SETS = {"real": MODEL_CASES, "launch": LAUNCH_CASES, "partner": PARTNER_CASES}
 
 
 def quote(value):

@@ -985,7 +985,7 @@ mod tests {
             assert!(
                 parts
                     .system
-                    .contains("What would they answer, from all they have said?")
+                    .contains("guess their answer from all they have said")
             );
             assert!(parts.system.contains("a blank line"));
             assert!(parts.system.contains("interpret short replies"));
@@ -993,7 +993,7 @@ mod tests {
             assert!(
                 parts
                     .system
-                    .contains("If you already know it, pick another condition")
+                    .contains("If you already know it, ask something else")
             );
             assert!(note.contains("No question, feedback request or final check"));
             let mut delayed = LocalPrompt {
