@@ -139,10 +139,7 @@ impl Plan {
                 if slots.is_empty() {
                     continue;
                 }
-                let cursor = rotations
-                    .0
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
+                let cursor = crate::mutex::lock(&rotations.0)
                     .entry((owner, service))
                     .or_default()
                     .clone();
@@ -323,7 +320,7 @@ async fn send(
     } else {
         "X-Subscription-Token"
     };
-    let mut response = match builder.header(header, key).send().await {
+    let response = match builder.header(header, key).send().await {
         Ok(res) => res,
         Err(e) => return (Err(transport(e)), None),
     };
@@ -334,21 +331,12 @@ async fn send(
         .and_then(|r| r.to_str().ok())
         .and_then(|s| s.parse().ok())
         .map(Duration::from_secs);
-    let mut bytes = Vec::new();
-    loop {
-        match response.chunk().await {
-            Ok(Some(part)) if bytes.len() + part.len() <= 1_000_000 => {
-                bytes.extend_from_slice(&part)
-            }
-            Ok(None) => break,
-            _ if !status.is_success() => break,
-            Err(e) => return (Err(transport(e)), None),
-            _ => return (Err((None, Failure::InvalidOutput)), None),
-        }
-    }
     let result = if status.is_success() {
-        serde_json::from_slice(&bytes).map_err(|_| (None, Failure::InvalidOutput))
+        super::http::read_json(response)
+            .await
+            .map_err(|err| (None, err.into_failure()))
     } else {
+        let bytes = super::http::read_error_bytes(response).await;
         Err((
             Some(status.as_u16()),
             classify(service, status.as_u16(), &bytes),
