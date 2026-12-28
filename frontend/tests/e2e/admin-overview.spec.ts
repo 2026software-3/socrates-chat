@@ -3,7 +3,7 @@ import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtur
 
 test.beforeEach(async ({ loginAs }) => { await loginAs('admin') })
 
-const areas = (page: Page) => page.getByRole('region', { name: '維運區域' })
+const areas = (page: Page) => page.getByRole('navigation', { name: '維運區域' })
 const useScenario = (page: Page, name: string) => page.evaluate((value) => sessionStorage.setItem('e2e-admin-overview', value), name)
 const ROOM = '/admin/classrooms/room-a'
 
@@ -16,33 +16,72 @@ const AREAS = [
   ['執行日誌', '/admin/diagnostics'],
 ] as const
 
+const area = (page: Page, title: string) => areas(page).getByRole('link', { name: new RegExp(`^${title}`) })
+const noSidewaysScroll = async (page: Page) =>
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+
 test('the overview leads to all six areas', async ({ page }) => {
   await page.goto('/admin')
   for (const [title, href] of AREAS) {
-    const link = areas(page).getByRole('link', { name: `前往${title}`, exact: true })
-    await expect(link).toHaveAttribute('href', href)
-    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    await expect(area(page, title)).toHaveAttribute('href', href)
+    expect((await area(page, title).boundingBox())!.height).toBeGreaterThanOrEqual(44)
   }
   await expect(areas(page).getByText('啟用題目數')).toBeVisible()
   await expect(areas(page).getByText('–')).toHaveCount(0)
+  await expect(page.getByText('沒有需要處理的事')).toBeVisible()
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'admin-overview.png')
-  await areas(page).getByRole('link', { name: '前往教師管理', exact: true }).click()
+  await area(page, '教師管理').click()
   await expect(page).toHaveURL(/\/admin\/teachers$/)
 })
 
-test('the failure count on the log card names the chosen period', async ({ page }) => {
+test('a degraded system says why and leads to each thing to handle', async ({ page }) => {
+  await useScenario(page, 'busy')
   await page.goto('/admin')
-  await expect(areas(page).getByText('AI 失敗（最近 24 小時）')).toBeVisible()
+  const overall = page.getByRole('region', { name: '整體狀態' })
+  await expect(overall.getByTestId('overall-status')).toHaveText('降級')
+  await expect(overall.getByText('4 個周邊服務中有 1 個異常')).toBeVisible()
+  await expect(overall.getByRole('link')).toHaveCount(7)
+  await expect(page.getByText('近期錯誤')).toBeVisible()
+  await noSidewaysScroll(page)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'admin-overview-busy.png')
+  await overall.getByRole('link', { name: /未處理客訴/ }).click()
+  await expect(page).toHaveURL(/\/admin\/complaints\?status=open$/)
+})
+
+test('the request chart is readable by keyboard and by tap', async ({ page }) => {
+  await useScenario(page, 'busy')
+  await page.goto('/admin')
+  const chart = page.getByRole('slider', { name: '請求與延遲趨勢' })
+  await chart.press('Home')
+  await expect(chart).toHaveAttribute('aria-valuetext', /171 次請求/)
+  await chart.press('ArrowRight')
+  await expect(chart).toHaveAttribute('aria-valuetext', /122 次請求/)
+  const box = (await chart.boundingBox())!
+  await chart.click({ position: { x: box.width - 10, y: 80 } })
+  await expect(chart).toHaveAttribute('aria-valuetext', /186 次請求/)
+})
+
+test('the week can be read as a table and the system details open', async ({ page }) => {
+  await useScenario(page, 'busy')
+  await page.goto('/admin')
   await page.getByRole('button', { name: '最近 7 天' }).click()
-  await expect(areas(page).getByText('AI 失敗（最近 7 天）')).toBeVisible()
+  await expect(page.getByRole('slider', { name: '請求與延遲趨勢' })).toHaveAttribute('aria-valuemax', '168')
+  await page.getByRole('button', { name: '看表格' }).click()
+  await expect(page.getByRole('table', { name: '請求與延遲趨勢' }).getByRole('row')).toHaveCount(169)
+  await page.getByText('系統細節').click()
+  await expect(page.getByText('使用中 4／閒置 3／上限 10')).toBeVisible()
+  await noSidewaysScroll(page)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'admin-overview-open.png')
 })
 
 test('a count that cannot be read becomes a dash and its area stays reachable', async ({ page }) => {
   await useScenario(page, 'error')
   await page.goto('/admin')
   await expect(areas(page).getByText('–')).toHaveCount(1)
-  await expect(areas(page).getByRole('link', { name: '前往共用書庫', exact: true })).toBeVisible()
+  await expect(area(page, '共用書庫')).toBeVisible()
 })
 
 test('an admin sees the class size but no participation while it is masked', async ({ page }) => {
@@ -64,7 +103,7 @@ test('unmasked participation shows a bar per topic and no claims', async ({ page
   await expect(panel.getByText('12 / 30 人')).toBeVisible()
   await expect(panel.getByText('6 / 30 人')).toBeVisible()
   await expect(panel.getByRole('link')).toHaveCount(0)
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+  await noSidewaysScroll(page)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'admin-participation.png')
 })
