@@ -27,14 +27,15 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    auth::RequireStudent,
+    ai::{AiError, StructuredRequest},
+    auth::{CurrentUser, RequireStudent},
     books::sources::BookCandidate,
     books::store::{self as book_store, Book, BookSourceRef, BookWork},
-    chat::owned_conversation,
+    chat::{Conversation, owned_conversation},
     error::{ApiError, db_error_class},
-    observability::diagnostics,
+    observability::diagnostics::{self, AiActivity, Failure},
 };
-use selection::{Candidate, INVALID_OUTPUT};
+use selection::{AI_FAILED, Candidate, INVALID_OUTPUT};
 use store::Snapshot;
 
 const RULES_VERSION: &str = "book-recommendations-v30";
@@ -230,6 +231,73 @@ impl RecommendationView {
     }
 }
 
+async fn complete_structured<T: serde::de::DeserializeOwned + Send>(
+    state: &AppState,
+    source: &store::Source,
+    operation: &'static str,
+    req: StructuredRequest,
+    trace_events: bool,
+) -> Result<T, &'static str> {
+    let started = std::time::Instant::now();
+    let activity =
+        AiActivity::new(operation, Some(source.user_id), source.classroom_id).statuses(202, 202);
+    let route = state
+        .ai_for_conversation(source.classroom_id, Some(source.id))
+        .await
+        .map_err(|error| {
+            activity.record_unreached(state, &error);
+            if trace_events {
+                trace::record("ai_error", serde_json::json!({"class":error.class}));
+            }
+            AI_FAILED
+        })?;
+    if trace_events {
+        trace::record(
+            "ai_route",
+            serde_json::json!({"configured_model":route.model}),
+        );
+    }
+    activity
+        .run(state, Some(&route.model), 0, async {
+            let completion =
+                tokio::time::timeout(state.config.ai_total_timeout, route.ai.complete_json(req))
+                    .await
+                    .map_err(|_| AiError::classified(Failure::Timeout))??;
+            if trace_events {
+                trace::record(
+                    "ai_response",
+                    serde_json::json!({"model":completion.model,"duration_ms":started.elapsed().as_millis()}),
+                );
+            }
+            serde_json::from_str(&completion.content).map_err(|_| AiError::invalid_output())
+        })
+        .await
+        .map_err(|error| {
+            if trace_events {
+                trace::record(
+                    "ai_error",
+                    serde_json::json!({"class":error.class,"model":error.model,"provider_attempts":error.provider_attempts,"duration_ms":started.elapsed().as_millis()}),
+                );
+            }
+            if error.class == Failure::InvalidOutput {
+                INVALID_OUTPUT
+            } else {
+                AI_FAILED
+            }
+        })
+}
+
+async fn student_owned_conversation(
+    state: &AppState,
+    user: &CurrentUser,
+    id: Uuid,
+) -> Result<Conversation, ApiError> {
+    if user.roles.can_teach() {
+        return Err(ApiError::forbidden("forbidden", "只提供給學生本人"));
+    }
+    owned_conversation(state, user.user.id, id).await
+}
+
 #[utoipa::path(
     get, path = "/api/conversations/{id}/recommendations", tag = "conversations",
     summary = "Read a student's post-summary book recommendations",
@@ -247,10 +315,7 @@ pub(crate) async fn read(
     ),
     ApiError,
 > {
-    if user.roles.can_teach() {
-        return Err(ApiError::forbidden("forbidden", "只提供給學生本人"));
-    }
-    let conversation = owned_conversation(&state, user.user.id, id).await?;
+    let conversation = student_owned_conversation(&state, &user, id).await?;
     let row = store::view(&state.pool, id)
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -310,10 +375,7 @@ pub(crate) async fn retry(
     ),
     ApiError,
 > {
-    if user.roles.can_teach() {
-        return Err(ApiError::forbidden("forbidden", "只提供給學生本人"));
-    }
-    let conversation = owned_conversation(&state, user.user.id, id).await?;
+    let conversation = student_owned_conversation(&state, &user, id).await?;
     let mut tx = state.pool.begin().await?;
     if store::eligible(&mut tx, id).await? {
         let attempt = store::claim_retry(&mut tx, id, &conversation.language).await?;

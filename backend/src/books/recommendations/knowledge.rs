@@ -1,15 +1,11 @@
 //! Durable public edition evidence. Never reuse a previous student's selection.
 use super::{selection::Proposal, verification::Resolution};
-use crate::books::{sources::RecommendationEdition, verifications::Identity};
+use crate::books::{collapse_lower, sources::RecommendationEdition, verifications::Identity};
 use sqlx::{PgPool, types::Json};
 
 fn normalize(s: &str) -> String {
     // Keep punctuation and subtitles that distinguish different editions or authors.
-    hanconv::t2s(s)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    collapse_lower(&hanconv::t2s(s))
 }
 
 fn keys(proposal: &Proposal) -> (String, String) {
@@ -260,12 +256,7 @@ pub(super) async fn find(
     aliases.extend(titles.iter().map(hanconv::s2t));
     // Preserve the source spelling too. A traditional-to-simplified round
     // trip can change characters in an edition label.
-    let spelling = proposal
-        .title
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
+    let spelling = collapse_lower(&proposal.title);
     aliases.extend(title_variants(&spelling));
     let rows = sqlx::query_as::<_, StoredIdentity>(
         "SELECT title_key,author_key,verified_title_key,verified_author_key,conflicted,
