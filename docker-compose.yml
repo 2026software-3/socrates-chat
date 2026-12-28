@@ -22,7 +22,7 @@ services:
     build: .
     # 固定位址：反向代理（Pingap）沿用 DNS 記錄的 TTL（Docker 內建 DNS 是 600 秒），app 換 IP 時代理要很久才跟上。
     # 固定在獨立的 edge 網路（app、proxy、cloudflared 才在上面），其他容器的位址只從 edge 的 ip_range 配置，不會佔用它（S-16）。
-    # app 同時在 default 網路，連 db 與 cascade；default 完全不宣告網段，所以套用時 compose 不必重建它、不會停 db 與 cascade。
+    # app 同時在 default 網路，連 db 與 cascade。
     networks:
       default: {}
       edge:
@@ -118,7 +118,7 @@ services:
   # ---- 反向代理（S-16，docker/proxy/）----
   # 預設不啟動。啟用：docker compose --profile app --profile proxy up -d proxy。
   # 對外入口（NTNU 是 Cloudflare Tunnel 的 cloudflared → proxy:80）接到代理，代理轉發到 app:3000；本機可用 127.0.0.1:${PROXY_PORT:-3080} 測試；
-  # 後端連不上時回三語靜態停機頁（503）。刻意不 depends_on app：app 停掉時代理要還活著。
+  # 後端連不上時回三語靜態停機頁（503）。
   # 後端的 TRUSTED_PROXIES 要包含 compose 網段（例如 172.16.0.0/12），登入限流才看得到真實來源 IP。
   # 維運與回退步驟見 docs/ops/ntnu-ops.md；驗證見 scripts/verify-proxy.sh。
   proxy:
@@ -137,10 +137,10 @@ services:
       - ./docker/proxy/down.html:/opt/pingap/down.html:ro
     ports:
       - "127.0.0.1:${PROXY_PORT:-3080}:80"
-    # 只接 edge：解析 app 得到固定位址；不需要連 db 與 cascade。cloudflared 也在 edge 上（docker-compose.tunnel.yml）。
+    # 只接 edge：解析 app 得到固定位址。cloudflared 也在 edge 上（docker-compose.tunnel.yml）。
     networks:
       - edge
-    # 固定位址直接寫進 /etc/hosts，不查 Docker DNS：代理比 app 早啟動時，查不到的結果會被快取，app 就緒後仍有一段時間連不上（S-16）。
+    # 固定位址直接寫進 /etc/hosts（S-16）。
     extra_hosts:
       app: *app_ip
     # 映像沒有 wget／curl，用 bash 內建的 TCP 連線打 /proxy-health
@@ -156,8 +156,7 @@ services:
 
 # 固定網段（S-16）：edge 網路上 app 用 ipv4_address 固定在 172.29.250.10；其他容器只從 ip_range 配置，不會佔走它。
 # 網段必須在後端 TRUSTED_PROXIES（例如 172.16.0.0/12）之內，登入限流才看得到真實來源 IP。
-# default 網路刻意不在這裡宣告（維持隱含的預設設定）：宣告網段會讓 compose 判定設定有變而重建它，
-# 重建要先停掉所有接在上面的容器（db、cascade…）。不要在這裡加 default 的 ipam／labels／driver_opts（ntnu-ops.md）。
+# 不要在這裡加 default 的 ipam／labels／driver_opts（ntnu-ops.md）。
 networks:
   edge:
     ipam:

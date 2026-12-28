@@ -107,8 +107,7 @@ pub(crate) async fn list(
     Ok(Json(rows))
 }
 
-/// 只有本文是空的才算沒有確認價格。不用 `Option<Json<_>>`：
-/// 它在缺少 Content-Type 時會略過本文，照新價格扣點。
+/// 只有本文是空的才算沒有確認價格。
 fn confirmed_price(body: &[u8]) -> Result<Option<i32>, ApiError> {
     if body.is_empty() {
         return Ok(None);

@@ -258,14 +258,13 @@ export function VoiceControls({
     voiceRef.current.replayText(text)
   }, [])
   const stop = useCallback(() => voiceRef.current.stopSpeaking(), [])
-  // 語音對話正在送出、等回覆或朗讀新回覆時不能重播：同一個播放器會被搶走（#1025）
-  // 語音對話正在送出、等回覆或朗讀新回覆時不能重播：同一個播放器會被搶走（#1025）。
-  // 聽寫中、或語音對話已有還沒送出的話（倒數、待確認）時也不行：重播會停掉辨識、丟掉那段話。
+  // 語音對話正在送出、等回覆或朗讀新回覆時不能重播（#1025）。
+  // 聽寫中、或語音對話已有還沒送出的話（倒數、待確認）時也不行。
   // 語音對話單純聆聽中可以重播（S-05.2：打斷朗讀後可以重聽整則回覆）。
   const locked = v.phase === 'transcribing' || v.phase === 'waiting' || v.phase === 'countdown' || v.phase === 'review'
     || (v.mode === 'dictate' && v.phase === 'listening')
     || (v.phase === 'speaking' && replaying === undefined)
-  // 重播一直提供（文字模式也可以），只有即時語音進行中不行：那時聲音由伺服器播放
+  // 重播一直提供（文字模式也可以），只有即時語音進行中不行
   const replay = useMemo<ReplayControl | undefined>(
     () => live ? undefined : { play, stop, playing: replaying, locked },
     [live, play, stop, replaying, locked],

@@ -3,7 +3,7 @@ import { expect, expectNoA11yViolations, FIXED_NOW, test } from './fixtures'
 
 const account = (page: Page) => page.getByLabel('學號或電子郵件')
 
-// 動態版由捲動推進，畫面每一格都在變，不做截圖比對；這裡檢查操作的結果
+// 這裡檢查操作的結果
 test.use({ reducedMotion: 'no-preference', launchOptions: { args: ['--enable-unsafe-swiftshader'] } })
 
 test.describe('入口的動態版', () => {

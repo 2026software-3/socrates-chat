@@ -283,8 +283,7 @@ impl VoiceSessions {
             .map(|live| live.turn.clone())
     }
 
-    /// 告訴瀏覽器這一輪沒有成功：瀏覽器要結束語音，讓學生重試。這是後端自己發的，不經過 cascade；
-    /// 會話已結束時沒有人要聽。
+    /// 告訴瀏覽器這一輪沒有成功：瀏覽器要結束語音，讓學生重試。這是後端自己發的，不經過 cascade。
     /// `code` 是學生端要顯示的原因（例如教室的 AI 不可用），沒有就是一般失敗。
     fn turn_failed(&self, token: &str, code: Option<&str>) {
         if let Some(live) = lock(&self.0).by_token.get(token) {

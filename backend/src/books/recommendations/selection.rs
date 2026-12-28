@@ -1847,8 +1847,6 @@ async fn external_books(
                 }
             }
         };
-        // Without a verified local title there is no reason to fetch the
-        // English original the teacher already supplied.
         if proposals[index].translation_lookup
             && hit.is_none()
             && resolution.as_ref().is_none_or(|r| {

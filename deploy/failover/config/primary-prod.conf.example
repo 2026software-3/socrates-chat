@@ -3,7 +3,7 @@
 
 HOSTNAME_PUBLIC=se3socrateschat.ntnu.cc
 ZONE_ID=REPLACE_WITH_ZONE_ID
-# fallback origin。明確填入，不依賴「清空 custom origin」的 API 行為。
+# fallback origin。
 PRIMARY_ORIGIN=socrates.ray-dev.stream
 STANDBY_ORIGIN=standby.ray-dev.stream
 CF_TOKEN_FILE=$CONF_DIR/cloudflare-token

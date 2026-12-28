@@ -1,6 +1,6 @@
 name: Supply chain
 
-# 相依套件與 GitHub Actions 本身的安全檢查。程式碼的靜態分析由 codeql.yml 負責，不在這裡重複。
+# 相依套件與 GitHub Actions 本身的安全檢查。程式碼的靜態分析由 codeql.yml 負責。
 # 不在 CI Gate；說明見 docs/ops/verification.md。
 on:
   schedule:
