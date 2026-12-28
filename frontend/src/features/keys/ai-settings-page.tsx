@@ -51,6 +51,8 @@ export function ClassroomAiSettingsPage() {
         <>
           <p className="text-muted-foreground text-sm">{t('aiSettings.intro')}</p>
           <SettingsForm
+            key={classroomId}
+            reloading={settings.loading}
             classroomId={classroomId}
             settings={settingsData}
             providers={providersData}
@@ -80,6 +82,7 @@ function SettingsForm({
   providers,
   keys,
   archived,
+  reloading,
   onSaved,
 }: {
   classroomId: string
@@ -87,26 +90,43 @@ function SettingsForm({
   providers: AiProvider[]
   keys: TeacherKey[]
   archived: boolean
+  reloading: boolean
   onSaved: () => void
 }) {
   const t = useT()
-  const [primary, setPrimary] = useState<ModelRef>(settings.primary ?? EMPTY)
-  const [fallbacks, setFallbacks] = useState<ModelRef[]>(settings.fallbacks)
+  const [draft, setDraft] = useState<{ primary: ModelRef; fallbacks: ModelRef[] }>()
+  const primary = draft?.primary ?? settings.primary ?? EMPTY
+  const fallbacks = draft?.fallbacks ?? settings.fallbacks
+  function editModels(next: ModelRef, backups: ModelRef[]) {
+    setDraft({ primary: next, fallbacks: backups })
+    setSubmitted(undefined)
+  }
   const [confirmed, setConfirmed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<unknown>()
-  const [saved, setSaved] = useState(false)
+  const [submitted, setSubmitted] = useState<ModelRef[]>()
+  const [verified, setVerified] = useState(false)
   const { running: verifying, watch } = useWatchedJob(
     'classroom_ai_verify',
     (scope) => scope.classroom_id === classroomId,
     (outcome) => {
       if (!outcome.ok) return setError(outcome.error)
-      setSaved(true)
+      setVerified(true)
       setConfirmed(false)
       onSaved()
     },
   )
-  const saving = submitting || verifying
+  const saving = submitting || verifying || reloading
+  // S-20 can return another tab's pending job. Only the settings read back after
+  // verification establish which ordered model list actually took effect.
+  const effective = [settings.primary, ...settings.fallbacks]
+  const checked = verified && !saving && submitted
+  const matches = checked && checked.length === effective.length && checked.every((model, i) =>
+    model.provider === effective[i]?.provider && model.model === effective[i]?.model,
+  )
+  // After leaving and returning, the form has no submission or draft of its own and
+  // already shows the settings that took effect.
+  const resumed = verified && !saving && !submitted && !draft
 
   const names = useMemo(() => new Map(providers.map((p) => [p.id, p.name])), [providers])
   const nameOf = (id: string) => names.get(id) ?? id
@@ -125,21 +145,23 @@ function SettingsForm({
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     if (!canSave) return
+    const models = chosen.map((m) => ({ provider: m.provider, model: m.model.trim() }))
+    setDraft({ primary, fallbacks })
+    setSubmitted(models)
     setSubmitting(true)
     setError(undefined)
-    setSaved(false)
+    setVerified(false)
     try {
       const result = await api.put<{ job_id?: string }>(`/api/classrooms/${encodeURIComponent(classroomId)}/ai-settings`, {
-        provider: primary.provider,
-        model: primary.model.trim(),
-        fallbacks: fallbacks.map((m) => ({ provider: m.provider, model: m.model.trim() })),
+        ...models[0],
+        fallbacks: models.slice(1),
         data_flow_confirmed: needConfirm.length === 0 || confirmed,
       })
       if (result?.job_id) {
         watch(result.job_id)
         wakeAiJobs()
       } else {
-        setSaved(true)
+        setVerified(true)
         setConfirmed(false)
         onSaved()
       }
@@ -176,11 +198,17 @@ function SettingsForm({
         idPrefix="primary"
         value={primary}
         providers={providers}
-        disabled={archived}
-        onChange={(patch) => setPrimary((p) => ({ ...p, ...patch }))}
+        disabled={archived || saving}
+        onChange={(patch) => editModels({ ...primary, ...patch }, fallbacks)}
       />
 
-      <FallbackFields help={t('aiSettings.fallbackHelp')} value={fallbacks} providers={providers} disabled={archived} onChange={setFallbacks} />
+      <FallbackFields
+        help={t('aiSettings.fallbackHelp')}
+        value={fallbacks}
+        providers={providers}
+        disabled={archived || saving}
+        onChange={(value) => editModels(primary, value)}
+      />
 
       <p className="text-muted-foreground text-xs">{t('aiSettings.disclaimer')}</p>
 
@@ -197,7 +225,7 @@ function SettingsForm({
 
       {needConfirm.length > 0 ? (
         <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={confirmed} disabled={archived} onChange={(e) => setConfirmed(e.target.checked)} />
+          <input type="checkbox" className="mt-1" checked={confirmed} disabled={archived || saving} onChange={(e) => setConfirmed(e.target.checked)} />
           <span>
             {t('aiSettings.confirm', { providers: needConfirm.map(nameOf).join('、') })}
             {gatewayText(needConfirm)}
@@ -219,7 +247,12 @@ function SettingsForm({
             </AlertTitle>
           </Alert>
         ) : null}
-        {saved ? (
+        {checked && !matches ? (
+          <Alert variant="destructive" role="alert">
+            <AlertTitle>{t('aiSettings.mismatch')}</AlertTitle>
+          </Alert>
+        ) : null}
+        {matches || resumed ? (
           <p role="status" className="text-sm text-green-700 dark:text-green-400">
             {t('aiSettings.saved')}
           </p>

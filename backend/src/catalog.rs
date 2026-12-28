@@ -25,6 +25,7 @@ use crate::{
     auth::{RequireStudent, RequireTeacher},
     classrooms::{ClassroomFilter, filtered_classroom, visible_classroom},
     error::ApiError,
+    input_text::{Lines, MAX_DESCRIPTION_CHARS, MAX_TITLE_CHARS, clean},
     pagination::{self, DbTime, Page, Pagination},
 };
 
@@ -63,8 +64,30 @@ pub fn routes() -> Router<AppState> {
         .route("/api/catalog", get(available))
 }
 
-fn valid_text(s: &str) -> bool {
-    !s.trim().is_empty()
+/// 單一引導問題的字數上限（S-04.8）。
+pub(crate) const MAX_GUIDING_QUESTION_CHARS: usize = 200;
+
+/// 檢查題目或活動的標題，回傳去頭尾空白後的內容。`current` 是修改前的標題：
+/// 沒改動就照舊收下，在上限訂定之前建立的長標題不會擋住其他欄位的修改（S-22）。
+fn checked_title(raw: &str, current: Option<&str>) -> Result<String, ApiError> {
+    if current == Some(raw.trim()) {
+        return Ok(raw.trim().to_owned());
+    }
+    clean(raw, MAX_TITLE_CHARS, Lines::Single).ok_or_else(ApiError::invalid_title)
+}
+
+/// 說明是選填，可以留空；沒改動時同樣不檢查。
+fn check_description(raw: &str, current: Option<&str>) -> Result<(), ApiError> {
+    if raw.trim().is_empty()
+        || current == Some(raw)
+        || clean(raw, MAX_DESCRIPTION_CHARS, Lines::Multi).is_some()
+    {
+        return Ok(());
+    }
+    Err(ApiError::bad_request(
+        "invalid_activity_description",
+        "說明最多 2,000 個字元",
+    ))
 }
 
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
@@ -88,8 +111,10 @@ pub struct Topic {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewTopic {
+    #[schema(max_length = 100)]
     title: String,
     #[serde(default)]
+    #[schema(max_length = 2000)]
     description: String,
     #[serde(default)]
     guiding_questions: Vec<String>,
@@ -99,7 +124,9 @@ pub(crate) struct NewTopic {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct TopicPatch {
+    #[schema(max_length = 100)]
     title: Option<String>,
+    #[schema(max_length = 2000)]
     description: Option<String>,
     is_active: Option<bool>,
     guiding_questions: Option<Vec<String>>,
@@ -119,19 +146,16 @@ fn validate_guiding_questions(qs: &[String]) -> Result<Vec<String>, ApiError> {
     qs.iter()
         .map(|q| {
             let trimmed = q.trim();
-            if trimmed.is_empty() {
-                return Err(ApiError::bad_request(
-                    "invalid_guiding_questions",
-                    "單一引導問題不可為空白",
-                ));
-            }
-            if trimmed.chars().count() > 200 {
+            if trimmed.chars().count() > MAX_GUIDING_QUESTION_CHARS {
                 return Err(ApiError::bad_request(
                     "invalid_guiding_questions",
                     "引導問題單一最多 200 字",
                 ));
             }
-            Ok(trimmed.to_string())
+            clean(trimmed, MAX_GUIDING_QUESTION_CHARS, Lines::Multi).ok_or(ApiError::bad_request(
+                "invalid_guiding_questions",
+                "單一引導問題不可為空白",
+            ))
         })
         .collect()
 }
@@ -165,7 +189,7 @@ async fn list_topics(state: &AppState) -> Result<Json<Vec<Topic>>, ApiError> {
     tag = "topics",
     summary = "新增題目",
     request_body = NewTopic,
-    responses((status = 201, description = "已建立", body = Topic), (status = 400, description = "invalid_title / invalid_guiding_questions", body = crate::error::ErrorBody))
+    responses((status = 201, description = "已建立", body = Topic), (status = 400, description = "invalid_title / invalid_activity_description / invalid_guiding_questions / invalid_translation", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn create_topic_for_teacher(
     RequireTeacher(user): RequireTeacher,
@@ -181,23 +205,15 @@ async fn insert_topic(
     state: &AppState,
     b: NewTopic,
 ) -> Result<(StatusCode, Json<Topic>), ApiError> {
-    if !valid_text(&b.title) {
-        return Err(ApiError::invalid_title());
-    }
+    let title = checked_title(&b.title, None)?;
+    check_description(&b.description, None)?;
     let guiding_questions = validate_guiding_questions(&b.guiding_questions)?;
-    let translations = prepare(
-        state,
-        None,
-        b.title.trim(),
-        &guiding_questions,
-        b.translations,
-    )
-    .await?;
+    let translations = prepare(state, None, &title, &guiding_questions, b.translations).await?;
     let t = sqlx::query_as(
         "INSERT INTO topics (title, description, guiding_questions, translations, radar_scale) VALUES ($1, $2, $3, $4, 'stance')
          RETURNING id, title, description, is_active, guiding_questions, translations",
     )
-    .bind(b.title.trim())
+    .bind(title)
     .bind(b.description)
     .bind(guiding_questions)
     .bind(sqlx::types::Json(translations))
@@ -213,7 +229,7 @@ async fn insert_topic(
     summary = "修改題目（merge-patch）",
     params(("id" = Uuid, Path, description = "題目 ID")),
     request_body = TopicPatch,
-    responses((status = 200, description = "更新後的題目", body = Topic), (status = 400, description = "invalid_title / invalid_guiding_questions", body = crate::error::ErrorBody))
+    responses((status = 200, description = "更新後的題目", body = Topic), (status = 400, description = "invalid_title / invalid_activity_description / invalid_guiding_questions / invalid_translation", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn update_topic_for_teacher(
     RequireTeacher(user): RequireTeacher,
@@ -231,15 +247,19 @@ pub(crate) async fn update_topic_for_teacher(
 }
 
 async fn patch_topic(state: &AppState, id: Uuid, p: TopicPatch) -> Result<Json<Topic>, ApiError> {
-    if p.title.as_deref().is_some_and(|t| !valid_text(t)) {
-        return Err(ApiError::invalid_title());
-    }
     let guiding_questions = match p.guiding_questions {
         Some(ref qs) => Some(validate_guiding_questions(qs)?),
         None => None,
     };
-    let title = p.title.as_deref().map(str::trim).map(str::to_owned);
     let first = fetch_topic(&state.pool, id, false).await?;
+    let title = p
+        .title
+        .as_deref()
+        .map(|t| checked_title(t, Some(&first.title)))
+        .transpose()?;
+    if let Some(description) = &p.description {
+        check_description(description, Some(&first.description))?;
+    }
     let mut translations = prepare(
         state,
         Some(&first),
@@ -341,8 +361,10 @@ pub async fn seed_builtin_topics(pool: &PgPool) -> Result<(), sqlx::Error> {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewActivity {
+    #[schema(max_length = 100)]
     title: String,
     #[serde(default)]
+    #[schema(max_length = 2000)]
     description: String,
     /// 題目清單（S-04.7、F-29.1）：必填且至少一個；沒帶、為空、題目不存在或已停用都回 `invalid_topic`
     topic_ids: Option<Vec<Uuid>>,
@@ -357,7 +379,9 @@ pub(crate) struct NewActivity {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct ActivityPatch {
+    #[schema(max_length = 100)]
     title: Option<String>,
+    #[schema(max_length = 2000)]
     description: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     topic_ids: Option<Option<Vec<Uuid>>>,
@@ -549,16 +573,15 @@ pub(crate) async fn get_activity(
     tag = "activities",
     summary = "在教室內建立活動（草稿）",
     request_body = NewActivity,
-    responses((status = 201, description = "已建立", body = Activity), (status = 400, description = "invalid_schedule / schedule_in_past / invalid_title / invalid_topic（題目不存在或已停用）/ invalid_classroom", body = crate::error::ErrorBody), (status = 404, description = "not_found：教室不存在或不是自己管理的教室", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
+    responses((status = 201, description = "已建立", body = Activity), (status = 400, description = "invalid_schedule / schedule_in_past / invalid_title / invalid_activity_description / invalid_topic（題目不存在或已停用）/ invalid_classroom", body = crate::error::ErrorBody), (status = 404, description = "not_found：教室不存在或不是自己管理的教室", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
 )]
 pub(crate) async fn create_activity(
     RequireTeacher(cu): RequireTeacher,
     State(state): State<AppState>,
     Json(b): Json<NewActivity>,
 ) -> Result<(StatusCode, Json<Activity>), ApiError> {
-    if !valid_text(&b.title) {
-        return Err(ApiError::invalid_title());
-    }
+    let title = checked_title(&b.title, None)?;
+    check_description(&b.description, None)?;
     let topic_ids = b
         .topic_ids
         .or(b.topic_id.map(|t| vec![t]))
@@ -579,7 +602,7 @@ pub(crate) async fn create_activity(
         &mut *tx,
         classroom.id,
         cu.user.id,
-        b.title.trim(),
+        &title,
         &b.description,
         &topic_ids,
         (b.opens_at, b.closes_at),
@@ -596,7 +619,7 @@ pub(crate) async fn create_activity(
     summary = "修改活動（merge-patch）",
     params(("id" = Uuid, Path, description = "活動 ID")),
     request_body = ActivityPatch,
-    responses((status = 200, description = "更新後的活動", body = Activity), (status = 400, description = "invalid_schedule / schedule_in_past / invalid_title / invalid_topic（新加入的題目不存在或已停用；活動本來就有的題目不受影響）", body = crate::error::ErrorBody), (status = 409, description = "activity_topic_locked / classroom_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
+    responses((status = 200, description = "更新後的活動", body = Activity), (status = 400, description = "invalid_schedule / schedule_in_past / invalid_title / invalid_activity_description / invalid_topic（新加入的題目不存在或已停用；活動本來就有的題目不受影響）", body = crate::error::ErrorBody), (status = 409, description = "activity_topic_locked / classroom_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
 )]
 pub(crate) async fn update_activity(
     RequireTeacher(cu): RequireTeacher,
@@ -604,9 +627,6 @@ pub(crate) async fn update_activity(
     Path(id): Path<Uuid>,
     Json(p): Json<ActivityPatch>,
 ) -> Result<Json<Activity>, ApiError> {
-    if p.title.as_deref().is_some_and(|t| !valid_text(t)) {
-        return Err(ApiError::invalid_title());
-    }
     // 活動必須有題目：不能清除，若有傳入必須包含至少一個存在且不重複的題目（最多 5 個）
     // 舊欄位 `topic_id` 只換掉第一個題目，其餘題目與順序不變。
     let (new_topics, legacy_topic) = match (p.topic_ids, p.topic_id) {
@@ -624,9 +644,15 @@ pub(crate) async fn update_activity(
     // 所以「檢查沒有對話」與「更換題目」之間不會有新對話插進來。
     let mut tx = state.pool.begin().await?;
     crate::books::store::lock_catalog(&mut tx).await?;
-    type CurrentSchedule = (Uuid, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
-    let current: Option<CurrentSchedule> = sqlx::query_as(
-        "SELECT a.classroom_id, a.opens_at, a.closes_at FROM activities a JOIN classrooms cl ON cl.id = a.classroom_id
+    type Current = (
+        Uuid,
+        String,
+        String,
+        Option<DateTime<Utc>>,
+        Option<DateTime<Utc>>,
+    );
+    let current: Option<Current> = sqlx::query_as(
+        "SELECT a.classroom_id, a.title, a.description, a.opens_at, a.closes_at FROM activities a JOIN classrooms cl ON cl.id = a.classroom_id
          WHERE a.id = $1 AND ($2 OR cl.created_by = $3) FOR UPDATE OF a",
     )
     .bind(id)
@@ -634,9 +660,17 @@ pub(crate) async fn update_activity(
     .bind(cu.user.id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((classroom, old_opens, old_closes)) = current else {
+    let Some((classroom, old_title, old_description, old_opens, old_closes)) = current else {
         return Err(ApiError::not_found());
     };
+    let title = p
+        .title
+        .as_deref()
+        .map(|t| checked_title(t, Some(&old_title)))
+        .transpose()?;
+    if let Some(description) = &p.description {
+        check_description(description, Some(&old_description))?;
+    }
     crate::classrooms::ensure_writable(&mut *tx, classroom).await?;
     let opens_at = p.opens_at.unwrap_or(old_opens);
     let closes_at = p.closes_at.unwrap_or(old_closes);
@@ -707,7 +741,7 @@ pub(crate) async fn update_activity(
          WHERE id = $1",
     )
     .bind(id)
-    .bind(p.title.map(|t| t.trim().to_string()))
+    .bind(title)
     .bind(p.description)
     .bind(opens_at)
     .bind(closes_at)

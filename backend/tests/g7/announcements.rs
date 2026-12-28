@@ -36,7 +36,7 @@ async fn call(
 }
 
 async fn wait_for_ai_requests(ai: &FakeAi, n: usize) {
-    for _ in 0..200 {
+    for _ in 0..1000 {
         if ai.requests.lock().unwrap().len() >= n {
             return;
         }
@@ -422,7 +422,7 @@ async fn invalid_announcements_are_rejected(pool: PgPool) {
             "invalid_text",
         ),
         (
-            json!({"kind": "general", "text_zh_tw": "字".repeat(1001)}),
+            json!({"kind": "general", "text_zh_tw": "字".repeat(301)}),
             "invalid_text",
         ),
         (json!({"kind": "alert", "text_zh_tw": "x"}), "invalid_kind"),
@@ -1002,7 +1002,7 @@ async fn manual_translations_share_the_machine_translation_limit(pool: PgPool) {
     .await;
     let path = format!("{ADMIN_LIST}/{}", made["id"].as_str().unwrap());
 
-    let long = "a".repeat(1500);
+    let long = "a".repeat(600);
     let (s, v) = call(
         &app,
         "PATCH",
@@ -1012,9 +1012,9 @@ async fn manual_translations_share_the_machine_translation_limit(pool: PgPool) {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v["text_en"].as_str().unwrap().chars().count(), 1500);
+    assert_eq!(v["text_en"].as_str().unwrap().chars().count(), 600);
 
-    let too_long = "a".repeat(2001);
+    let too_long = "a".repeat(601);
     let (s, v) = call(
         &app,
         "PATCH",
@@ -1031,7 +1031,7 @@ async fn manual_translations_share_the_machine_translation_limit(pool: PgPool) {
         "PATCH",
         &path,
         Some(&a.admin),
-        Some(json!({"text_zh_tw": "字".repeat(1001)})),
+        Some(json!({"text_zh_tw": "字".repeat(301)})),
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);

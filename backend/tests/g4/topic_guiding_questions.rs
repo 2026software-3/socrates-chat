@@ -938,6 +938,37 @@ async fn rows_whose_translation_keeps_failing_are_not_retried_on_the_next_pass(p
         attempted,
         "a row that just failed waits out its backoff"
     );
+    sqlx::query("UPDATE topics SET guiding_questions = ARRAY['修改後？'] WHERE title = '舊題名'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    fill_missing_with(&state, &mut retries).await.unwrap();
+    let edited = ai.topic_translation_requests.lock().unwrap().len();
+    assert!(
+        edited > attempted,
+        "edited questions must not inherit the previous backoff"
+    );
+    fill_missing_with(&state, &mut retries).await.unwrap();
+    assert_eq!(ai.topic_translation_requests.lock().unwrap().len(), edited);
+
+    sqlx::query(r#"UPDATE topics SET translations = '{"en":{"title":"Teacher title"}}' WHERE title = '舊題名'"#)
+        .execute(&pool).await.unwrap();
+    fill_missing_with(&state, &mut retries).await.unwrap();
+    let manual = ai.topic_translation_requests.lock().unwrap().len();
+    assert!(
+        manual > edited,
+        "manual translations also change the version"
+    );
+
+    // A completed row leaves the retry table. Restoring the exact prior partial
+    // version must not resurrect its old wait time.
+    sqlx::query(r#"UPDATE topics SET translations = '{"en":{"title":"Teacher title","q:修改後？":"Q"},"es":{"title":"T","q:修改後？":"P"}}' WHERE title = '舊題名'"#)
+        .execute(&pool).await.unwrap();
+    fill_missing_with(&state, &mut retries).await.unwrap();
+    sqlx::query(r#"UPDATE topics SET translations = '{"en":{"title":"Teacher title"}}' WHERE title = '舊題名'"#)
+        .execute(&pool).await.unwrap();
+    fill_missing_with(&state, &mut retries).await.unwrap();
+    assert!(ai.topic_translation_requests.lock().unwrap().len() > manual);
 }
 
 #[sqlx::test]

@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { test as base, expect, type Page } from '@playwright/test'
+import { test as base, expect, type Locator, type Page } from '@playwright/test'
 import { E2E_ACCOUNTS, E2E_PASSWORD, type E2eRole } from '../../src/test/e2e-accounts'
 
 export { expect }
@@ -64,13 +64,18 @@ async function settleSelectText(page: Page) {
   })
 }
 
-/** 整頁（或視窗覆蓋層）截圖比對：先等字型載入完成，避免字型還在下載時截到後備字型。 */
-export async function expectScreenshot(page: Page, name: string, { fullPage = true }: { fullPage?: boolean } = {}) {
-  await settleSelectText(page)
-  // A dialogue portrait can still be loading its renderer when the rest of the page is ready.
-  const portrait = page.locator('.dialogue-portrait')
-  if (await portrait.count()) {
-    await portrait.locator('img').evaluate(img => (img as HTMLImageElement).decode(), undefined, { timeout: 20_000 })
+/** 整頁、視窗覆蓋層或單一元件的截圖比對：先等字型載入完成，避免字型還在下載時截到後備字型。 */
+export async function expectScreenshot(target: Page | Locator, name: string, { fullPage = true }: { fullPage?: boolean } = {}) {
+  if ('goto' in target) {
+    await settleSelectText(target)
+    // A dialogue portrait can still be loading its renderer when the rest of the page is ready.
+    const portrait = target.locator('.dialogue-portrait')
+    if (await portrait.count()) {
+      await portrait.locator('img').evaluate(img => (img as HTMLImageElement).decode(), undefined, { timeout: 20_000 })
+    }
+    await expect(target).toHaveScreenshot(name, { fullPage })
+  } else {
+    await settleSelectText(target.page())
+    await expect(target).toHaveScreenshot(name)
   }
-  await expect(page).toHaveScreenshot(name, { fullPage })
 }

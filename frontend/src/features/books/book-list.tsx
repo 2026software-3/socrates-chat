@@ -53,7 +53,7 @@ export function BookListEditor({ path, readOnly = false }: { path: string; readO
     {readOnly ? <p role="status">{t('books.readonly')}</p> : <p className="text-sm text-muted-foreground">{t('books.listChanges')}</p>}
     <h3 className="font-medium">{t('books.selectedCount', { count: chosen.length })}</h3>
     {!readOnly ? <p role="status">{t('books.pendingChanges', { added, removed })}</p> : null}
-    {chosen.length === 0 ? <EmptyBlock>{t('books.listEmpty')}</EmptyBlock> : <ul className="space-y-2">{chosen.map((book) => <li key={book.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-3"><div><p className="font-medium break-words">{book.title}</p><p className="text-sm text-muted-foreground">{t('books.editionCount', { count: book.editions.length })}</p>{book.editions.length === 0 ? <p>{t('books.noEditions')}</p> : !book.editions.some((edition) => edition.is_active) ? <p>{t('books.noActiveEditions')}</p> : null}{!book.is_active ? <Badge variant="outline">{t('books.inactive')}</Badge> : null}</div>{!readOnly ? <Button variant="outline" disabled={pending} aria-label={t('books.remove', { title: book.title })} onClick={() => { setSelected(chosen.filter((b) => b.id !== book.id)); setNotice(false) }}>{t('books.remove', { title: book.title })}</Button> : null}</li>)}</ul>}
+    {chosen.length === 0 ? <EmptyBlock>{t('books.listEmpty')}</EmptyBlock> : <ul className="space-y-2">{chosen.map((book) => <li key={book.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-3"><div><p className="font-medium break-words">{book.title}</p><p className="text-sm text-muted-foreground">{t('books.editionCount', { count: book.editions.length })}</p>{book.editions.length === 0 ? <p>{t('books.noEditions')}</p> : !book.editions.some((edition) => edition.is_active) ? <p>{t('books.noActiveEditions')}</p> : null}{!book.is_active ? <Badge variant="outline">{t('books.inactive')}</Badge> : null}</div>{!readOnly ? <Button type="button" variant="outline" disabled={pending} aria-label={t('books.remove', { title: book.title })} onClick={() => { setSelected(chosen.filter((b) => b.id !== book.id)); setNotice(false) }}>{t('books.remove', { title: book.title })}</Button> : null}</li>)}</ul>}
     {!readOnly ? <>
       <p className="text-sm text-muted-foreground">{t('books.removalHint')}</p>
       <section className="space-y-3 border-t pt-3"><h3 className="font-medium">{t('books.pick')}</h3>
@@ -63,26 +63,26 @@ export function BookListEditor({ path, readOnly = false }: { path: string; readO
         {library.loading && !library.data ? <LoadingBlock /> : null}
         {library.error ? <ErrorBlock error={library.error} onRetry={library.reload} /> : null}
         {available?.length === 0 ? <EmptyBlock>{t('books.noMatch')}</EmptyBlock> : null}
-        <ul className="max-h-60 space-y-2 overflow-y-auto">{available?.map((book) => <li key={book.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-3"><div><p className="break-words">{book.title}</p><p className="text-sm text-muted-foreground">{t('books.editionCount', { count: book.editions.length })}</p></div><Button variant="outline" disabled={pending} aria-label={t('books.add', { title: book.title })} onClick={() => { setSelected([...chosen, book]); setNotice(false) }}>{t('books.add', { title: book.title })}</Button></li>)}</ul>
-        <Button variant="outline" disabled={pending} onClick={() => setCreating(true)}>{t('books.new')}</Button>
+        <ul className="max-h-60 space-y-2 overflow-y-auto">{available?.map((book) => <li key={book.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-3"><div><p className="break-words">{book.title}</p><p className="text-sm text-muted-foreground">{t('books.editionCount', { count: book.editions.length })}</p></div><Button type="button" variant="outline" disabled={pending} aria-label={t('books.add', { title: book.title })} onClick={() => { setSelected([...chosen, book]); setNotice(false) }}>{t('books.add', { title: book.title })}</Button></li>)}</ul>
+        <Button type="button" variant="outline" disabled={pending} onClick={() => setCreating(true)}>{t('books.new')}</Button>
         {creating ? <section className="rounded border p-3"><h3>{t('books.new')}</h3><BookForm save={create} cancel={() => setCreating(false)} /></section> : null}
       </section>
       {error ? <Alert role="alert" variant="destructive"><AlertTitle>{errorText(t, error)}</AlertTitle></Alert> : null}
       {notice ? <p role="status">{t('books.saved')}</p> : null}
-      <Button disabled={pending || creating} onClick={() => void save()}>{t(pending ? 'books.saving' : 'books.listSave')}</Button>
+      <Button type="button" disabled={pending || creating} onClick={() => void save()}>{t(pending ? 'books.saving' : 'books.listSave')}</Button>
     </> : null}
   </div>
 }
 
 export function TopicBooksDialog({ topic, close }: { topic: Topic; close: () => void }) {
   const t = useT()
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent showCloseButton={false} className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>{t('books.listFor', { title: topic.title })}</DialogTitle><DialogDescription>{t('books.topicHint')}</DialogDescription></DialogHeader><BookListEditor key={topic.id} path={`/api/topics/${encodeURIComponent(topic.id)}/books`} /><Button variant="outline" onClick={close}>{t('books.close')}</Button></DialogContent></Dialog>
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent showCloseButton={false} className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>{t('books.listFor', { title: topic.title })}</DialogTitle><DialogDescription>{t('books.topicHint')}</DialogDescription></DialogHeader><BookListEditor key={topic.id} path={`/api/topics/${encodeURIComponent(topic.id)}/books`} /><Button type="button" variant="outline" onClick={close}>{t('books.close')}</Button></DialogContent></Dialog>
 }
 
 export function ActivityBooksButton({ activity, classroomArchived }: { activity: Activity; classroomArchived: boolean }) {
   const t = useT()
   const [open, setOpen] = useState(false)
-  return <><Button variant="outline" onClick={() => setOpen(true)}>{t('books.activityList')}</Button>{open ? <ActivityBooksDialog activity={activity} readOnly={activity.is_archived || classroomArchived} close={() => setOpen(false)} /> : null}</>
+  return <><Button type="button" variant="outline" onClick={() => setOpen(true)}>{t('books.activityList')}</Button>{open ? <ActivityBooksDialog activity={activity} readOnly={activity.is_archived || classroomArchived} close={() => setOpen(false)} /> : null}</>
 }
 
 function ActivityBooksDialog({ activity, readOnly, close }: { activity: Activity; readOnly: boolean; close: () => void }) {
@@ -93,6 +93,6 @@ function ActivityBooksDialog({ activity, readOnly, close }: { activity: Activity
   return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent showCloseButton={false} className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>{t('books.listFor', { title: activity.title })}</DialogTitle><DialogDescription>{t('books.activityHint')}</DialogDescription></DialogHeader>
     {topics.loading && !topics.data ? <LoadingBlock /> : null}{topics.error ? <ErrorBlock error={topics.error} onRetry={topics.reload} /> : null}
     {topics.data ? <><Label htmlFor="activity-book-topic">{t('books.activityList')}</Label><select id="activity-book-topic" className="w-full rounded border p-2" value={current} onChange={(event) => setSelectedTopic(event.target.value)}>{activity.topic_ids.map((id) => <option key={id} value={id}>{topics.data?.find((topic) => topic.id === id)?.title ?? id}</option>)}</select>{current ? <BookListEditor key={current} path={`/api/activities/${encodeURIComponent(activity.id)}/topics/${encodeURIComponent(current)}/books`} readOnly={readOnly} /> : null}</> : null}
-    <Button variant="outline" onClick={close}>{t('books.close')}</Button>
+    <Button type="button" variant="outline" onClick={close}>{t('books.close')}</Button>
   </DialogContent></Dialog>
 }
