@@ -2,6 +2,7 @@
 //! out-of-date turn takes the background path. No DB lock spans a model call.
 pub(crate) mod control;
 pub(super) mod dialogue;
+pub(crate) mod guidance;
 pub(super) mod normalize;
 mod patch;
 mod policy;
@@ -355,7 +356,15 @@ impl Mode {
         schema
     }
 
-    pub(crate) fn adjust(&self, parts: &mut LocalPrompt, c: &Context, title: &str, language: &str) {
+    /// `guided`: the scoring may point the model in a direction (`guidance::enabled`).
+    pub(crate) fn adjust(
+        &self,
+        parts: &mut LocalPrompt,
+        c: &Context,
+        title: &str,
+        language: &str,
+        guided: bool,
+    ) {
         if matches!(self, Self::Original) {
             return;
         }
@@ -368,11 +377,18 @@ impl Mode {
             if c.registry.candidate != Candidate::Exploring {
                 shown.push("ready");
             }
-            if c.registry.circling_line().is_some() {
+            if c.registry.circling_line().is_some() || (guided && guidance::stalled(&c.registry)) {
                 shown.push("circling");
             }
         }
-        let mut directive = control::instruction(&c.prompts, language, &shown);
+        let point = (guided && !delayed)
+            .then(|| guidance::open_point(&c.registry))
+            .flatten();
+        if point.is_some() {
+            shown.push("open_point");
+        }
+        let point = point.map(|p| p.to_string()).unwrap_or_default();
+        let mut directive = control::instruction(&c.prompts, language, &shown, &point);
         if !delayed {
             let index = dialogue::index(&socratic::ledger(c));
             directive.push_str(&format!(
@@ -389,6 +405,9 @@ fn slim(schema: &mut Value, c: &Context) {
             exploration,
             c.registry.parameters.validated_evidence_updates,
         );
+        if c.registry.parameters.guidance {
+            policy::ask_what_was_added(exploration);
+        }
     }
 }
 
@@ -976,7 +995,7 @@ mod tests {
                 system: "OLD".into(),
                 turn_state: Some("OLD".into()),
             };
-            Mode::Current.adjust(&mut parts, &c, "Topic", "en");
+            Mode::Current.adjust(&mut parts, &c, "Topic", "en", true);
             let note = parts.turn_state.unwrap();
             assert!(note.contains("engagement end"));
             assert_eq!(note.contains("The score is advisory"), ready);
@@ -992,7 +1011,7 @@ mod tests {
                 system: String::new(),
                 turn_state: None,
             };
-            Mode::Delayed.adjust(&mut delayed, &c, "Topic", "en");
+            Mode::Delayed.adjust(&mut delayed, &c, "Topic", "en", true);
             let delayed_note = delayed.turn_state.unwrap();
             assert!(delayed_note.contains("THIS TURN (R3.9.2)"));
             assert!(delayed_note.contains("LEDGER_DELAYED"));
@@ -1007,6 +1026,29 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn what_the_student_added_is_asked_only_with_guidance() {
+        for guidance in [false, true] {
+            let parameters = crate::dialogue_scoring::Parameters {
+                guidance,
+                ..Default::default()
+            };
+            let mut registry = Registry::new(parameters).unwrap();
+            registry.local_autonomy = true;
+            let c = Context {
+                registry,
+                prompt_version: LOCAL_PROMPT_VERSION.into(),
+                student_id: Uuid::new_v4(),
+                student_text: "I disagree".to_owned(),
+                previous_question_heard: true,
+                prompts: Prompts::built_in(),
+            };
+            let schema = Mode::Current.reply_schema(Some(&c)).schema;
+            let added = schema.pointer("/properties/exploration/properties/student_added");
+            assert_eq!(added.is_some(), guidance);
+        }
+    }
+
     #[test]
     fn restrict_actual_schema() {
         let mut v = crate::exploration_structured::reply_schema(false).schema;

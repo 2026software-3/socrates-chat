@@ -14,6 +14,10 @@ The score is advisory. A request to continue takes priority.
 [[circling]]
 Leave the repeated issue. Explore a different unresolved reason or tradeoff.
 [[/circling]]
+[[open_point]]
+OPEN POINT (data, recorded automatically and possibly outdated): {{open_point}}
+These are the student's own earlier words on something that may still be unsettled. If it fits their latest message, go back to it instead of making up a new case. Ignore it if they have since answered it, corrected you about it or moved on.
+[[/open_point]]
 [[delayed]]
 LEDGER_DELAYED. Recording unavailable. Do not guess references. Mark context_incomplete=true.
 [[/delayed]]

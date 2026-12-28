@@ -412,6 +412,13 @@ async fn write_turn(
                 crate::exploration_socratic::dialogue_policy(&context.prompts)
             );
             debug["prompt_files"] = context.prompts.versions();
+            if context.registry.parameters.guidance {
+                debug["guidance"] = serde_json::json!({
+                    "stalled": repair::guidance::stalled(&context.registry),
+                    "open_point": repair::guidance::open_point(&context.registry)
+                        .map(|p| p["kind"].clone()),
+                });
+            }
             debug["ledger_version"] = serde_json::json!(repair::normalize::LEDGER_VERSION);
             debug["review_gate"] =
                 serde_json::json!(reason.starts_with("review_").then_some(&reason));

@@ -40,7 +40,10 @@ use crate::{
     observability::diagnostics::{self, AiActivity, Failure},
 };
 
-use crate::exploration_store::repair::control::{self, Decision};
+use crate::exploration_store::repair::{
+    control::{self, Decision},
+    guidance,
+};
 
 const CLASSROOM_UNAVAILABLE: &str = "classroom_ai_unavailable";
 
@@ -623,7 +626,13 @@ async fn generate(
                     &conv.title,
                     &conv.language,
                 );
-                repair_mode.adjust(&mut parts, context, &conv.title, &conv.language);
+                repair_mode.adjust(
+                    &mut parts,
+                    context,
+                    &conv.title,
+                    &conv.language,
+                    guidance::enabled(&state.config.exploration_parameters, &context.registry),
+                );
                 req.system = parts.system;
                 if let Some(guard) = crate::exploration_store::loop_guard(context) {
                     req.system.push_str(&guard);
@@ -1554,10 +1563,12 @@ async fn save_reply(
                 && applied.as_ref().is_some_and(|r| {
                     r.candidate == crate::argument_registry::Candidate::WrappingUp
                 });
-            converge_ready = !managed_dialogue
-                && applied
-                    .as_ref()
-                    .is_some_and(|r| r.candidate != crate::argument_registry::Candidate::Exploring);
+            // A turn that was not recorded, or waits for the background, is no reason to offer the end.
+            converge_ready = applied.as_ref().is_some_and(|r| {
+                guidance::can_end(r)
+                    && (!managed_dialogue
+                        || guidance::enabled(&state.config.exploration_parameters, r))
+            });
             release = release && !closing;
             sqlx::query("UPDATE conversations SET converge_ready=$2 WHERE id=$1")
                 .bind(conv.id)

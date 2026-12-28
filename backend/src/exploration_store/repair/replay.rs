@@ -567,6 +567,71 @@ async fn before_after_read_only() {
     assert_eq!(total.lost, 0, "normalisation must not reject a valid turn");
 }
 
+/// What other parameters would have said in saved conversations: scores and hints per turn, never
+/// message text. Saved batches do not say what the student added, so an empty record is unknown.
+/// `PARAMETERS=file.json DATABASE_URL=... cargo test --lib hints_read_only -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "local historical comparison only"]
+async fn hints_read_only() {
+    let file = std::fs::read_to_string(std::env::var("PARAMETERS").unwrap()).unwrap();
+    let parameters: crate::dialogue_scoring::Parameters = serde_json::from_str(&file).unwrap();
+    parameters.validate().unwrap();
+    let pool = PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let conversations: Vec<(Uuid, Json<Registry>)> = sqlx::query_as(
+        "SELECT conversation_id,state FROM exploration_states
+         WHERE repair_enabled AND prompt_version=$1 ORDER BY conversation_id",
+    )
+    .bind(LOCAL_PROMPT_VERSION)
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    for (id, Json(saved)) in &conversations {
+        let rows: Vec<Row> = sqlx::query_as(ROWS)
+            .bind(id)
+            .bind(super::super::local_rule_version(saved))
+            .bind(normalize::LEDGER_VERSION)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        println!("conversation {id}");
+        let mut registry = Registry::new(parameters.clone()).unwrap();
+        registry.local_autonomy = true;
+        for row in &rows {
+            let c = Context {
+                prompt_version: LOCAL_PROMPT_VERSION.into(),
+                registry,
+                student_id: row.student_message_id,
+                student_text: row.student.clone(),
+                previous_question_heard: row.heard,
+                prompts: crate::exploration_socratic::prompts::Prompts::built_in(),
+            };
+            let (next, ok, reason) = run(&c, row, row.batch.as_ref().map(|v| &v.0), row.historical);
+            registry = next;
+            let s = &registry.scores;
+            println!(
+                "rev={} p={:.0} d={:.0} h={:.3} f={:.3} can_end={} stalled={} point={} same_outcome={} {reason}",
+                row.revision,
+                s.p,
+                s.d,
+                s.h,
+                s.f,
+                guidance::can_end(&registry),
+                guidance::stalled(&registry),
+                guidance::open_point(&registry).map_or(Value::Null, |p| p["kind"].clone()),
+                ok == row.accepted,
+            );
+        }
+    }
+    tx.rollback().await.unwrap();
+}
+
 /// The failures of the 12/28 log, rebuilt from synthetic text.
 #[test]
 fn synthetic_dialogue_before_and_after() {

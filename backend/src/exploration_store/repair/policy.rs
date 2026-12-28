@@ -21,6 +21,24 @@ pub(super) fn slim(exploration: &mut Value, evidence_links: bool) {
     }
 }
 
+/// An empty record looks the same when the ledger missed something and when there was nothing to
+/// record, so the model says which it was.
+pub(super) fn ask_what_was_added(exploration: &mut Value) {
+    exploration["properties"]["student_added"] = json!({
+        "type":"string",
+        "enum":["something_new","nothing_new","did_not_understand","complaint","other"],
+        "description":"What the student's latest message adds to the discussion, whether or not you recorded it. \
+    something_new: a position, choice, reason, condition, objection, example or thinker they had not given yet, even in a few words. \
+    nothing_new: it repeats what they already said, or only agrees or says to go on. \
+    did_not_understand: they are lost or find the question too abstract. \
+    complaint: about the question or the discussion. \
+    other: anything else, such as off topic, a summary request or stopping."
+    });
+    if let Some(required) = exploration["required"].as_array_mut() {
+        required.push(json!("student_added"));
+    }
+}
+
 fn drop_fields(object: &mut Value, names: &[&str]) {
     if let Some(properties) = object["properties"].as_object_mut() {
         properties.retain(|name, _| !names.contains(&name.as_str()));

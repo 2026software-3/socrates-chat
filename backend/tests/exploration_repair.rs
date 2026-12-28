@@ -1602,3 +1602,126 @@ async fn a_message_that_answers_nothing_is_not_recorded_again(pool: PgPool) {
     assert!(!repaired);
     assert_eq!(snapshot(&pool, &f.id).await.rejected_turns, 0);
 }
+
+/// Parameters under which the discussion can end from the first scored turn on.
+fn guided() -> Parameters {
+    Parameters {
+        guidance: true,
+        ..config().exploration_parameters
+    }
+}
+
+async fn guided_fixture(pool: &PgPool, on: bool, scripts: Vec<Script>) -> Fixture {
+    let mut f = Fixture::new(pool.clone(), scripts).await;
+    sqlx::query(
+        "UPDATE exploration_states SET state=jsonb_set(state,'{parameters,guidance}','true')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    if on {
+        let mut c = config();
+        c.exploration_parameters = guided();
+        f.app = test_app_with_config(pool.clone(), f.ai.clone(), c);
+    }
+    f
+}
+
+async fn offers_the_end(f: &Fixture, text: &str) -> bool {
+    let (_, events) = student_says_events(&f.app, &f.actors, &f.id, text).await;
+    let events = events.unwrap();
+    let done = &events.last().unwrap().1;
+    assert_eq!(done["ended"], false, "never ends by itself: {events:?}");
+    done["suggest_end"].as_bool().unwrap()
+}
+
+fn asks(text: &str, mut b: Value, added: &str) -> Script {
+    b["student_added"] = json!(added);
+    b["next_question"] =
+        json!({"text":text,"branch":null,"debt":null,"opens_topic":false,"pending_label":"reason"});
+    b["current_topic_status"] = json!("open");
+    reply(text, b)
+}
+
+#[sqlx::test]
+async fn the_student_is_told_when_the_discussion_can_end(pool: PgPool) {
+    let f = guided_fixture(&pool, true, vec![reply("Why?", first())]).await;
+    assert!(offers_the_end(&f, "I prefer pulling").await);
+}
+
+#[sqlx::test]
+async fn without_the_setting_the_end_is_not_offered(pool: PgPool) {
+    let f = guided_fixture(&pool, false, vec![reply("Why?", first())]).await;
+    assert!(!offers_the_end(&f, "I prefer pulling").await);
+}
+
+#[sqlx::test]
+async fn an_unrecorded_turn_does_not_offer_the_end(pool: PgPool) {
+    let f = guided_fixture(&pool, true, vec![invalid()]).await;
+    assert!(!offers_the_end(&f, "I prefer pulling").await);
+}
+
+/// The stall score after an answer that was not recorded, by what the model says it added.
+async fn after_an_empty_record(pool: &PgPool, added: &str) -> (f64, f64) {
+    let scripts = vec![reply("Why?", first()), asks("And then?", batch(), added)];
+    let f = guided_fixture(pool, true, scripts).await;
+    offers_the_end(&f, "I prefer pulling").await;
+    let before = snapshot(pool, &f.id).await.scores.h;
+    offers_the_end(&f, "that is hard to follow for me").await;
+    (before, snapshot(pool, &f.id).await.scores.h)
+}
+
+#[sqlx::test]
+async fn an_answer_the_ledger_missed_is_no_stall(pool: PgPool) {
+    let (before, after) = after_an_empty_record(&pool, "something_new").await;
+    assert_eq!(before, after);
+}
+
+#[sqlx::test]
+async fn not_understanding_is_no_stall(pool: PgPool) {
+    let (before, after) = after_an_empty_record(&pool, "did_not_understand").await;
+    assert_eq!(before, after);
+}
+
+#[sqlx::test]
+async fn repeating_oneself_is_a_stall(pool: PgPool) {
+    let (before, after) = after_an_empty_record(&pool, "nothing_new").await;
+    assert!(after > before);
+}
+
+const CHANGE_DIRECTION: &str = "Leave the repeated issue";
+
+#[sqlx::test]
+async fn two_turns_without_anything_new_change_the_direction(pool: PgPool) {
+    let mut again = batch();
+    again["student_added"] = json!("nothing_new");
+    again["current_topic_status"] = json!("open");
+    let stays = |text: &str| {
+        let mut b = again.clone();
+        b["next_question"] =
+            json!({"text":text,"branch":"B1","debt":null,"opens_topic":false,"pending_label":null});
+        reply(Box::leak(text.to_owned().into_boxed_str()), b)
+    };
+    let scripts = vec![
+        reply("Why?", first()),
+        stays("Really?"),
+        stays("Still?"),
+        stays("What else?"),
+    ];
+    let f = guided_fixture(&pool, true, scripts).await;
+    for text in ["I prefer pulling", "as I said", "the same", "same again"] {
+        offers_the_end(&f, text).await;
+    }
+    let requests = f.ai.requests.lock().unwrap();
+    let hinted: Vec<bool> = requests
+        .iter()
+        .map(|r| {
+            r.messages
+                .last()
+                .unwrap()
+                .content
+                .contains(CHANGE_DIRECTION)
+        })
+        .collect();
+    assert_eq!(hinted, [false, false, false, true]);
+}

@@ -158,6 +158,18 @@ pub struct NextQuestion {
     pub pending_label: Option<String>,
 }
 
+/// 學生最新訊息對討論的作用（只有研究參數 `guidance` 開啟時才請模型填）。帳本漏記和學生停滯都沒有事件，
+/// 其他欄位分不出來。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StudentAdded {
+    SomethingNew,
+    NothingNew,
+    DidNotUnderstand,
+    Complaint,
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Batch {
@@ -177,6 +189,8 @@ pub struct Batch {
     pub wrapup_intent: Wrapup,
     pub major_change: bool,
     pub context_incomplete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub student_added: Option<StudentAdded>,
 }
 
 impl Batch {

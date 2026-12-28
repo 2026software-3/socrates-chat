@@ -92,14 +92,23 @@ pub(crate) fn decide<'a>(turns: impl IntoIterator<Item = (&'a str, &'a str)>) ->
     }
 }
 
-/// 每回合的指示（`prompts/turn.txt`），模型回覆前最後讀到的規則。
-pub(crate) fn instruction(prompts: &Prompts, language: &str, shown: &[&str]) -> String {
+/// 每回合的指示（`prompts/turn.txt`），模型回覆前最後讀到的規則。`open_point` 含學生原句，最後才填。
+pub(crate) fn instruction(
+    prompts: &Prompts,
+    language: &str,
+    shown: &[&str],
+    open_point: &str,
+) -> String {
     let button = match language {
         "en" => "End discussion",
         "es" => "Terminar discusión",
         _ => "「結束討論」",
     };
-    prompts.render(File::Turn, shown, &[("button", button)])
+    prompts.render(
+        File::Turn,
+        shown,
+        &[("button", button), ("open_point", open_point)],
+    )
 }
 
 #[cfg(test)]
@@ -132,7 +141,7 @@ mod tests {
     #[test]
     fn a_closed_question_or_an_off_topic_request_returns_to_the_topic() {
         for language in ["zh-TW", "en", "es"] {
-            let note = instruction(&Prompts::built_in(), language, &[]);
+            let note = instruction(&Prompts::built_in(), language, &[], "");
             for rule in [
                 "that closes the question, never the discussion",
                 "use a new story to ask about a side of the topic not discussed yet",
@@ -179,7 +188,7 @@ mod tests {
     #[test]
     fn score_does_not_force_a_question() {
         for shown in [&["ready", "circling"][..], &["circling"]] {
-            let note = instruction(&Prompts::built_in(), "zh-TW", shown);
+            let note = instruction(&Prompts::built_in(), "zh-TW", shown, "");
             assert!(note.contains("at any score") && note.contains("結束討論"));
             assert!(!note.contains("exactly one question"));
             assert_eq!(note.matches("結束討論").count(), 1);

@@ -70,8 +70,8 @@ const SPECS: [Spec; 6] = [
         file: File::Turn,
         name: "turn",
         built_in: include_str!("../prompts/turn.txt"),
-        fields: &["button"],
-        blocks: &["ready", "circling", "delayed"],
+        fields: &["button", "open_point"],
+        blocks: &["ready", "circling", "open_point", "delayed"],
     },
     Spec {
         file: File::FirstAnswer,
