@@ -172,7 +172,7 @@ export function BooksPage() {
                       </>
                     }
                     actions={
-                      <div className="grid grid-cols-2 md:flex">
+                      <div className="flex">
                         <Button
                           variant="icon"
                           aria-label={t('books.view', { title: book.title })}
@@ -182,6 +182,7 @@ export function BooksPage() {
                         </Button>
                         {(me.roles.admin || me.id === book.created_by) && (
                           <Button
+                            className="hidden md:inline-flex"
                             variant="icon"
                             aria-label={t('books.edit', { title: book.title })}
                             onClick={() => setEditing(book)}
@@ -194,6 +195,11 @@ export function BooksPage() {
                           works={all}
                           changed={books.reload}
                           items={[
+                            (me.roles.admin || me.id === book.created_by) && {
+                              label: t('books.edit', { title: book.title }),
+                              icon: Pencil,
+                              onSelect: () => setEditing(book),
+                            },
                             work.editions.length > 1 && {
                               label: t('books.relatedSearch'),
                               icon: Search,
