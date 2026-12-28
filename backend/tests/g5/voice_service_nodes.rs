@@ -1182,3 +1182,35 @@ async fn the_deployer_can_allow_plain_http_to_other_hosts(pool: PgPool) {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
     assert_eq!(got["error"]["code"], "service_url_not_internal");
 }
+
+#[test]
+fn the_session_socket_drops_credentials() {
+    use socrates_chat_backend::voice::{nodes::NodeStatus, service_nodes::ServiceNode};
+
+    let node = ServiceNode {
+        id: NodeId::Db(Uuid::new_v4()),
+        kind: Kind::Session,
+        name: "laptop".into(),
+        url: "http://user:pw@100.64.0.5:8300/v1".into(),
+        status: NodeStatus::Active,
+        token: None,
+    };
+    let url = node.session_ws_url(false).unwrap();
+    assert_eq!(url.username(), "");
+    assert_eq!(url.password(), None);
+}
+
+#[test]
+fn a_node_is_healthy_only_when_ready_and_speaking_our_protocol() {
+    use socrates_chat_backend::voice::service_nodes::node_health_ok;
+
+    let body = |ready: bool, protocol: &str| {
+        serde_json::from_str::<Value>(&format!(r#"{{"ready":{ready},"protocol":{protocol}}}"#))
+            .unwrap()
+    };
+    assert!(node_health_ok(&body(true, "[1]")));
+    assert!(node_health_ok(&body(true, "[2, 1]")));
+    assert!(!node_health_ok(&body(true, "[2]")));
+    assert!(!node_health_ok(&body(false, "[1]")));
+    assert!(!node_health_ok(&json!({"ready": true})));
+}

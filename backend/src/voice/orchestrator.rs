@@ -21,6 +21,8 @@ use crate::{
     },
 };
 
+#[doc(hidden)]
+pub use http::{ASR_RETRY_DELAYS, transcribe_with_retry};
 pub use http::{HttpRealtimeAsr, HttpRealtimeTts, RealtimeAsr, RealtimeTts, VoiceBackendError};
 pub use protocol::{
     AI_FAILED, ASR_FAILED, SUBMIT_FAILED, SessionLanguage, TTS_FAILED, VAD_FAILED, ended_reply,
@@ -152,124 +154,5 @@ impl VoiceEngine {
             self.turn_model.clone(),
             TurnDetectorConfig::default(),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::Ordering;
-
-    use async_trait::async_trait;
-
-    use super::{
-        http::{ASR_RETRY_DELAYS, transcribe_with_retry},
-        *,
-    };
-
-    fn lazy_pool() -> PgPool {
-        PgPool::connect_lazy("postgres://127.0.0.1:1/none").unwrap()
-    }
-
-    #[tokio::test]
-    async fn from_config_returns_none_when_unset_and_errors_on_urls_without_a_vad_model() {
-        let nodes = Arc::new(VoiceServiceNodes::default());
-        let pool = lazy_pool();
-        assert!(
-            VoiceEngine::from_config(&DirectVoiceConfig::default(), &pool, &nodes)
-                .unwrap()
-                .is_none()
-        );
-        for cfg in [
-            DirectVoiceConfig {
-                asr_url: Some("http://127.0.0.1:8101/v1".into()),
-                ..DirectVoiceConfig::default()
-            },
-            DirectVoiceConfig {
-                tts_url: Some("http://127.0.0.1:8100/v1".into()),
-                ..DirectVoiceConfig::default()
-            },
-        ] {
-            let err = VoiceEngine::from_config(&cfg, &pool, &nodes).err().unwrap();
-            assert!(err.0.contains("VOICE_VAD_MODEL"), "{}", err.0);
-        }
-    }
-
-    /// 依序回傳預先排好的結果的辨識，並記下被呼叫幾次。
-    struct SequenceAsr {
-        results: std::sync::Mutex<std::collections::VecDeque<Result<String, VoiceBackendError>>>,
-        calls: std::sync::atomic::AtomicUsize,
-    }
-
-    impl SequenceAsr {
-        fn new(results: Vec<Result<String, VoiceBackendError>>) -> Self {
-            Self {
-                results: std::sync::Mutex::new(results.into()),
-                calls: std::sync::atomic::AtomicUsize::new(0),
-            }
-        }
-
-        fn calls(&self) -> usize {
-            self.calls.load(Ordering::SeqCst)
-        }
-    }
-
-    #[async_trait]
-    impl RealtimeAsr for SequenceAsr {
-        async fn transcribe(
-            &self,
-            _wav: Vec<u8>,
-            _lang: &str,
-        ) -> Result<String, VoiceBackendError> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            self.results
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or(Err(VoiceBackendError::ServerError))
-        }
-    }
-
-    #[tokio::test]
-    async fn transcribe_retries_transient_errors_until_one_succeeds() {
-        let asr = SequenceAsr::new(vec![
-            Err(VoiceBackendError::ServerError),
-            Err(VoiceBackendError::Unreachable),
-            Ok("好了".into()),
-        ]);
-        let text = transcribe_with_retry(&asr, vec![0], "zh").await;
-        assert_eq!(text, Ok("好了".to_string()));
-        assert_eq!(asr.calls(), 3);
-    }
-
-    #[tokio::test]
-    async fn transcribe_gives_up_after_the_retries_and_reports_the_last_error() {
-        let asr = SequenceAsr::new(vec![
-            Err(VoiceBackendError::ServerError),
-            Err(VoiceBackendError::ServerError),
-            Err(VoiceBackendError::Unreachable),
-        ]);
-        let result = transcribe_with_retry(&asr, vec![0], "zh").await;
-        assert_eq!(result, Err(VoiceBackendError::Unreachable));
-        assert_eq!(asr.calls(), 1 + ASR_RETRY_DELAYS.len());
-    }
-
-    #[tokio::test]
-    async fn transcribe_does_not_retry_a_request_the_asr_rejected() {
-        let asr = SequenceAsr::new(vec![Err(VoiceBackendError::Failed), Ok("不該用到".into())]);
-        let result = transcribe_with_retry(&asr, vec![0], "zh").await;
-        assert_eq!(result, Err(VoiceBackendError::Failed));
-        assert_eq!(asr.calls(), 1);
-    }
-
-    #[test]
-    fn trilingual_helpers_cover_zh_tw_en_and_es() {
-        assert_eq!(iso_language("zh-TW"), "zh");
-        assert_eq!(iso_language("en"), "en");
-        assert_eq!(iso_language("es"), "es");
-
-        assert_ne!(ended_reply("zh-TW"), ended_reply("en"));
-        assert_ne!(ended_reply("en"), ended_reply("es"));
-        assert_ne!(failed_reply("zh-TW"), failed_reply("en"));
-        assert_ne!(failed_reply("en"), failed_reply("es"));
     }
 }

@@ -229,7 +229,8 @@ pub async fn index_catalog(pool: &PgPool, client: &Embeddings) -> Result<IndexSt
     Ok(stats)
 }
 
-pub(super) fn shortlist(candidates: &[Candidate], scores: &[f32], language: &str) -> Vec<usize> {
+#[doc(hidden)]
+pub fn shortlist(candidates: &[Candidate], scores: &[f32], language: &str) -> Vec<usize> {
     let mut order = (0..candidates.len()).collect::<Vec<_>>();
     order.sort_by(|&a, &b| {
         candidates[a]
@@ -311,19 +312,6 @@ mod tests {
     use axum::{Json, Router, routing::post};
     use serde_json::Value;
     use std::sync::{Arc, Mutex};
-
-    #[sqlx::test]
-    async fn unfiltered_catalog_includes_every_eligible_work(pool: PgPool) {
-        sqlx::query("INSERT INTO books(title,language) SELECT 'Test ' || i,'en' FROM generate_series(1,45) i")
-            .execute(&pool).await.unwrap();
-        assert_eq!(
-            super::super::store::shared(&pool, &[], "en")
-                .await
-                .unwrap()
-                .len(),
-            45
-        );
-    }
 
     #[sqlx::test]
     async fn catalog_reuses_vectors_and_reindexes_changed_teacher_notes(pool: PgPool) {

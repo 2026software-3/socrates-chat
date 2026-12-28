@@ -2,17 +2,23 @@
 mod content;
 mod digest;
 pub use digest::BookDigests;
-mod embedding;
+#[doc(hidden)]
+pub mod embedding;
 pub(super) use embedding::schedule;
 pub use embedding::{IndexStats, index_catalog};
 mod experiments;
-mod knowledge;
+#[doc(hidden)]
+pub mod knowledge;
 pub use experiments::{LookupMode, ProposalMode};
-mod selection;
+#[doc(hidden)]
+pub mod selection;
 pub(super) use selection::possible_search_title;
-mod store;
-pub(crate) mod trace;
-mod verification;
+#[doc(hidden)]
+pub mod store;
+#[doc(hidden)]
+pub mod trace;
+#[doc(hidden)]
+pub mod verification;
 
 use axum::{
     Json, Router,
@@ -38,7 +44,8 @@ use crate::{
 use selection::{AI_FAILED, Candidate, INVALID_OUTPUT};
 use store::Snapshot;
 
-const RULES_VERSION: &str = "book-recommendations-v31";
+#[doc(hidden)]
+pub const RULES_VERSION: &str = "book-recommendations-v31";
 const INTERRUPTED: &str = "recommendation_interrupted";
 const BOOKKEEPING_FAILED: &str = "recommendation_unavailable";
 
@@ -83,28 +90,30 @@ enum RecommendationStatus {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
-enum RecommendationCategory {
+#[doc(hidden)]
+pub enum RecommendationCategory {
     TeacherList,
     GoogleBooks,
     OpenLibrary,
 }
 
 #[derive(Clone, Serialize, Deserialize, utoipa::ToSchema)]
-struct Edition {
-    book_id: Option<Uuid>,
-    title: String,
-    authors: Option<String>,
-    language: Option<String>,
-    publication_year: Option<String>,
-    isbn: Option<String>,
-    source_url: Option<String>,
-    external_sources: Vec<BookSourceRef>,
+#[doc(hidden)]
+pub struct Edition {
+    pub book_id: Option<Uuid>,
+    pub title: String,
+    pub authors: Option<String>,
+    pub language: Option<String>,
+    pub publication_year: Option<String>,
+    pub isbn: Option<String>,
+    pub source_url: Option<String>,
+    pub external_sources: Vec<BookSourceRef>,
     #[serde(skip)]
     #[schema(ignore)]
-    description: Option<String>,
+    pub description: Option<String>,
     #[serde(skip)]
     #[schema(ignore)]
-    teacher_note: Option<String>,
+    pub teacher_note: Option<String>,
 }
 
 impl From<Book> for Edition {
@@ -156,7 +165,8 @@ impl Edition {
 }
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
-struct Recommendation {
+#[doc(hidden)]
+pub struct Recommendation {
     // Only used while merging the independent selection batches.
     #[serde(skip)]
     score: u8,
@@ -170,12 +180,12 @@ struct Recommendation {
     #[serde(skip)]
     #[schema(ignore)]
     needs_content: bool,
-    work_id: Option<Uuid>,
-    source: RecommendationCategory,
-    teacher_recommended: bool,
-    editions: Vec<Edition>,
-    reason: String,
-    question: String,
+    pub work_id: Option<Uuid>,
+    pub source: RecommendationCategory,
+    pub teacher_recommended: bool,
+    pub editions: Vec<Edition>,
+    pub reason: String,
+    pub question: String,
 }
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
