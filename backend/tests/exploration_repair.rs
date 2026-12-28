@@ -754,7 +754,7 @@ async fn keeps_the_evidence(pool: PgPool, repair: Script) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(debug["ledger_version"], "R3.14");
+    assert_eq!(debug["ledger_version"], "R3.15");
     assert_eq!(debug["repair_method"], "question_unconfirmed");
     assert_eq!(f.ai.request_count(), 2);
 }
@@ -1548,4 +1548,57 @@ async fn every_evaluation_names_the_prompt_files_it_used(pool: PgPool) {
             .await
             .unwrap();
     assert!(!version.contains("prompts-"), "built-in texts need no mark");
+}
+
+/// The student answers the opening question with one word and the reply records nothing.
+async fn one_word(pool: &PgPool, text: &str, live: Value, again: Script) -> (Fixture, bool) {
+    let f = Fixture::new(pool.clone(), vec![reply("I see. Why?", live), again]).await;
+    f.say(text).await;
+    let again = f.tick().await;
+    assert!(!f.tick().await);
+    (f, again)
+}
+
+/// A related turn that asks "Why?" and records no statement of the student.
+fn nothing_recorded() -> Value {
+    let mut b = batch();
+    b["next_question"] = json!({"text":"Why?","branch":null,"debt":null,"opens_topic":false,"pending_label":"reason"});
+    b
+}
+
+#[sqlx::test]
+async fn a_one_word_answer_that_was_not_recorded_is_recorded_again(pool: PgPool) {
+    let mut position = first();
+    position["branch_operations"][0]["evidence"] = json!("yes");
+    position["events"][0]["evidence"] = json!("yes");
+    position["debt_operations"] = json!([]);
+    position["next_question"]["debt"] = json!(null);
+    let again = Script::Reply(vec![fixed(position)]);
+    let (f, repaired) = one_word(&pool, "yes", nothing_recorded(), again).await;
+    assert!(repaired);
+    assert_eq!(first_reason(&pool).await, "unrecorded_answer");
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (1, 0));
+    assert_eq!(facts(&r), ["Prefer pulling"]);
+    let requests = f.ai.requests.lock().unwrap();
+    let input: Value = serde_json::from_str(&requests[1].messages[0].content).unwrap();
+    assert!(input["rejected"].is_null(), "an empty record is no example");
+}
+
+#[sqlx::test]
+async fn an_unrecorded_answer_nobody_can_place_costs_nothing(pool: PgPool) {
+    let (f, repaired) = one_word(&pool, "yes", nothing_recorded(), Script::Fail).await;
+    assert!(repaired);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (1, 0));
+    assert!(r.events.is_empty());
+    assert_eq!(r.pending_question.unwrap().text, "Why?");
+}
+
+#[sqlx::test]
+async fn a_message_that_answers_nothing_is_not_recorded_again(pool: PgPool) {
+    let live = nothing_recorded();
+    let (f, repaired) = one_word(&pool, "what do you mean?", live, Script::Fail).await;
+    assert!(!repaired);
+    assert_eq!(snapshot(&pool, &f.id).await.rejected_turns, 0);
 }
