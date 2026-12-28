@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router'
 import { ArrowRight, ChartColumn, Eye, Flag } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { useConversationWorkspace } from '@/components/vedute/shell/shell-context'
+import { Alert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
@@ -290,9 +291,14 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
         <div className="dialogue-progress flex flex-wrap items-baseline gap-2">
           <RoundCount uncounted={uncounted} saved={final?.turn_count} />
-          {!ended && suggestEnd && <span className="type-note text-ink-soft">{t('chat.suggestEnd.title')}</span>}
           {ended && <span className="type-note text-ink-soft">{t('chat.end.readonlyShort')}</span>}
         </div>
+        {!ended && suggestEnd && (
+          <Alert className="dialogue-suggest-end" data-testid="suggest-end">
+            <p className="font-medium">{t('chat.suggestEnd.title')}</p>
+            <p id={SUGGEST_END_BODY_ID}>{t('chat.suggestEnd.body')}</p>
+          </Alert>
+        )}
 
         <ChatThread
           opening={guidingQuestion ?? translate(isLang(detail.language) ? detail.language : DEFAULT_LANG, 'chat.thread.start')}
@@ -376,6 +382,9 @@ function RoundCount({ uncounted, saved }: { uncounted: number; saved?: number })
   return <span className="type-note text-ink-soft lg:type-h3 lg:font-medium">{t('chat.round', { count })}</span>
 }
 
+/** 「結束討論」按鈕以 aria-describedby 指向畫面上的說明；一頁只有一場對話。 */
+const SUGGEST_END_BODY_ID = 'dialogue-suggest-end-body'
+
 type EndProps = {
   ended: boolean
   suggestEnd: boolean
@@ -397,6 +406,7 @@ function EndDiscussion({ ended, suggestEnd, pending, error, onClearError, onConf
     <VeduteButton
       variant={suggestEnd ? 'primary' : 'quiet'}
       ref={trigger}
+      aria-describedby={suggestEnd ? SUGGEST_END_BODY_ID : undefined}
       disabled={running || pending}
       onClick={() => {
         onClearError()
@@ -409,15 +419,7 @@ function EndDiscussion({ ended, suggestEnd, pending, error, onClearError, onConf
 
   return (
     <>
-      {suggestEnd ? (
-        <div data-testid="suggest-end" className="flex flex-col items-end">
-          <div role="status" className="sr-only">
-            <p>{t('chat.suggestEnd.title')}</p>
-            <p>{t('chat.suggestEnd.body')}</p>
-          </div>
-          {endButton}
-        </div>
-      ) : endButton}
+      {endButton}
       <EndConfirmation
         open={open}
         onDismiss={() => setOpen(false)}
