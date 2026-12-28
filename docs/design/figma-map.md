@@ -23,8 +23,8 @@ Figma 頁面：[8:2](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrate
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| 入口廣場與站點（廣場、講壇、檔案館） | `/login` | `auth` | `auth/entry.test.tsx`<br>`auth/password-login.test.tsx` | #837 | 已重畫 |
-| 登入（元老院之門）與登入錯誤 | `/login` | `auth` | `auth/password-login.test.tsx` | #837 | 已重畫 |
+| 入口廣場與站點（廣場、講壇、檔案館） | `/login` | `auth` | — | #837 | 已重畫 |
+| 登入（元老院之門）與登入錯誤 | `/login` | `auth` | — | #837 | 已重畫 |
 | 尚未開通 | 任何已登入路由（`Shell` 對名單外帳號顯示 `PendingPage`） | `auth/pending-page.tsx` | — | #690 | 已重畫 |
 
 ### 各畫面的 frame
@@ -60,12 +60,12 @@ Figma 頁面：[21:240](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| 對話頁（文字） | `/conversations/:id` | `chat` | `chat/conversation-page.test.tsx`<br>`chat/chat-adapter.test.ts`<br>`chat/sse.test.ts`<br>`chat/argument-tree-panel.test.tsx` | #683 | 已重畫 |
+| 對話頁（文字） | `/conversations/:id` | `chat` | `chat/chat-adapter.test.ts`<br>`chat/sse.test.ts` | #683 | 已重畫 |
 | 對話內語音 | `/conversations/:id` | `chat/voice` | `chat/voice/voice.test.tsx`<br>`chat/voice/sentence-splitter.test.ts` | #683（待確認） | 已重畫 |
-| 完成討論與結束確認 | `/conversations/:id` | `chat` | `chat/conversation-page.test.tsx` | #683（待確認） | 已重畫 |
-| 結束摘要與推薦書單 | `/conversations/:id` | `chat/summary-panel.tsx` | `chat/conversation-page.test.tsx` | #684 | 已重畫 |
-| 結束後唯讀對話（學生） | `/conversations/:id` | `chat` | `chat/conversation-page.test.tsx` | #683（待確認） | 已重畫 |
-| 授課教師唯讀對話 | `/teacher/classrooms/:classroomId/conversations/:conversationId` | `classrooms/transcript-page.tsx` | `classrooms/transcript-page.test.tsx` | #687（待確認） | 已重畫 |
+| 完成討論與結束確認 | `/conversations/:id` | `chat` | — | #683（待確認） | 已重畫 |
+| 結束摘要與推薦書單 | `/conversations/:id` | `chat/summary-panel.tsx` | — | #684 | 已重畫 |
+| 結束後唯讀對話（學生） | `/conversations/:id` | `chat` | — | #683（待確認） | 已重畫 |
+| 授課教師唯讀對話 | `/teacher/classrooms/:classroomId/conversations/:conversationId` | `classrooms/transcript-page.tsx` | — | #687（待確認） | 已重畫 |
 | 提案紀錄 · Conversation 動態與視覺提案 | — | — | — | — | 僅提案 |
 
 其他區塊（不是畫面）：說明元件｜圖示旁懸停 [3103:11626](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3103-11626)
@@ -151,20 +151,20 @@ Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| S01 我的教室 | `/` | `student/my-classrooms-page.tsx` | `student/my-classrooms-page.test.tsx` | #681 | 已重畫 |
-| S02 教室活動 | `/classrooms/:classroomId/activities` | `student/classroom-activities.tsx` | `student/classroom-activities.test.tsx` | #681 | 已重畫 |
-| S03 個人練習 | `/practice` | `student/practice-page.tsx` | `student/practice-page.test.tsx` | #681 | 已重畫 |
-| S04 我的對話 | `/conversations` | `chat/conversation-list-page.tsx` | `chat/conversation-list-page.test.tsx` | #681 | 已重畫 |
+| S01 我的教室 | `/` | `student/my-classrooms-page.tsx` | — | #681 | 已重畫 |
+| S02 教室活動 | `/classrooms/:classroomId/activities` | `student/classroom-activities.tsx` | — | #681 | 已重畫 |
+| S03 個人練習 | `/practice` | `student/practice-page.tsx` | — | #681 | 已重畫 |
+| S04 我的對話 | `/conversations` | `chat/conversation-list-page.tsx` | — | #681 | 已重畫 |
 | S05 點數與任務 | `/tasks` | `tasks` | `tasks/tasks.test.tsx` | #682 | 已重畫 |
-| S06 成就圖鑑 | `/tasks` | `tasks/achievements.tsx` | `tasks/achievements.test.tsx` | #94 | 已重畫 |
-| S07 點數紀錄 | `/tasks` | `tasks/points-history.tsx` | `tasks/points-history.test.tsx` | #999 | 已重畫 |
-| S08 我的蘇格拉底 | `/companion` | `student/companion-page.tsx` | `student/companion-page.test.tsx` | #92 | 已重畫 |
-| S09 換裝 | `/companion/dress` | `student/companion-page.tsx` | `student/companion-page.test.tsx` | #92 | 已重畫 |
+| S06 成就圖鑑 | `/tasks` | `tasks/achievements.tsx` | — | #94 | 已重畫 |
+| S07 點數紀錄 | `/tasks` | `tasks/points-history.tsx` | — | #999 | 已重畫 |
+| S08 我的蘇格拉底 | `/companion` | `student/companion-page.tsx` | — | #92 | 已重畫 |
+| S09 換裝 | `/companion/dress` | `student/companion-page.tsx` | — | #92 | 已重畫 |
 | S10 商店 | `/parts` | `purchase` | `purchase/purchase.test.tsx` | #1004 | 已重畫 |
-| G01 首次使用指引 · 選教室 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
-| G02 首次使用指引 · 選題 | `/classrooms/:classroomId/activities`（疊在既有頁面上） | `student/classroom-activities.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
-| G03 首次使用指引 · 說第一個想法 | `/conversations/:id`（疊在既有頁面上） | `chat/conversation-view.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
-| G04 首次使用指引 · 略過後 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
+| G01 首次使用指引 · 選教室 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | — | #738 | 已重畫 |
+| G02 首次使用指引 · 選題 | `/classrooms/:classroomId/activities`（疊在既有頁面上） | `student/classroom-activities.tsx` | — | #738 | 已重畫 |
+| G03 首次使用指引 · 說第一個想法 | `/conversations/:id`（疊在既有頁面上） | `chat/conversation-view.tsx` | — | #738 | 已重畫 |
+| G04 首次使用指引 · 略過後 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | — | #738 | 已重畫 |
 
 覆蓋層（殼層 #672，不逐一列出）：Overlays · 帳號選單 [2840:28637](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2840-28637)
 
@@ -298,19 +298,19 @@ Figma 頁面：[466:702](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/soc
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| R01 教室活動列表 | `/classrooms/:classroomId/activities` | `student/classroom-activities.tsx` | `student/classroom-activities.test.tsx` | #681（待確認） | 已重畫 |
-| R02 活動詳細 | `/topics/:topicId`（暫對應題目詳情頁） | `student/topic-detail-page.tsx` | `student/topic-detail-page.test.tsx` | #685 | 已重畫，部分狀態尚未重畫 |
+| R01 教室活動列表 | `/classrooms/:classroomId/activities` | `student/classroom-activities.tsx` | — | #681（待確認） | 已重畫 |
+| R02 活動詳細 | `/topics/:topicId`（暫對應題目詳情頁） | `student/topic-detail-page.tsx` | — | #685 | 已重畫，部分狀態尚未重畫 |
 | R03 使用指引 | 尚無路由 | — | — | —（待確認） | 已重畫 |
-| R04 個人檔案 | `/account` | `account` | `account/account.test.tsx`<br>`account/student-profile.test.tsx` | #685 | 已重畫 |
-| R05 統計資料 | `/account`（個人檔案的頁籤，`?tab=stats`） | `dashboard` | `dashboard/dashboard.test.tsx` | #685 | 已重畫，部分狀態尚未重畫 |
-| R06 隱私設定與預覽 | `/account`（個人檔案的頁籤，`?tab=privacy`） | `dashboard/privacy-settings.tsx` | `account/account.test.tsx` | #685 | 已重畫，含提案 |
+| R04 個人檔案 | `/account` | `account` | — | #685 | 已重畫 |
+| R05 統計資料 | `/account`（個人檔案的頁籤，`?tab=stats`） | `dashboard` | — | #685 | 已重畫，部分狀態尚未重畫 |
+| R06 隱私設定與預覽 | `/account`（個人檔案的頁籤，`?tab=privacy`） | `dashboard/privacy-settings.tsx` | — | #685 | 已重畫，含提案 |
 | R07 未儲存離開提醒 | — | — | — | #685 | 僅提案 |
 | R08 他人查看的檔案 | 尚無路由 | — | — | —（待確認） | 已重畫 |
-| R09 單場對話雷達圖 | `/conversations/:id` | `chat/radar-panel.tsx` | `chat/radar-panel.test.tsx`<br>`chat/radar-chart.test.tsx` | —（待確認） | 已重畫 |
-| R10 單場雷達圖 · 維度說明 | `/conversations/:id` | `chat/radar-panel.tsx` | `chat/radar-panel.test.tsx` | —（待確認） | 已重畫 |
-| R11 邏輯樹總覽 | `/conversations/:id`、`/conversations/:id/argument-tree` | `chat/argument-tree-panel.tsx` | `chat/argument-tree-panel.test.tsx`<br>`chat/argument-tree-page.test.tsx` | —（待確認） | 已重畫，部分狀態尚未重畫 |
-| R12 邏輯樹詳情 | `/conversations/:id` | `chat/argument-tree-panel.tsx` | `chat/argument-tree-panel.test.tsx` | —（待確認） | 已重畫 |
-| R13–R16 AI 學習總結（含產生中、等待、失敗） | `/conversations/:id`（結束後的總結區塊） | `chat/summary-panel.tsx` | `chat/conversation-page.test.tsx` | #686 | 已重畫，部分狀態尚未重畫 |
+| R09 單場對話雷達圖 | `/conversations/:id` | `chat/radar-panel.tsx` | — | —（待確認） | 已重畫 |
+| R10 單場雷達圖 · 維度說明 | `/conversations/:id` | `chat/radar-panel.tsx` | — | —（待確認） | 已重畫 |
+| R11 邏輯樹總覽 | `/conversations/:id`、`/conversations/:id/argument-tree` | `chat/argument-tree-panel.tsx` | `chat/argument-tree-page.test.tsx` | —（待確認） | 已重畫，部分狀態尚未重畫 |
+| R12 邏輯樹詳情 | `/conversations/:id` | `chat/argument-tree-panel.tsx` | — | —（待確認） | 已重畫 |
+| R13–R16 AI 學習總結（含產生中、等待、失敗） | `/conversations/:id`（結束後的總結區塊） | `chat/summary-panel.tsx` | — | #686 | 已重畫，部分狀態尚未重畫 |
 
 覆蓋層（殼層 #672，不逐一列出）：Overlays · 帳號選單 [2840:28772](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2840-28772)、Overlays · 平面圖面板 [2892:10721](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2892-10721)
 
@@ -436,24 +436,24 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| E01 教室列表 | `/teacher/classrooms`、`/admin/classrooms` | `classrooms/classrooms-page.tsx` | `classrooms/classrooms-page.test.tsx` | #687 | 已重畫 |
-| E02 新增教室 | `/teacher/classrooms`、`/admin/classrooms`（對話框） | `classrooms/classrooms-page.tsx` | `classrooms/classrooms-page.test.tsx` | #687 | 已重畫 |
-| E03 教室詳細頁 | `/teacher/classrooms/:classroomId`、`/admin/classrooms/:classroomId` | `classrooms/classroom-pages.tsx` | `classrooms/classroom-pages.test.tsx` | #687 | 已重畫 |
-| E04 匯入學生名單與結果 | `/teacher/roster`、`/admin/roster` | `teacher/roster-page.tsx` | `teacher/roster-page.test.tsx` | #687（待確認） | 已重畫 |
-| E05 封存教室 | `/teacher/classrooms`、`/admin/classrooms`（對話框） | `classrooms/classrooms-page.tsx` | `classrooms/classrooms-page.test.tsx` | #687 | 已重畫 |
-| E06 已封存教室 | `/teacher/classrooms/:classroomId`、`/admin/classrooms/:classroomId` | `classrooms/classroom-pages.tsx` | `classrooms/classroom-pages.test.tsx` | #687 | 尚未重畫（舊稿） |
-| E11–E13 班級論點分布、主張與理由、重新分組 | `/teacher/classrooms/:classroomId/activities/:activityId`、`/admin/classrooms/:classroomId/activities/:activityId` | `classrooms/classroom-pages.tsx` | `classrooms/classroom-pages.test.tsx` | #687 | 已重畫 |
-| E14 管理者班級參與概況 | `/admin/classrooms/:classroomId` | `classrooms/classroom-pages.tsx` | `classrooms/classroom-pages.test.tsx` | #689 | 已重畫 |
+| E01 教室列表 | `/teacher/classrooms`、`/admin/classrooms` | `classrooms/classrooms-page.tsx` | — | #687 | 已重畫 |
+| E02 新增教室 | `/teacher/classrooms`、`/admin/classrooms`（對話框） | `classrooms/classrooms-page.tsx` | — | #687 | 已重畫 |
+| E03 教室詳細頁 | `/teacher/classrooms/:classroomId`、`/admin/classrooms/:classroomId` | `classrooms/classroom-pages.tsx` | — | #687 | 已重畫 |
+| E04 匯入學生名單與結果 | `/teacher/roster`、`/admin/roster` | `teacher/roster-page.tsx` | — | #687（待確認） | 已重畫 |
+| E05 封存教室 | `/teacher/classrooms`、`/admin/classrooms`（對話框） | `classrooms/classrooms-page.tsx` | — | #687 | 已重畫 |
+| E06 已封存教室 | `/teacher/classrooms/:classroomId`、`/admin/classrooms/:classroomId` | `classrooms/classroom-pages.tsx` | — | #687 | 尚未重畫（舊稿） |
+| E11–E13 班級論點分布、主張與理由、重新分組 | `/teacher/classrooms/:classroomId/activities/:activityId`、`/admin/classrooms/:classroomId/activities/:activityId` | `classrooms/classroom-pages.tsx` | — | #687 | 已重畫 |
+| E14 管理者班級參與概況 | `/admin/classrooms/:classroomId` | `classrooms/classroom-pages.tsx` | — | #689 | 已重畫 |
 | E21 學生總結列表 | `/teacher/summaries` | `teacher/summaries-page.tsx` | `teacher/summaries-page.test.tsx` | #689 | 已重畫 |
-| E22 學生總結詳細內容 | `/teacher/classrooms/:classroomId/students/:studentId`、`/admin/classrooms/:classroomId/students/:studentId` | `classrooms/classroom-pages.tsx` | `classrooms/classroom-pages.test.tsx` | #689 | 已重畫 |
-| E23 已結束對話原文（唯讀） | `/teacher/classrooms/:classroomId/conversations/:conversationId`、`/admin/classrooms/:classroomId/conversations/:conversationId`（管理者版每則訊息以 `message` 顯示（S-02.1）） | `classrooms/transcript-page.tsx` | `classrooms/transcript-page.test.tsx` | #689 | 已重畫 |
-| E31–E35 討論活動（列表、新增／編輯、發布、結束、重新開放） | `/teacher/classrooms/:classroomId`、`/admin/classrooms/:classroomId`（教室頁的討論活動頁籤） | `teacher/activities-page.tsx` | `teacher/activities-page.test.tsx` | #687 | 已重畫 |
-| E36 已結束活動 · 學生參與名單 | `/teacher/classrooms/:classroomId/activities/:activityId`、`/admin/classrooms/:classroomId/activities/:activityId` | `classrooms/classroom-pages.tsx` | `classrooms/classroom-pages.test.tsx` | #687（待確認） | 尚未重畫（舊稿） |
-| E41–E44 題目庫、新增／編輯、停用、啟用 | `/teacher/topics`、`/admin/topics` | `admin/topics-page.tsx` | `admin/topics-page.test.tsx`<br>`teacher/topic-bank.test.tsx` | #688 | 已重畫 |
+| E22 學生總結詳細內容 | `/teacher/classrooms/:classroomId/students/:studentId`、`/admin/classrooms/:classroomId/students/:studentId` | `classrooms/classroom-pages.tsx` | — | #689 | 已重畫 |
+| E23 已結束對話原文（唯讀） | `/teacher/classrooms/:classroomId/conversations/:conversationId`、`/admin/classrooms/:classroomId/conversations/:conversationId`（管理者版每則訊息以 `message` 顯示（S-02.1）） | `classrooms/transcript-page.tsx` | — | #689 | 已重畫 |
+| E31–E35 討論活動（列表、新增／編輯、發布、結束、重新開放） | `/teacher/classrooms/:classroomId`、`/admin/classrooms/:classroomId`（教室頁的討論活動頁籤） | `teacher/activities-page.tsx` | — | #687 | 已重畫 |
+| E36 已結束活動 · 學生參與名單 | `/teacher/classrooms/:classroomId/activities/:activityId`、`/admin/classrooms/:classroomId/activities/:activityId` | `classrooms/classroom-pages.tsx` | — | #687（待確認） | 尚未重畫（舊稿） |
+| E41–E44 題目庫、新增／編輯、停用、啟用 | `/teacher/topics`、`/admin/topics` | `admin/topics-page.tsx` | — | #688 | 已重畫 |
 | E51–E55 AI 題目建議 | 尚無路由 | — | — | #688（待確認） | 尚未重畫（舊稿） |
 | E61–E65 共用書庫與書目 | `/teacher/books`、`/admin/books` | `books` | `books/books.test.tsx`<br>`books/work-actions.test.tsx`<br>`books/related-editions.test.tsx`<br>`books/book-language.test.tsx`<br>`books/book-works.test.ts`<br>`books/book-review-fixes.test.tsx` | #688 | 已重畫 |
 | E66–E67 題目預設書單、活動內本題書單 | `/teacher/topics`、`/admin/topics`、`/teacher/classrooms/:classroomId/activities/:activityId`、`/admin/classrooms/:classroomId/activities/:activityId`（對話框） | `books/book-list.tsx` | `books/book-lists.test.tsx` | #688 | 已重畫 |
-| E71–E77 學生帳號（列表、移出、刪除、停用、復原、重設密碼） | `/teacher/roster`、`/admin/roster` | `teacher/roster-page.tsx` | `teacher/roster-page.test.tsx`<br>`teacher/account-management.test.tsx` | #689 | 已重畫 |
+| E71–E77 學生帳號（列表、移出、刪除、停用、復原、重設密碼） | `/teacher/roster`、`/admin/roster` | `teacher/roster-page.tsx` | — | #689 | 已重畫 |
 | E81 管理者總覽 | `/admin` | `admin/admin-home.tsx` | `admin/admin-home.test.tsx` | #689 | 已重畫 |
 | E82–E85 教師管理 | `/admin/teachers` | `admin/teachers-page.tsx` | `admin/teachers-page.test.tsx` | —（待確認） | 尚未重畫（舊稿） |
 | E86 部件價格設定 | `/admin/parts` | `purchase/admin-parts-page.tsx` | `purchase/purchase.test.tsx` | —（待確認） | 尚未重畫（舊稿） |
