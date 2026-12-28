@@ -1,6 +1,15 @@
 import { useRef, type ReactNode } from 'react'
 import { Dialog } from 'radix-ui'
 
+/** 視窗最下方的按鈕列：內容再長也固定看得到。要放在內容的最後。 */
+export function BookDialogActions({ children }: { children: ReactNode }) {
+  return (
+    <div className="sticky -bottom-4 -mx-4 -mb-4 flex flex-wrap items-center justify-end gap-3 border-t border-ink-faint bg-surface px-4 py-3 md:-bottom-7 md:-mx-7 md:-mb-7 md:px-7">
+      {children}
+    </div>
+  )
+}
+
 export function BookDialog({
   title,
   description,

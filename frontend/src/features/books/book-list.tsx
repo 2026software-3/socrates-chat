@@ -4,7 +4,8 @@ import { EditionRow } from '@/components/vedute/edition-row'
 import { Select } from '@/components/vedute/select'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Button } from '@/components/vedute/button'
-import { BookDialog } from '@/components/vedute/book-dialog'
+import { BookDialog, BookDialogActions } from '@/components/vedute/book-dialog'
+import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { Alert } from '@/components/vedute/alert'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from './book-states'
 import { Field } from '@/components/vedute/field'
@@ -18,7 +19,42 @@ import { RelatedEditions } from './related-editions'
 import { BookForm } from './book-form'
 import type { Book, BookInput, BookWork } from './types'
 
-export function BookListEditor({ path, readOnly = false }: { path: string; readOnly?: boolean }) {
+/** 書單有未儲存的變更時，關閉視窗或換題之前先詢問。 */
+function useUnsavedList() {
+  const t = useT()
+  const [dirty, setDirty] = useState(false)
+  const [blocked, setBlocked] = useState<{ go: () => void }>()
+  return {
+    setDirty,
+    leave: (go: () => void) => (dirty ? setBlocked({ go }) : go()),
+    prompt: (
+      <ConfirmDialog
+        open={Boolean(blocked)}
+        onOpenChange={(open) => !open && setBlocked(undefined)}
+        title={t('books.leaveTitle')}
+        description={t('books.leaveBody')}
+        confirmLabel={t('books.leave')}
+        onConfirm={() => {
+          setDirty(false)
+          setBlocked(undefined)
+          blocked?.go()
+        }}
+      />
+    ),
+  }
+}
+
+export function BookListEditor({
+  path,
+  readOnly = false,
+  close,
+  onDirtyChange,
+}: {
+  path: string
+  readOnly?: boolean
+  close: () => void
+  onDirtyChange: (dirty: boolean) => void
+}) {
   const t = useT()
   const list = useFetch<BookWork[]>(path)
   const library = useFetch<BookWork[]>(readOnly ? null : '/api/book-works')
@@ -62,6 +98,7 @@ export function BookListEditor({ path, readOnly = false }: { path: string; readO
       })
       setSelected(saved)
       setSavedList(saved)
+      onDirtyChange(false)
       setNotice(true)
     } catch (err) {
       setError(err)
@@ -81,16 +118,30 @@ export function BookListEditor({ path, readOnly = false }: { path: string; readO
     }
     setRelated(created)
     setSelected([...chosen, work])
+    onDirtyChange(true)
     setNotice(false)
     setCreating(false)
     library.reload()
   }
-  if (list.loading && !list.data) return <LoadingBlock />
-  if (!list.data) return list.error ? <ErrorBlock error={list.error} onRetry={list.reload} /> : null
+  const closeButton = (
+    <Button variant="quiet" onClick={close}>
+      {t('books.close')}
+    </Button>
+  )
+  if (!list.data)
+    return (
+      <div className="space-y-4">
+        {list.loading ? <LoadingBlock /> : null}
+        {list.error ? <ErrorBlock error={list.error} onRetry={list.reload} /> : null}
+        <BookDialogActions>{closeButton}</BookDialogActions>
+      </div>
+    )
   function change(work: BookWork, include: boolean) {
     setNotice(false)
     setError(undefined)
-    setSelected(include ? [...chosen, work] : chosen.filter((item) => item.id !== work.id))
+    const next = include ? [...chosen, work] : chosen.filter((item) => item.id !== work.id)
+    setSelected(next)
+    onDirtyChange(next.length !== baseline.length || next.some((item) => !savedIds.has(item.id)))
   }
   function row(work: BookWork, available = false) {
     const included = selectedIds.has(work.id)
@@ -201,29 +252,47 @@ export function BookListEditor({ path, readOnly = false }: { path: string; readO
               </BookDialog>
             )}
           </section>
-          {error && <Alert kind="error">{errorText(t, error)}</Alert>}
-          {notice && <p role="status">{t('books.saved')}</p>}
+        </>
+      )}
+      <BookDialogActions>
+        {error ? (
+          <div className="w-full">
+            <Alert kind="error">{errorText(t, error)}</Alert>
+          </div>
+        ) : null}
+        {notice && (
+          <p role="status" className="type-note mr-auto">
+            {t('books.saved')}
+          </p>
+        )}
+        {closeButton}
+        {!readOnly && (
           <Button disabled={pending || creating} onClick={() => void save()}>
             {t(pending ? 'books.saving' : 'books.listSave')}
           </Button>
-        </>
-      )}
+        )}
+      </BookDialogActions>
     </div>
   )
 }
 
 export function TopicBooksDialog({ topic, close }: { topic: Topic; close: () => void }) {
   const t = useT()
+  const unsaved = useUnsavedList()
+  const leave = () => unsaved.leave(close)
   return (
     <BookDialog
-      close={close}
+      close={leave}
       title={t('books.listFor', { title: topic.title })}
       description={t('books.topicHint')}
     >
-      <BookListEditor key={topic.id} path={`/api/topics/${encodeURIComponent(topic.id)}/books`} />
-      <Button variant="quiet" onClick={close}>
-        {t('books.close')}
-      </Button>
+      {unsaved.prompt}
+      <BookListEditor
+        key={topic.id}
+        path={`/api/topics/${encodeURIComponent(topic.id)}/books`}
+        close={leave}
+        onDirtyChange={unsaved.setDirty}
+      />
     </BookDialog>
   )
 }
@@ -266,12 +335,15 @@ function ActivityBooksDialog({
   const topics = useFetch<Topic[]>('/api/topics')
   const [selectedTopic, setSelectedTopic] = useState(activity.topic_ids[0] ?? '')
   const current = activity.topic_ids.includes(selectedTopic) ? selectedTopic : activity.topic_ids[0]
+  const unsaved = useUnsavedList()
+  const leave = () => unsaved.leave(close)
   return (
     <BookDialog
-      close={close}
+      close={leave}
       title={t('books.listFor', { title: activity.title })}
       description={t('books.activityHint')}
     >
+      {unsaved.prompt}
       {topics.loading && !topics.data ? <LoadingBlock /> : null}
       {topics.error ? <ErrorBlock error={topics.error} onRetry={topics.reload} /> : null}
       {topics.data ? (
@@ -279,7 +351,7 @@ function ActivityBooksDialog({
           <Select
             label={t('books.activityList')}
             value={current}
-            onValueChange={setSelectedTopic}
+            onValueChange={(id) => unsaved.leave(() => setSelectedTopic(id))}
             options={activity.topic_ids.map((id) => ({
               value: id,
               label: topics.data?.find((topic) => topic.id === id)?.title ?? id,
@@ -290,13 +362,19 @@ function ActivityBooksDialog({
               key={current}
               path={`/api/activities/${encodeURIComponent(activity.id)}/topics/${encodeURIComponent(current)}/books`}
               readOnly={readOnly}
+              close={leave}
+              onDirtyChange={unsaved.setDirty}
             />
           ) : null}
         </>
       ) : null}
-      <Button variant="quiet" onClick={close}>
-        {t('books.close')}
-      </Button>
+      {topics.data && current ? null : (
+        <BookDialogActions>
+          <Button variant="quiet" onClick={close}>
+            {t('books.close')}
+          </Button>
+        </BookDialogActions>
+      )}
     </BookDialog>
   )
 }

@@ -20,7 +20,7 @@ describe('topic reading lists', () => {
       http.get('/api/book-works', () => HttpResponse.json([book('old'), { ...book('english'), editions: [{ ...book('english'), language: 'eng' }] }, { ...book('spanish'), editions: [{ ...book('spanish'), language: 'es' }] }])),
       http.put('/api/topics/t1/books', async ({ request }) => { saved = await request.json(); return HttpResponse.json([{ ...book('english'), editions: [{ ...book('english'), language: 'eng' }] }]) }),
     )
-    renderApp(<BookListEditor path="/api/topics/t1/books" />)
+    renderApp(<BookListEditor path="/api/topics/t1/books" close={() => {}} onDirtyChange={() => {}} />)
     await screen.findByRole('heading', { name: '已選作品（1）' })
     await screen.findByRole('button', { name: '將「Book english」加入書單' })
     await userEvent.click(screen.getByLabelText('書目語言'))
@@ -108,7 +108,7 @@ it('retains selected empty works but excludes empty and all-inactive works from 
  const empty = { ...book('empty'), editions: [] }
  const unavailable = { ...book('unavailable'), editions: [{ ...book('version'), is_active: false }] }
  server.use(http.get('/api/topics/t1/books', () => HttpResponse.json([empty])), http.get('/api/book-works', () => HttpResponse.json([empty, unavailable, book('available')])))
- renderApp(<BookListEditor path="/api/topics/t1/books" />)
+ renderApp(<BookListEditor path="/api/topics/t1/books" close={() => {}} onDirtyChange={() => {}} />)
  expect(await screen.findByRole('button', { name: '將「Book empty」移出書單' })).toBeInTheDocument()
  expect(await screen.findByRole('button', { name: '將「Book available」加入書單' })).toBeInTheDocument()
  expect(screen.queryByRole('button', { name: '將「Book unavailable」加入書單' })).not.toBeInTheDocument()
@@ -119,7 +119,7 @@ it('keeps a successfully created work selected when the library refresh fails', 
  let reads = 0
  let writes = 0
  server.use(http.get('/api/topics/t1/books', () => HttpResponse.json([])), http.get('/api/book-works', () => ++reads === 1 ? HttpResponse.json([]) : HttpResponse.json({ error: { code: 'internal', request_id: 'synthetic' } }, { status: 500 })), http.post('/api/books', () => { writes++; return HttpResponse.json({ ...book('created'), title: 'New edition', work_id: 'created-work' }, { status: 201 }) }))
- renderApp(<BookListEditor path="/api/topics/t1/books" />)
+ renderApp(<BookListEditor path="/api/topics/t1/books" close={() => {}} onDirtyChange={() => {}} />)
  await userEvent.click(await screen.findByRole('button', { name: '新增書目' }))
  await userEvent.click(await screen.findByRole('button', { name: '手動填寫' }))
  await userEvent.type(screen.getByLabelText('書名（必填）'), 'New edition')
@@ -143,10 +143,50 @@ it('restores a removed work in its original position before saving', async () =>
       return HttpResponse.json(works)
     }),
   )
-  renderApp(<BookListEditor path="/api/topics/t1/books" />)
+  renderApp(<BookListEditor path="/api/topics/t1/books" close={() => {}} onDirtyChange={() => {}} />)
   await userEvent.click(await screen.findByRole('button', { name: '將「Book first」移出書單' }))
   await userEvent.click(screen.getByRole('button', { name: '復原移出「Book first」' }))
   await userEvent.click(screen.getByRole('button', { name: '儲存書單' }))
   await screen.findByText('書單已儲存。')
   expect(saved).toEqual({ work_ids: ['first', 'second'] })
+})
+
+describe('closing a list with unsaved changes', () => {
+  async function openList() {
+    mockMe(teacher)
+    server.use(
+      http.get('/api/topics', () => HttpResponse.json([topic('t1', 'Synthetic topic')])),
+      http.get('/api/topics/t1/books', () => HttpResponse.json([book('old')])),
+      http.get('/api/book-works', () => HttpResponse.json([book('old'), book('new')])),
+      http.put('/api/topics/t1/books', () => HttpResponse.json([book('old'), book('new')])),
+    )
+    renderApp(null, { route: '/teacher/topics' })
+    await userEvent.click(await screen.findByRole('button', { name: '「Synthetic topic」的更多操作' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: '預設書單' }))
+    await screen.findByRole('button', { name: '將「Book new」加入書單' })
+  }
+  const list = () => screen.queryByRole('dialog', { name: '「Synthetic topic」書單' })
+
+  it('asks first, keeps the changes on cancel and drops them on confirm', async () => {
+    await openList()
+    await userEvent.click(screen.getByRole('button', { name: '將「Book new」加入書單' }))
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '取消' }))
+    expect(await screen.findByText('待加入 1 本，待移除 0 本')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '關閉' }))
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '不儲存' }))
+    await waitFor(() => expect(list()).not.toBeInTheDocument())
+  })
+
+  it('closes at once when nothing is left to save', async () => {
+    await openList()
+    await userEvent.click(screen.getByRole('button', { name: '將「Book new」加入書單' }))
+    await userEvent.click(screen.getByRole('button', { name: '將「Book new」移出書單' }))
+    await userEvent.click(screen.getByRole('button', { name: '將「Book new」加入書單' }))
+    await userEvent.click(screen.getByRole('button', { name: '儲存書單' }))
+    await screen.findByText('書單已儲存。')
+    await userEvent.click(screen.getByRole('button', { name: '關閉' }))
+    await waitFor(() => expect(list()).not.toBeInTheDocument())
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
 })

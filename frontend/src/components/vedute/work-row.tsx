@@ -1,5 +1,6 @@
-import { Children, useId, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { Children, useState, type ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
+import { Collapsible } from 'radix-ui'
 import { cn } from 'cn'
 import { BookCover, BookCoverSkeleton } from './book-cover'
 import { EditionRowSkeleton } from './edition-row'
@@ -41,13 +42,11 @@ export function WorkRow({
   className,
 }: WorkRowProps) {
   const [internalExpanded, setInternalExpanded] = useState(defaultExpanded)
-  const panelId = useId()
   const isControlled = expanded !== undefined
   const isExpanded = isControlled ? expanded : internalExpanded
   const hasEditions = Children.count(children) > 0 && Boolean(expandLabel && collapseLabel)
 
-  function toggle() {
-    const next = !isExpanded
+  function toggle(next: boolean) {
     if (!isControlled) setInternalExpanded(next)
     onExpandedChange?.(next)
   }
@@ -77,27 +76,17 @@ export function WorkRow({
       </div>
 
       {hasEditions && (
-        <div className="pt-0.5 md:pl-18">
-          <button
-            type="button"
-            aria-expanded={isExpanded}
-            aria-controls={panelId}
-            onClick={toggle}
+        <Collapsible.Root open={isExpanded} onOpenChange={toggle} className="pt-0.5 md:pl-18">
+          <Collapsible.Trigger
             className="vedute-work-toggle type-note -ml-1 inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-sm bg-transparent px-1 text-ink-soft hover:text-chalk-deep active:text-chalk-deep"
           >
-            {isExpanded ? (
-              <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
-            ) : (
-              <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
-            )}
+            <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
             <span>{isExpanded ? collapseLabel : expandLabel}</span>
-          </button>
-          {isExpanded && (
-            <div id={panelId} className="flex flex-col border-t border-ink-faint">
-              {children}
-            </div>
-          )}
-        </div>
+          </Collapsible.Trigger>
+          <Collapsible.Content className="vedute-work-panel">
+            <div className="flex flex-col border-t border-ink-faint">{children}</div>
+          </Collapsible.Content>
+        </Collapsible.Root>
       )}
     </article>
   )
