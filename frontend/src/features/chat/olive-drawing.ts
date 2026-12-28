@@ -1,7 +1,7 @@
 /** 橄欖樹的刻線：全部由資料即時算成 SVG 路徑，同一個 seed 每次畫出來都一樣。 */
 export type Point = readonly [x: number, y: number]
 export type Rect = { x: number; y: number; width: number; height: number }
-export type Limb = { outline: string; grain: string; at: (t: number) => Point }
+export type Limb = { outline: string; grain: string; length: number; at: (t: number) => Point }
 /** 葉子分幾層畫，後一層蓋住前一層，疊在一起才不會變成一團線。 */
 export type Foliage = { twigs: string; layers: { blades: string; veins: string }[] }
 
@@ -66,7 +66,7 @@ export function limb([a, b, c, d]: readonly [Point, Point, Point, Point], from: 
       i = end + 1 + Math.floor(random() * (dense ? 2 : 7))
     }
   }
-  return { outline: `M${side(1).join('L')}L${side(-1).reverse().join('L')}Z`, grain, at }
+  return { outline: `M${side(1).join('L')}L${side(-1).reverse().join('L')}Z`, grain, length, at }
 }
 
 export function emptyFoliage(): Foliage {
@@ -84,21 +84,21 @@ function addLeaf(foliage: Foliage, x: number, y: number, degrees: number, scale:
 }
 
 /** 枝上的細枝與葉。 */
-export function addLeavesAlong(foliage: Foliage, branch: Limb, seed: string) {
+export function addLeavesAlong(foliage: Foliage, branch: Limb, seed: string, { from: first = 0.35, to: last = 0.85, step = 0.3, scale = 0.7 } = {}) {
   nextLayer = 0
   const random = randomFrom(`${seed}/leaves`)
-  for (let t = 0.35; t <= 0.85; t += 0.3 * (1.2 - t * 0.6)) {
+  for (let t = first; t <= last; t += step * (1.2 - t * 0.6)) {
     const from = branch.at(t)
     const ahead = branch.at(Math.min(1, t + 0.03))
     const heading = Math.atan2(ahead[1] - from[1], ahead[0] - from[0]) / RADIANS
     for (const turn of [-1, 1]) {
       const angle = heading + turn * (30 + random() * 34)
-      const length = (16 + random() * 20) * 0.7
+      const length = (16 + random() * 20) * scale
       const x = from[0] + Math.cos(angle * RADIANS) * length
       const y = from[1] + Math.sin(angle * RADIANS) * length
       foliage.twigs += `M${pair(from[0], from[1])}L${pair(x, y)}`
-      addLeaf(foliage, x, y, angle, 0.7 * (0.8 + random() * 0.4))
-      for (const spread of [48, -48]) addLeaf(foliage, (from[0] + x) / 2, (from[1] + y) / 2, angle + spread, 0.7 * (0.65 + random() * 0.3))
+      addLeaf(foliage, x, y, angle, scale * (0.8 + random() * 0.4))
+      for (const spread of [48, -48]) addLeaf(foliage, (from[0] + x) / 2, (from[1] + y) / 2, angle + spread, scale * (0.65 + random() * 0.3))
     }
   }
 }

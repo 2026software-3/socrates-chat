@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type PointerEvent, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
 import type { Scene } from '@/features/chat/olive-scene'
 import { flyTo } from '@/lib/fly-to'
 
@@ -9,8 +9,21 @@ export type CameraPosition = {
   quote: boolean
 }
 
+const ARROWS: Partial<Record<string, readonly [number, number]>> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }
+
+/** 焦點在卡片上時，方向鍵移到那個方向最近的卡片。 */
+export function moveByArrow(event: KeyboardEvent) {
+  const step = ARROWS[event.key]
+  const from = (event.target as HTMLElement).closest<HTMLElement>('[data-card]')
+  if (!step || !from) return
+  event.preventDefault()
+  const next = nearestCard(from, step)
+  next?.focus({ preventScroll: true })
+  next?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
 /** 往某個方向找最近的卡片。 */
-export function nearestCard(from: HTMLElement, [dx, dy]: readonly [number, number]) {
+function nearestCard(from: HTMLElement, [dx, dy]: readonly [number, number]) {
   const middle = (element: HTMLElement) => {
     const box = element.getBoundingClientRect()
     return [box.x + box.width / 2, box.y + box.height / 2] as const
@@ -18,7 +31,7 @@ export function nearestCard(from: HTMLElement, [dx, dy]: readonly [number, numbe
   const [x, y] = middle(from)
   let best: HTMLElement | undefined
   let bestScore = Infinity
-  for (const card of from.closest('[data-testid="tree-view"]')!.querySelectorAll<HTMLElement>('[data-card]')) {
+  for (const card of from.closest('[data-tree]')!.querySelectorAll<HTMLElement>('[data-card]')) {
     if (card === from || card.closest('[data-tucked]')) continue
     const [cx, cy] = middle(card)
     const ahead = (cx - x) * dx + (cy - y) * dy
