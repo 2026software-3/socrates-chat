@@ -273,16 +273,3 @@ fn clean_rubric(mut rubric: [String; 5]) -> Option<[String; 5]> {
     }
     Some(rubric)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::generation::source_language;
-
-    #[test]
-    fn unsupported_account_languages_fall_back_to_traditional_chinese() {
-        assert_eq!(source_language("en"), "en");
-        assert_eq!(source_language("es"), "es");
-        assert_eq!(source_language("ja"), "zh-TW");
-        assert_eq!(source_language(""), "zh-TW");
-    }
-}

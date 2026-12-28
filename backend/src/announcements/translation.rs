@@ -125,7 +125,8 @@ pub async fn retry_pending_translation(state: &AppState, id: Uuid) {
 pub struct RetryJobs(Mutex<HashMap<Uuid, bool>>);
 
 /// 持有這則公告的重試登記。重試結束前呼叫 `release_or_rerun`；被丟棄（含程序關閉、panic）時仍持有就移除登記。
-pub(super) struct RetryGuard {
+#[doc(hidden)]
+pub struct RetryGuard {
     jobs: Arc<RetryJobs>,
     id: Uuid,
     held: bool,
@@ -133,7 +134,8 @@ pub(super) struct RetryGuard {
 
 impl RetryJobs {
     /// 取得這則公告的重試登記；已有重試在排程時不另排，改為要求它再跑一輪，回傳 `None`。
-    pub(super) fn start(self: &Arc<Self>, id: Uuid) -> Option<RetryGuard> {
+    #[doc(hidden)]
+    pub fn start(self: &Arc<Self>, id: Uuid) -> Option<RetryGuard> {
         match lock(&self.0).entry(id) {
             Entry::Occupied(mut rerun) => {
                 rerun.insert(true);
@@ -154,7 +156,8 @@ impl RetryJobs {
 impl RetryGuard {
     /// 重試正要結束：期間有被拒絕的排程就清掉要求、回傳 `true`（要再跑一輪）；否則釋放登記、回傳 `false`。
     /// 檢查與釋放在同一把鎖內，排程不會落在「已決定結束、還沒釋放」之間而遺失。
-    pub(super) fn release_or_rerun(&mut self) -> bool {
+    #[doc(hidden)]
+    pub fn release_or_rerun(&mut self) -> bool {
         let mut jobs = lock(&self.jobs.0);
         match jobs.get_mut(&self.id) {
             Some(rerun) if *rerun => {

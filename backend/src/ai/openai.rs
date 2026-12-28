@@ -62,6 +62,16 @@ impl OpenAiProvider {
         }
     }
 
+    /// 供契約測試建立不經由代理伺服器的本地客戶端。
+    #[doc(hidden)]
+    pub fn with_no_proxy(mut self) -> Self {
+        self.http = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("static HTTP configuration");
+        self
+    }
+
     /// 指定推理強度（`reasoning_effort`）；只有支援推理的模型才會接受這個欄位。
     pub fn with_reasoning_effort(mut self, effort: Option<String>) -> Self {
         self.reasoning_effort = effort;
@@ -308,21 +318,23 @@ impl SseDecoder {
     }
 }
 
+#[doc(hidden)]
 #[derive(Serialize)]
-pub(super) struct ChatBody<'a> {
-    pub(super) messages: &'a [ChatMsg<'a>],
-    pub(super) model: &'a str,
+pub struct ChatBody<'a> {
+    pub messages: &'a [ChatMsg<'a>],
+    pub model: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) reasoning_effort: Option<&'a str>,
-    pub(super) stream: bool,
+    pub reasoning_effort: Option<&'a str>,
+    pub stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) stream_options: Option<serde_json::Value>,
+    pub stream_options: Option<serde_json::Value>,
 }
 
+#[doc(hidden)]
 #[derive(Serialize)]
-pub(super) struct ChatMsg<'a> {
-    pub(super) content: &'a str,
-    pub(super) role: &'static str,
+pub struct ChatMsg<'a> {
+    pub content: &'a str,
+    pub role: &'static str,
 }
 
 impl OpenAiProvider {

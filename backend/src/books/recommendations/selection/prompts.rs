@@ -20,7 +20,8 @@ pub(super) const PROMPT: &str = include_str!("../selection_prompt.txt");
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum Phase {
+#[doc(hidden)]
+pub enum Phase {
     Catalog,
     External,
     Proposals,
@@ -28,7 +29,8 @@ pub(super) enum Phase {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Pick {
+#[doc(hidden)]
+pub struct Pick {
     #[serde(default)]
     pub(super) passage_ids: Vec<usize>,
     pub(super) score: u8,
@@ -37,7 +39,8 @@ pub(super) struct Pick {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Choices {
+#[doc(hidden)]
+pub struct Choices {
     #[serde(default)]
     pub(super) translation_ids: Vec<String>,
     #[serde(default)]
@@ -47,11 +50,12 @@ pub(super) struct Choices {
     pub(super) verified_ids: Vec<String>,
     pub(super) proposals: Vec<Proposal>,
     #[serde(default)]
-    pub(super) content_requests: Vec<String>,
+    pub content_requests: Vec<String>,
 }
 
 #[derive(Deserialize)]
-pub(super) struct Rejection {
+#[doc(hidden)]
+pub struct Rejection {
     pub(super) id: String,
     pub(super) reason: String,
 }
@@ -69,9 +73,10 @@ pub(super) const REASONS: &[&str] = &[
 
 /// Proposals that may be looked up, and why any nomination was lost.
 #[derive(Default)]
-pub(super) struct Nominations {
-    pub(super) proposals: Vec<Proposal>,
-    pub(super) error: Option<&'static str>,
+#[doc(hidden)]
+pub struct Nominations {
+    pub proposals: Vec<Proposal>,
+    pub error: Option<&'static str>,
 }
 
 impl Nominations {
@@ -101,16 +106,18 @@ impl Nominations {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Written {
-    pub(super) items: Vec<Invitation>,
+#[doc(hidden)]
+pub struct Written {
+    pub items: Vec<Invitation>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Invitation {
-    pub(super) id: String,
-    pub(super) reason: String,
-    pub(super) question: String,
+#[doc(hidden)]
+pub struct Invitation {
+    pub id: String,
+    pub reason: String,
+    pub question: String,
 }
 
 #[derive(Serialize)]
@@ -248,7 +255,8 @@ fn fit_candidates_within_budget(
     }
 }
 
-pub(super) fn make_request(
+#[doc(hidden)]
+pub fn make_request(
     source: &Source,
     turns: &[ChatTurn],
     candidates: &[Candidate],
@@ -312,7 +320,8 @@ pub(super) fn make_request(
 
 // Select original passages, never an LLM paraphrase. Keep the mapping local to
 // this request: IDs restart at zero for each candidate and each provider batch.
-pub(super) fn passages(text: &str) -> Vec<&str> {
+#[doc(hidden)]
+pub fn passages(text: &str) -> Vec<&str> {
     if text.len() < 1000 {
         return Vec::new();
     }
@@ -389,11 +398,8 @@ pub(super) fn offer_passages(req: &mut StructuredRequest) -> Vec<Vec<String>> {
     offered
 }
 
-pub(super) fn use_passages(
-    choices: &Choices,
-    offered: &[Vec<String>],
-    candidates: &mut [Candidate],
-) {
+#[doc(hidden)]
+pub fn use_passages(choices: &Choices, offered: &[Vec<String>], candidates: &mut [Candidate]) {
     for pick in &choices.picks {
         let Ok(index) = pick.id.parse::<usize>() else {
             continue;
@@ -429,7 +435,8 @@ pub(super) fn use_passages(
     }
 }
 
-pub(super) fn materialize(
+#[doc(hidden)]
+pub fn materialize(
     choices: Choices,
     candidates: &[Candidate],
 ) -> Result<(Vec<Recommendation>, Nominations), &'static str> {
@@ -486,7 +493,8 @@ pub(super) fn materialize(
     Ok((results, Nominations::check(choices.proposals)))
 }
 
-pub(super) fn writing_request(
+#[doc(hidden)]
+pub fn writing_request(
     context: &Value,
     candidates: &[Candidate],
 ) -> Result<StructuredRequest, &'static str> {
@@ -507,10 +515,8 @@ pub(super) fn writing_request(
     })
 }
 
-pub(super) fn apply_writing(
-    books: &mut [Recommendation],
-    written: Written,
-) -> Result<(), &'static str> {
+#[doc(hidden)]
+pub fn apply_writing(books: &mut [Recommendation], written: Written) -> Result<(), &'static str> {
     if written.items.len() != books.len() {
         return Err(INVALID_OUTPUT);
     }

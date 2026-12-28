@@ -1,6 +1,4 @@
 mod scrub;
-#[cfg(test)]
-mod tests;
 
 use std::collections::BTreeSet;
 
@@ -8,8 +6,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ai::META_DELIM;
 
-#[cfg(test)]
-use scrub::MAX_HELD_SPAN;
 pub use scrub::{ReplyFilter, scrub_visible};
 
 pub const VERSION: &str = "dialogue-dimensions-v25";
@@ -61,7 +57,8 @@ impl Progress {
 
 /// 給學生看的文字的禁令。維度 ID 與 JSON 欄位只供 META 使用；學生讀到會看到內部代號。
 /// 2026-12 staging 實測：模型把「d3」寫進括號，另外每則回覆都加「（關鍵詞：…）」標註。
-const VISIBLE_RULES: &str = "VISIBLE REPLY RULES (the student reads the visible reply): never write dimension IDs \
+#[doc(hidden)]
+pub const VISIBLE_RULES: &str = "VISIBLE REPLY RULES (the student reads the visible reply): never write dimension IDs \
 (d1, d2, d3, d4, d5, d6), JSON field names (question_type, advance, reason, answered_dimensions, \
 question_dimensions, response_kind) or the delimiter in it. Mention a dimension only by its meaning in natural \
 words. Never add bracketed annotations such as （關鍵詞：…）, (keywords: …) or (palabras clave: …); weave any key term \

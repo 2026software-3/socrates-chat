@@ -99,7 +99,7 @@ pub(crate) fn with_layers(router: Router<AppState>, state: AppState) -> Router {
 }
 
 #[inline]
-fn is_long_running_route(route: &str) -> bool {
+pub(crate) fn is_long_running_route(route: &str) -> bool {
     LONG_RUNNING_ROUTES.contains(&route)
 }
 
@@ -441,7 +441,7 @@ pub(crate) fn is_api_path(path: &str) -> bool {
     path == "/api" || path.starts_with("/api/")
 }
 
-fn maintenance_exempt(path: &str) -> bool {
+pub(crate) fn maintenance_exempt(path: &str) -> bool {
     matches!(
         path,
         "/api/announcements"
@@ -452,6 +452,3 @@ fn maintenance_exempt(path: &str) -> bool {
             | "/api/auth/google/callback"
     ) || path.starts_with("/api/docs")
 }
-
-#[cfg(test)]
-mod tests;
