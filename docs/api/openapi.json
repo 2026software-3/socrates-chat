@@ -13714,7 +13714,7 @@
           "parts"
         ],
         "summary": "我的三套造型",
-        "description": "固定回三套，依編號排列。還沒儲存過的是預設造型（古典長袍與涼鞋）；已儲存的部件後來不能用時，該類為 `null`。",
+        "description": "固定回三套，依編號排列，其中一套是使用中（從沒選過的是造型 1）。還沒儲存過的是預設造型（古典長袍與涼鞋）；已儲存的部件後來不能用時，該類為 `null`。",
         "operationId": "list",
         "responses": {
           "200": {
@@ -13768,7 +13768,7 @@
           "parts"
         ],
         "summary": "儲存一套造型",
-        "description": "整套取代，只能穿戴已擁有的部件。被拒絕時原造型不變。",
+        "description": "整套取代，只能穿戴已擁有的部件；儲存後這一套就是使用中。被拒絕時原造型與使用中的都不變。",
         "operationId": "save",
         "parameters": [
           {
@@ -13854,6 +13854,83 @@
           },
           "422": {
             "description": "invalid_body：四類都要提供，不穿戴的給 null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/outfits/{number}/active": {
+      "put": {
+        "tags": [
+          "parts"
+        ],
+        "summary": "設定使用中的造型",
+        "description": "原本使用中的那套同時取消；還沒儲存過的造型也可以設定，重複設定結果不變。",
+        "operationId": "set_active",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "第幾套造型（1 到 3）",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已設定"
+          },
+          "400": {
+            "description": "bad_request：編號不是數字",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
             "content": {
               "application/json": {
                 "schema": {
@@ -21402,6 +21479,7 @@
         "type": "object",
         "required": [
           "number",
+          "active",
           "clothes",
           "shoes",
           "accessory",
@@ -21413,6 +21491,10 @@
               "string",
               "null"
             ]
+          },
+          "active": {
+            "type": "boolean",
+            "description": "目前使用中的造型；三套裡固定有一套"
           },
           "clothes": {
             "type": [
