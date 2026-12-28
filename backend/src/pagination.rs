@@ -73,6 +73,32 @@ impl Pagination {
         }
         Ok(Some(key))
     }
+
+    /// 驗證游標所屬資源與篩選指紋一致；不一致時回 `400 invalid_cursor`。
+    pub fn filtered_cursor<T: DeserializeOwned>(
+        &self,
+        resource: &str,
+        filter: &str,
+        cursor_filter: impl FnOnce(&T) -> &str,
+    ) -> Result<Option<T>, ApiError> {
+        let cursor: Option<T> = self.cursor(resource)?;
+        if let Some(ref c) = cursor
+            && cursor_filter(c) != filter
+        {
+            return Err(ApiError::invalid_cursor());
+        }
+        Ok(cursor)
+    }
+}
+
+/// 驗證時間篩選區間：`from` 必須嚴格早於 `to`，否則回 `400 invalid_filter`。
+pub fn validate_time_range(from: Option<DbTime>, to: Option<DbTime>) -> Result<(), ApiError> {
+    if let (Some(from), Some(to)) = (from, to)
+        && from >= to
+    {
+        return Err(ApiError::invalid_filter());
+    }
+    Ok(())
 }
 
 /// 查詢 limit + 1 筆，僅在還有下一頁時，以本頁最後一筆產生游標。

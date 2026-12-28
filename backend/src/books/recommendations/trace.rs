@@ -61,7 +61,8 @@ fn open(dir: &Path, conversation: Uuid, attempt: i64) -> io::Result<Recorder> {
 
 /// Only allowlisted metadata is passed here; additionally mask recognized PII and bound strings.
 /// Whole UUIDs are not masked.
-fn sanitize(value: &mut Value) {
+#[doc(hidden)]
+pub fn sanitize(value: &mut Value) {
     match value {
         Value::String(s) if Uuid::try_parse(s).is_ok() => {}
         Value::String(s) => *s = crate::ai::pii::mask(s.chars().take(600).collect()),
@@ -79,7 +80,8 @@ fn sanitize(value: &mut Value) {
     }
 }
 
-pub(crate) fn enabled() -> bool {
+#[doc(hidden)]
+pub fn enabled() -> bool {
     ACTIVE
         .try_with(|r| r.borrow().as_ref().is_some_and(|r| r.file.is_some()))
         .unwrap_or(false)
@@ -151,7 +153,8 @@ impl Drop for Timer {
     }
 }
 
-pub(crate) fn record(event: &'static str, mut data: Value) {
+#[doc(hidden)]
+pub fn record(event: &'static str, mut data: Value) {
     let _ = ACTIVE.try_with(|active| {
         let mut active = active.borrow_mut();
         let Some(recorder) = active.as_mut() else {return;};
@@ -169,12 +172,8 @@ pub(crate) fn record(event: &'static str, mut data: Value) {
     });
 }
 
-pub(super) async fn scope(
-    dir: Option<&Path>,
-    id: Uuid,
-    attempt: i64,
-    future: impl Future<Output = ()>,
-) {
+#[doc(hidden)]
+pub async fn scope(dir: Option<&Path>, id: Uuid, attempt: i64, future: impl Future<Output = ()>) {
     let recorder = dir.and_then(|dir| match open(dir, id, attempt) {
         Ok(r) => Some(r),
         Err(_) => {
@@ -221,139 +220,5 @@ pub(super) async fn persisted(pool: &sqlx::PgPool, id: Uuid, attempt: i64) {
             "result",
             json!({"status":"unavailable","error_code":"database_error"}),
         ),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn provider_usage_is_recorded_without_request_or_response_content() {
-        use crate::ai::genai_provider::{AdapterKind, AiTarget, GenaiClient};
-        use crate::ai::{AiProvider, StructuredRequest};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let app = axum::Router::new().fallback(|| async {
-            axum::Json(json!({"id":"synthetic", "object":"chat.completion", "created":0,
-                "model":"gpt-test", "choices":[{"index":0,"message":{"role":"assistant","content":"PRIVATE_RESPONSE"},"finish_reason":"stop"}],
-                "usage":{"prompt_tokens":17,"completion_tokens":23,"total_tokens":40,
-                    "prompt_tokens_details":{"cached_tokens":3},
-                    "completion_tokens_details":{"reasoning_tokens":9}}}))
-        });
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let dir = std::env::temp_dir().join(format!("recommendation-usage-{}", Uuid::new_v4()));
-        let provider = GenaiClient::new().unwrap().provider(AiTarget::new(
-            AdapterKind::OpenAI,
-            format!("http://{addr}/"),
-            "gpt-test",
-            "PRIVATE_KEY",
-        ));
-        scope(Some(&dir), Uuid::new_v4(), 1, async {
-            provider
-                .complete_json(StructuredRequest {
-                    system: "PRIVATE_SYSTEM".into(),
-                    input: json!({"context":"PRIVATE_CONTEXT"}),
-                    schema: json!({"type":"object","properties":{}}),
-                    name: "synthetic".into(),
-                })
-                .await
-                .unwrap();
-        })
-        .await;
-        server.abort();
-        let path = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
-        let content = fs::read_to_string(path).unwrap();
-        assert!(!content.contains("PRIVATE_"));
-        let usage: Value = content
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .find(|event| event["event"] == "ai_usage")
-            .unwrap();
-        assert_eq!(usage["data"]["input_tokens"], 17);
-        assert_eq!(usage["data"]["output_tokens"], 23);
-        assert_eq!(usage["data"]["cached_input_tokens"], 3);
-        assert_eq!(usage["data"]["reasoning_tokens"], 9);
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn uuids_are_kept_while_other_strings_are_masked() {
-        // 首段是 0 加台灣區碼加 6 位數字，單獨套用電話規則會被整段遮蔽。
-        let id = Uuid::parse_str("02345678-0000-4000-8000-000000000000").unwrap();
-        assert_ne!(crate::ai::pii::mask(id.to_string()), id.to_string());
-        let mut value = json!({"owner": id, "contact": "0912345678"});
-        sanitize(&mut value);
-        assert_eq!(value["owner"], json!(id));
-        assert_eq!(value["contact"], "[PHONE]");
-    }
-
-    #[tokio::test]
-    async fn disabled_scope_has_no_recorder() {
-        scope(None, Uuid::new_v4(), 1, async {
-            assert!(!enabled());
-            record("synthetic", json!({"title":"test"}));
-        })
-        .await;
-        assert!(!enabled());
-    }
-
-    #[tokio::test]
-    async fn concurrent_scopes_are_private_and_cancelled_runs_remain_partial() {
-        let dir = std::env::temp_dir().join(format!("recommendation-trace-{}", Uuid::new_v4()));
-        let first = Uuid::new_v4();
-        let second = Uuid::new_v4();
-        let (recorded_tx, recorded_rx) = tokio::sync::oneshot::channel();
-        // 以事件而非時間取消：第二個 scope 寫完 marker 就通知，收到後丟棄（取消）它，
-        // 所以不依賴任何逾時長短。
-        let cancelled = scope(Some(&dir), second, 1, async {
-            record("marker", json!({"owner":second}));
-            let _ = recorded_tx.send(());
-            std::future::pending::<()>().await;
-        });
-        tokio::join!(
-            scope(Some(&dir), first, 1, async {
-                tokio::task::yield_now().await;
-                record("marker", json!({"owner":first}));
-            }),
-            async {
-                tokio::select! {
-                    () = cancelled => unreachable!("pending future never completes"),
-                    _ = recorded_rx => {}
-                }
-            }
-        );
-        let files: Vec<_> = fs::read_dir(&dir).unwrap().map(Result::unwrap).collect();
-        assert_eq!(files.len(), 2);
-        for entry in files {
-            let content = fs::read_to_string(entry.path()).unwrap();
-            let is_first = entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(&first.to_string());
-            let (owner, other) = if is_first {
-                (first, second)
-            } else {
-                (second, first)
-            };
-            assert!(content.contains(&owner.to_string()));
-            assert!(!content.contains(&other.to_string()));
-            assert_eq!(content.contains("run_end"), is_first);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                assert_eq!(
-                    entry.metadata().unwrap().permissions().mode() & 0o777,
-                    0o600
-                );
-                assert_eq!(
-                    fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
-                    0o700
-                );
-            }
-        }
-        fs::remove_dir_all(dir).unwrap();
     }
 }

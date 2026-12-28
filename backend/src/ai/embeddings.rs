@@ -4,7 +4,8 @@ use crate::teacher_keys::crypto::KeyCipher;
 use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
 
-pub(crate) const DIMENSIONS: usize = 512;
+#[doc(hidden)]
+pub const DIMENSIONS: usize = 512;
 #[derive(Clone)]
 pub struct Embeddings {
     client: BookOpenAi,
@@ -77,9 +78,9 @@ impl Embeddings {
     }
 }
 
-#[cfg(test)]
 impl Embeddings {
-    pub(crate) fn synthetic(url: String) -> Self {
+    #[doc(hidden)]
+    pub fn synthetic(url: String) -> Self {
         Self {
             client: BookOpenAi::synthetic(url),
             model: "synthetic-model".into(),
