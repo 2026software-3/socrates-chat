@@ -457,6 +457,8 @@ pub(crate) async fn update(
     check_period(starts, ends)?;
 
     let text = match &b.text_zh_tw {
+        // 沒改動就照舊收下：上限調低之前的長公告仍能修改其他欄位（S-22）
+        Some(raw) if raw.trim() == current.text_zh_tw => current.text_zh_tw.clone(),
         Some(raw) => clean_text(raw, TEXT_LIMIT)?,
         None => current.text_zh_tw.clone(),
     };
