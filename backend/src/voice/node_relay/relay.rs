@@ -103,6 +103,16 @@ struct Relay {
     pending: Vec<String>,
 }
 
+/// S-21 permits repeated playback updates even after reply.done. Once the next
+/// reply starts, recording progress by conversation would modify the wrong turn.
+fn apply_heard(latest: Option<u32>, reply: u32, chars: usize, unheard: &mut bool) -> bool {
+    if latest != Some(reply) {
+        return false;
+    }
+    *unheard = chars == 0;
+    true
+}
+
 impl Relay {
     async fn browser(&mut self, value: Value) -> bool {
         send_json(&mut self.to_client, value).await.is_ok()
@@ -145,8 +155,15 @@ impl Relay {
 
     /// 學生聽到的字數：記進對話，並決定下一句是否要併進上一則。
     async fn heard(&mut self, reply_id: u32, chars: usize) -> bool {
+        if !apply_heard(
+            self.last_node_reply,
+            reply_id,
+            chars,
+            &mut self.last_reply_unheard,
+        ) {
+            return true;
+        }
         record_heard(&self.state, self.conv_id, chars).await;
-        self.last_reply_unheard = chars == 0;
         let finishing = self
             .active
             .as_ref()

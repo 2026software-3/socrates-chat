@@ -1,4 +1,4 @@
-:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast) {
+:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast, .vedute-work-toggle, .vedute-work-panel) {
   --vedute-motion: 320ms cubic-bezier(.2, .7, .2, 1);
   --vedute-fade: 250ms ease;
 }
@@ -627,4 +627,46 @@ textarea.vedute-dialogue-input {
   /* 可點的標題與姓名：平常不加底線，滑鼠移上或鍵盤聚焦才出現紅粉筆底線。
      行內連結的上下內距不影響排版，只把觸控範圍撐到 44 以上 */
   @apply py-2.5 decoration-chalk decoration-1 underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk;
+}
+
+/* 作品列的版本：展開與收合都看得出內容從哪裡來、收到哪裡去 */
+.vedute-work-toggle > svg {
+  transition: rotate var(--vedute-motion);
+}
+
+.vedute-work-toggle[data-state="open"] > svg {
+  rotate: 90deg;
+}
+
+.vedute-work-panel {
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.vedute-work-panel[data-state="open"] {
+  animation: vedute-work-open var(--vedute-motion);
+}
+
+.vedute-work-panel[data-state="closed"] {
+  animation: vedute-work-close var(--vedute-motion);
+}
+
+@keyframes vedute-work-open {
+  from { height: 0; opacity: 0; }
+  to { height: var(--radix-collapsible-content-height); opacity: 1; }
+}
+
+@keyframes vedute-work-close {
+  from { height: var(--radix-collapsible-content-height); opacity: 1; }
+  to { height: 0; opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vedute-work-toggle > svg {
+    transition: none;
+  }
+
+  .vedute-work-panel[data-state] {
+    animation: none;
+  }
 }

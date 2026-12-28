@@ -16,7 +16,7 @@ const NO_CLASS: &str = "{\"stance\":\"還在想\",\"reasons\":\"不確定\",\"tu
 
 async fn settle_grouping(pool: &PgPool, conv: &str) {
     let id: uuid::Uuid = conv.parse().unwrap();
-    for _ in 0..100 {
+    for _ in 0..400 {
         let (done,): (bool,) = sqlx::query_as(
             "SELECT s.claim IS NULL OR s.claim_group_id IS NOT NULL OR c.activity_id IS NULL
              FROM summaries s JOIN conversations c ON c.id = s.conversation_id

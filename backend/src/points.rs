@@ -134,11 +134,12 @@ fn to_delta(points: u32) -> i32 {
 /// 寫入一筆帳本紀錄；回傳是否真的寫入。
 ///
 /// 同一事件已入帳時不寫入、也不回錯誤（冪等），並行送出時同樣只有一筆成功。
+/// 同一人先取得與購買相同的鎖再配號，避免較小的序號晚提交，改變已經翻頁的紀錄。
 /// 不檢查餘額：扣點的餘額檢查與鎖定由購買流程負責。
 pub async fn record(conn: &mut PgConnection, entry: &Entry<'_>) -> Result<bool, sqlx::Error> {
     let r = sqlx::query(
         "INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id, unit_price)
-         VALUES ($1, $2, $3, $4, $5, $6)
+         SELECT id, $2, $3, $4, $5, $6 FROM users WHERE id = $1 FOR NO KEY UPDATE
          ON CONFLICT (user_id, source_type, source_id) DO NOTHING",
     )
     .bind(entry.user_id)
@@ -251,7 +252,7 @@ pub(crate) async fn history(
              SELECT created_at, source_type, source_id, delta,
                     (sum(delta) OVER w)::bigint AS balance_after, row_number() OVER w AS seq
              FROM point_ledger WHERE user_id = $1
-             WINDOW w AS (ORDER BY created_at, id)
+             WINDOW w AS (ORDER BY posting_order NULLS FIRST, created_at, id)
          ) l
          LEFT JOIN tasks t ON l.source_type = 'task' AND t.id = split_part(l.source_id, ':', 1)
          WHERE l.delta <> 0

@@ -130,6 +130,13 @@ pub fn db_error_class(e: &sqlx::Error) -> String {
         .unwrap_or_else(|| "non-database".to_string())
 }
 
+/// 收尾時的資料庫寫入：失敗只記錄錯誤類別與正在做的事，呼叫端照常結束。
+pub fn log_db_failure<T>(result: Result<T, sqlx::Error>, operation: &'static str) {
+    if let Err(e) = result {
+        tracing::error!(class = %db_error_class(&e), operation, "database write failed");
+    }
+}
+
 /// PostgreSQL 拒收文字內容時的 SQLSTATE：text 是 22021（character_not_in_repertoire），
 /// jsonb 是 22P05（untranslatable_character）。Rust 的字串必為合法 UTF-8，所以只會是含空字元（U+0000）。
 const UNSTORABLE_TEXT: [&str; 2] = ["22021", "22P05"];

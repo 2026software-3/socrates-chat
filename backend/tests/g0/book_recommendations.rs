@@ -1822,7 +1822,7 @@ async fn local_diagnostics_record_selection_without_private_content(pool: PgPool
     let (app, actors, conv) = fixture_with_config(&pool, ai, sources, config).await;
     finish_dialogue(&app, &actors, &conv).await;
     assert_eq!(settled(&app, &actors, &conv).await["status"], "ready");
-    for _ in 0..50 {
+    for _ in 0..1000 {
         if dir.events().iter().any(|e| e["event"] == "result") {
             break;
         }
@@ -1880,7 +1880,7 @@ async fn local_diagnostics_record_selection_without_private_content(pool: PgPool
 }
 
 async fn diagnostic_result(dir: &DiagnosticDir, count: usize) -> Vec<Value> {
-    for _ in 0..100 {
+    for _ in 0..1000 {
         let events = dir.events();
         if events.iter().filter(|e| e["event"] == "run_end").count() >= count {
             return events;

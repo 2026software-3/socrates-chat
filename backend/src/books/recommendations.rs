@@ -400,7 +400,7 @@ fn spawn(state: AppState, id: Uuid, attempt: i64) {
                 trace::record("job_error", serde_json::json!({"class":db_error_class(&error)}));
                 tracing::error!(class = %db_error_class(&error), "recommendation job failed");
                 if let Ok(mut conn) = state.pool.acquire().await {
-                    let _ = store::finish(
+                    crate::error::log_db_failure(store::finish(
                         &mut conn,
                         id,
                         attempt,
@@ -408,7 +408,7 @@ fn spawn(state: AppState, id: Uuid, attempt: i64) {
                         Some(BOOKKEEPING_FAILED),
                         None,
                     )
-                    .await;
+                    .await, "mark book recommendation failed");
                 }
             }
             trace::persisted(&state.pool, id, attempt).await;

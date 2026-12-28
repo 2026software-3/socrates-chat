@@ -34,7 +34,7 @@ function TaskForm({ task, reload }: { task: Task; reload: () => void }) {
     <Input id={`${task.id}-goal`} type="number" min="1" max={Math.max(maxGoal, task.goal)} step="1" required value={goal} onChange={(e) => setGoal(e.target.value)} />
     <Label htmlFor={`${task.id}-reward`}>{t('tasks.points')}</Label>
     <Input id={`${task.id}-reward`} type="number" min="1" max={Math.max(LIMITS.taskReward, task.reward)} step="1" required value={reward} onChange={(e) => setReward(e.target.value)} />
-    <Button disabled={busy}>{t('common.save')}</Button>
+    <Button type="submit" disabled={busy}>{t('common.save')}</Button>
     {saved ? <p role="status">{t('tasks.saved')}</p> : null}
     {error ? <ErrorBlock error={error} onRetry={() => setError(undefined)} /> : null}
   </form>

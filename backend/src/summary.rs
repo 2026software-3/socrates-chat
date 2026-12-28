@@ -26,7 +26,7 @@ use crate::{
     },
     auth::RequireStudent,
     chat::owned_conversation,
-    error::{ApiError, db_error_class},
+    error::{ApiError, db_error_class, log_db_failure},
     observability::diagnostics::{self, AiActivity},
     points,
 };
@@ -101,7 +101,10 @@ pub fn spawn_generation(state: AppState, id: Uuid, attempt: i32) {
                     Ok(false) => job_metric.finish("failed"),
                     Err(e) => {
                         tracing::error!(class = %db_error_class(&e), "summary generation bookkeeping failed");
-                        let _ = mark_summary_failed(&state.pool, id, attempt).await;
+                        log_db_failure(
+                            mark_summary_failed(&state.pool, id, attempt).await,
+                            "mark summary failed",
+                        );
                         job_metric.finish("failed");
                     }
                 }
@@ -125,6 +128,8 @@ async fn on_conversation_completed(
         points::Source::Conversation,
         &source_id,
     );
+    // 入帳會鎖學生，要先鎖成就目錄，與成就回溯的順序一致。
+    crate::achievements::lock_catalog_for_event(tx).await?;
     points::record(tx, &entry).await?;
     crate::achievements::record_completed_conversation_in_tx(tx, owner, id, Utc::now()).await?;
     Ok(())
@@ -402,7 +407,7 @@ async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView,
                 CASE WHEN t.stance IS NOT NULL THEN
                     jsonb_build_object('language', t.language, 'stance', t.stance, 'reasons', t.reasons)
                 END AS translation,
-                (s.status = 'ready' AND c.language <> $2 AND t.stance IS NULL) AS translation_pending
+                ($3 AND s.status = 'ready' AND c.language <> $2 AND t.stance IS NULL) AS translation_pending
          FROM summaries s
          JOIN conversations c ON c.id = s.conversation_id
          LEFT JOIN summary_translations t ON t.conversation_id = s.conversation_id AND t.language = $2
@@ -410,6 +415,7 @@ async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView,
     )
     .bind(id)
     .bind(language)
+    .bind(state.config.summary_translation_retry_secs.is_some())
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(ApiError::not_found)
