@@ -560,7 +560,9 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
         assert!(last(0).starts_with("我覺得不算") && last(0).contains(reminder));
         // 只問「為什麼？」太單薄：短回答的第一則回覆要接住立場、給一個具體情境，但仍只問一個問題
         for rule in [
+            "picks up their answer",
             "one concrete everyday situation",
+            "after a blank line",
             "exactly one open question",
         ] {
             assert!(last(0).contains(rule), "{rule}");
