@@ -182,9 +182,9 @@ pub(crate) async fn create(
                     Err(error) => {
                         charge.refund();
                         tracing::error!(class = %db_error_class(&error), "argument tree generation bookkeeping failed");
-                        let _ = sqlx::query("UPDATE conversation_argument_trees SET status = 'failed', updated_at = now(), completed_at = now()
+                        crate::error::log_db_failure(sqlx::query("UPDATE conversation_argument_trees SET status = 'failed', updated_at = now(), completed_at = now()
                                         WHERE conversation_id = $1 AND attempt = $2 AND status = 'pending'")
-                        .bind(id).bind(attempt).execute(&state.pool).await;
+                        .bind(id).bind(attempt).execute(&state.pool).await, "mark argument tree failed");
                         job_metric.finish("failed");
                     }
                 }

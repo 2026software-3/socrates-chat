@@ -30,7 +30,7 @@ use crate::{
     auth::{RequireStudent, RequireTeacher},
     chat::{Message, load_messages, owned_conversation},
     classrooms::{ClassroomFilter, filtered_classroom},
-    error::{ApiError, db_error_class},
+    error::{ApiError, db_error_class, log_db_failure},
     observability::diagnostics::{self, AiActivity},
     pagination::{self, DbTime, Page, Pagination},
     points,
@@ -159,14 +159,17 @@ pub fn spawn_generation(state: AppState, id: Uuid, attempt: i32) {
                     Ok(false) => job_metric.finish("failed"),
                     Err(e) => {
                         tracing::error!(class = %db_error_class(&e), "summary generation bookkeeping failed");
-                        let _ = sqlx::query(
-                            "UPDATE summaries SET status = 'failed', completed_at = now()
+                        log_db_failure(
+                            sqlx::query(
+                                "UPDATE summaries SET status = 'failed', completed_at = now()
                          WHERE conversation_id = $1 AND attempt = $2 AND status = 'pending'",
-                        )
-                        .bind(id)
-                        .bind(attempt)
-                        .execute(&state.pool)
-                        .await;
+                            )
+                            .bind(id)
+                            .bind(attempt)
+                            .execute(&state.pool)
+                            .await,
+                            "mark summary failed",
+                        );
                         job_metric.finish("failed");
                     }
                 }

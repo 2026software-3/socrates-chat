@@ -312,25 +312,29 @@ pub(crate) async fn put_settings(
                 for (e, check) in entries.iter().zip(checks) {
                     if let Err(reason) = check {
                         let target = serde_json::json!({ "target": e.target });
-                        let _ = job_store::finish_failed_with(
-                            &state.pool,
-                            job,
-                            check_code(reason),
-                            &target,
-                        )
-                        .await;
+                        crate::error::log_db_failure(
+                            job_store::finish_failed_with(
+                                &state.pool,
+                                job,
+                                check_code(reason),
+                                &target,
+                            )
+                            .await,
+                            "mark classroom AI check failed",
+                        );
                         job_metric.finish("failed");
                         return;
                     }
                 }
                 let outcome = apply_verified(&state, classroom_id, user, &entries).await;
                 let status = if outcome.is_ok() { "ok" } else { "failed" };
-                let _ = match outcome {
+                let finished = match outcome {
                     Ok(()) => {
                         job_store::finish_ready(&state.pool, job, &serde_json::json!({})).await
                     }
                     Err(code) => job_store::finish_failed(&state.pool, job, code).await,
                 };
+                crate::error::log_db_failure(finished, "finish classroom AI check");
                 job_metric.finish(status);
             },
         ),
