@@ -1328,6 +1328,7 @@ mod tests {
             exploration_strategy_ab: None,
             exploration_active_classrooms: Vec::new(),
             exploration_dynamic_all: false,
+            exploration_ledger_model: None,
             database_url: String::new(),
             app_base_url: "https://app.test".into(),
             google_client_id: "c".into(),
