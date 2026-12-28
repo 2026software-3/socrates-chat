@@ -137,6 +137,8 @@ mod tests {
             "Test the reason itself first",
             "This comes before any new case, at most twice",
             "a case that only confirms it again is wasted",
+            "You can also change what is judged",
+            "A short answer keeps the subject they have been talking about",
             "New people or a new scene with the same condition is the same question",
             "never swap it for another unnoticed",
             "Not what the student would do",
