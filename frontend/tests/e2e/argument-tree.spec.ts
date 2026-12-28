@@ -223,6 +223,19 @@ test.describe('the whole tree', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   })
 
+  test('opens with the current claim in view on a short laptop screen', async ({ page }) => {
+    for (const height of [620, 720]) {
+      await page.setViewportSize({ width: 1280, height })
+      await page.goto('/conversations/dialogue-shift/argument-tree')
+      await expect(card(page, '目前主張不拉桿')).toBeInViewport({ ratio: 1 })
+    }
+    // 看得到主張時留在頁首
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/conversations/dialogue-shift/argument-tree')
+    await expect(card(page, '目前主張不拉桿')).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+  })
+
   test('works with the keyboard alone', async ({ page }) => {
     await page.goto('/conversations/dialogue-shift/argument-tree')
     await card(page, '目前主張不拉桿').focus()
@@ -233,6 +246,11 @@ test.describe('the whole tree', () => {
     await page.keyboard.press('Enter')
     await expect(whole(page).locator('section')).toBeFocused()
     await expectClear(page)
+    // 原句開著時改選另一個想法，焦點同樣移到新的原句
+    await card(page, '主動改變方向，責任就在我身上').focus()
+    await page.keyboard.press('Enter')
+    await expect(card(page, '主動改變方向，責任就在我身上')).toHaveAttribute('aria-expanded', 'true')
+    await expect(whole(page).locator('section')).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(page.locator('button[data-card]:focus')).toHaveAttribute('aria-expanded', 'false')
     await expect(whole(page).locator('section')).toHaveCount(0)
@@ -244,6 +262,22 @@ test.describe('the whole tree', () => {
     await expect(page.getByText('符合的想法：2')).toBeVisible()
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'whole-supports.png')
+  })
+
+  test('keeps the chosen thought clear of its quote when the window gets wide again', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 620 })
+    await page.goto('/conversations/dialogue-shift/argument-tree')
+    // 最靠近樹根的想法，放大後的位置最低
+    const lowest = card(page, '人數不能決定一切')
+    await lowest.click()
+    await page.setViewportSize({ width: 880, height: 620 })
+    await expect(whole(page)).toHaveCount(0)
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.setViewportSize({ width: 1280, height: 620 })
+    await expect(whole(page)).toBeVisible()
+    await expect(lowest).toHaveAttribute('aria-expanded', 'true')
+    await expect(lowest).toBeInViewport({ ratio: 1 })
+    await expectClear(page)
   })
 
   test('gives way to the camera when the window gets narrow, and to big trees', async ({ page }) => {

@@ -44,9 +44,21 @@ export function ArgumentTreeWhole({ tree, labelLang, lens, plan, width, position
     const covered = element.getBoundingClientRect().bottom + 12 - dock.current.getBoundingClientRect().top
     if (covered > 0) window.scrollBy(0, covered)
   }
+  // 高度量好之後卡片才在最後的位置，量好前檢查會不準
+  const ready = measured.heights[tree.current.key] !== undefined
   useLayoutEffect(() => {
-    if (selected !== null) uncover(card(selected))
-  }, [selected])
+    if (ready && selected !== null) uncover(card(selected))
+  }, [ready, selected])
+
+  // 打開時主張若在畫面下方，往下捲到剛好看得到；高度量好之後才知道位置，只捲一次
+  const opened = useRef(false)
+  useLayoutEffect(() => {
+    if (!ready || opened.current) return
+    opened.current = true
+    if (selected !== null || window.scrollY > 0) return
+    const below = card(tree.current.key)!.getBoundingClientRect().bottom + 24 - window.innerHeight
+    if (below > 0) window.scrollBy(0, below)
+  }, [ready, selected, tree])
 
   const close = () => {
     card(position.focus)?.focus({ preventScroll: true })
@@ -60,7 +72,9 @@ export function ArgumentTreeWhole({ tree, labelLang, lens, plan, width, position
   }
   const showDock = (element: HTMLElement | null) => {
     dock.current = element
-    if (element && byKeyboard.current) element.focus({ preventScroll: true })
+    // 換成另一則原句時，舊的會先卸下，鍵盤標記要留給新的
+    if (!element) return
+    if (byKeyboard.current) element.focus({ preventScroll: true })
     byKeyboard.current = false
   }
   function onKeyDown(event: KeyboardEvent) {
