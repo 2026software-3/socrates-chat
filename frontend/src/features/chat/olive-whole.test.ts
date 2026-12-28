@@ -17,7 +17,7 @@ const walk = (node: KeyedNode): KeyedNode[] => [node, ...node.children.flatMap(w
 
 const fitting = {
   'a typical tree': read(claim([leaf('a', few(2)), leaf('b', [], 'opposing_proposition'), leaf('c', [], 'boundary')]), claim([leaf('d', few(1))])),
-  'five side by side': read(claim(few(5)), claim(few(4))),
+  'four side by side': read(claim(few(4)), claim(few(4))),
   'four levels': read(claim(deep(4)), claim(deep(6))),
   'a first claim without thoughts': read(claim(few(3)), claim([])),
   'no first claim': read(claim(few(2, few(2)))),

@@ -120,7 +120,7 @@ function TreeState({ detail, keepFocus }: { detail: ConversationDetail; keepFocu
 
 function Notice({ kind, title, body, children }: { kind?: 'error'; title: string; body?: string; children?: ReactNode }) {
   return (
-    <Alert kind={kind}>
+    <Alert kind={kind} className="max-w-190">
       <p className="type-body">{title}</p>
       {body ? <p className="type-note">{body}</p> : null}
       {children ? <div className="mt-3">{children}</div> : null}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { cn } from 'cn'
 import { useLocation } from 'react-router'
 import { toast } from 'sonner'
 import { useAuth } from '@/auth/auth-context'
@@ -156,6 +157,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   if (focusConfig) {
     const focusBuilding = sites[focusConfig.building]
     const isConversation = /^\/conversations\/[^/]+$/.test(pathname)
+    const isArgumentTree = /^\/conversations\/[^/]+\/argument-tree$/.test(pathname)
     const wideConversation = isConversation && conversationWorkspace !== null
     const activeConversation = wideConversation && conversationWorkspace === 'active'
     // LOCAL RESEARCH ONLY: exclude this width override from product delivery.
@@ -186,7 +188,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
                   ? 'mx-auto flex min-h-0 w-full flex-1 flex-col'
                   : isConversation
                   ? localScores ? 'mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col' : 'mx-auto flex min-h-0 w-full max-w-[760px] flex-1 flex-col'
-                  : 'mx-auto w-full max-w-[760px] flex-1 px-4 py-6 md:px-6 md:py-8'
+                  : cn('mx-auto w-full max-w-[760px] flex-1 px-4 py-6 md:px-6 md:py-8', isArgumentTree && 'lg:max-w-[1200px]')
               }
             >
               {children}

@@ -11,22 +11,18 @@ export type PlannedCard = { width: number; visible: boolean }
 export type Branch = Pick<Limb, 'outline' | 'grain'> & {
   key: string
   wood: 'branch' | 'root' | 'scenario'
-  /** 旁邊先收起來的想法只留淡淡的輪廓；`focus` 是通往目前想法的那一枝。 */
+  /** `faint` 是先收起來或不符合「想看什麼」的；`focus` 是通往目前想法或符合的那一枝。 */
   tone: 'plain' | 'faint' | 'focus'
 }
-export type Scene = {
-  /** 這份位置是為哪個想法算的。 */
-  focus: string
+/** 一棵畫好的樹：卡片位置與枝葉的路徑。整棵樹與鏡頭共用。 */
+export type Drawing = {
   width: number
   height: number
-  /** 畫圖的原點（目前主張的下緣中央）在畫布上的位置。 */
+  /** 畫圖的原點在畫布上的位置。 */
   origin: Point
   places: Record<string, Rect>
-  /** 鏡頭要停的捲動位置。 */
-  target: { x: number; y: number }
-  /** 這一步新長出來的方向：往上是枝，往下是根。 */
-  direction: 'up' | 'down'
   branches: Branch[]
+  /** 這一步新長出來的枝。 */
   growing: Branch[]
   leaves: Foliage
   faintLeaves: Foliage
@@ -37,6 +33,15 @@ export type Scene = {
   budHeads: string
   soil: { y: number; line: string; grass: string }
   seed: string | null
+}
+/** 鏡頭的一步。原點是目前主張的下緣中央。 */
+export type Scene = Drawing & {
+  /** 這份位置是為哪個想法算的。 */
+  focus: string
+  /** 鏡頭要停的捲動位置。 */
+  target: { x: number; y: number }
+  /** 這一步新長出來的方向：往上是枝，往下是根。 */
+  direction: 'up' | 'down'
 }
 
 /** 從根走到目前的想法；「想法轉變」不在任何一棵樹裡，回傳空的。 */
