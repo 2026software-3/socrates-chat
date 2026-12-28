@@ -122,6 +122,8 @@ describe('argument tree camera', () => {
     show()
     expect(screen.getByRole('combobox', { name: '想看什麼' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: '想看什麼' })).not.toBeInTheDocument()
+    // 標籤只給輔助技術讀，把高度留給樹
+    expect(screen.getByText('想看什麼')).toHaveClass('sr-only')
   })
 
   it('marks a scenario by Socrates as not the student’s words', async () => {
