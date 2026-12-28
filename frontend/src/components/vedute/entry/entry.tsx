@@ -1,5 +1,5 @@
 import { ArrowDown, Globe } from 'lucide-react'
-import { Fragment, useEffect, useEffectEvent, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
+import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import agora from '@/assets/entry/agora.webp'
 import { useT } from '@/i18n'
 import { canMove } from './can-move'
@@ -25,17 +25,14 @@ export function EntryHeading({ children }: { children: ReactNode }) {
   return <h2 tabIndex={-1} className="entry-heading">{children}<Greek>{sites.basileios.la}</Greek></h2>
 }
 
-export type EntryHandle = {
-  /** 登入成功、換頁之前：把地圖留在畫面上，由內頁接手（passage.ts） */
-  depart: () => void
-}
-
 type EntryProps = {
-  ref?: Ref<EntryHandle>
   /** 開頁就在登入：回訪者，或帶著錯誤回來的人 */
   start: 'story' | 'login'
   /** 正在送出，不能退回故事 */
   busy: boolean
+  /** 登入成功，要進內頁了：先把地圖留在畫面上（passage.ts），再呼叫 onLeave 換頁 */
+  leaving: boolean
+  onLeave: () => void
   /** 頁首的語言切換 */
   actions: ReactNode
   /** 登入表單 */
@@ -46,7 +43,7 @@ type EntryProps = {
  * 產品的入口：捲動時跟著句點走過雅典的阿哥拉，最後停在登入；頁首的按鈕隨時可以直接進登入。
  * 減少動態或沒有 WebGL 時，同一份內容排成一般頁面，表單直接可用。
  */
-export function Entry({ ref, start, busy, actions, children }: EntryProps) {
+export function Entry({ start, busy, leaving, onLeave, actions, children }: EntryProps) {
   const t = useT()
   const [still, setStill] = useState(() => !canMove())
   const [first] = useState(start)
@@ -58,7 +55,11 @@ export function Entry({ ref, start, busy, actions, children }: EntryProps) {
   const storyRef = useRef<Story | null>(null)
   const early = useRef(false) // 動畫還沒載好就按了登入
 
-  useImperativeHandle(ref, () => ({ depart: () => leave(rootRef.current, storyRef.current?.print() ?? null) }), [])
+  const depart = useEffectEvent(() => {
+    leave(rootRef.current, storyRef.current?.print() ?? null)
+    onLeave()
+  })
+  useEffect(() => { if (leaving) depart() }, [leaving])
 
   const isBusy = useEffectEvent(() => busy)
   const settle = useEffectEvent(() => { if (phase !== 'story') loginRef.current?.scrollIntoView() })
