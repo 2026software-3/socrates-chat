@@ -563,7 +563,9 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
             "the opening question's own words",
             "after a blank line",
             "saying what you want to do now and why",
+            "Get the direction right",
             "two clearly different reasons",
+            "Both must support the position",
             "no situation or example case",
         ] {
             assert!(last(0).contains(rule), "{rule}");
@@ -588,7 +590,7 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
     .await
     .unwrap();
     assert!(
-        versions.iter().all(|v| v.ends_with("+opening-question-v5")),
+        versions.iter().all(|v| v.ends_with("+opening-question-v6")),
         "{versions:?}"
     );
 }
