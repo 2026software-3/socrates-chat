@@ -2,7 +2,7 @@ import { EditionRow } from '@/components/vedute/edition-row'
 import { useState } from 'react'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from './book-states'
 import { Button } from '@/components/vedute/button'
-import { BookDialog } from '@/components/vedute/book-dialog'
+import { BookDialog, BookDialogActions } from '@/components/vedute/book-dialog'
 import { useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
@@ -14,11 +14,14 @@ type RelatedEdition = { work_id: string; work_title: string; book: BookCandidate
 export function RelatedEditions({
   book,
   workTitle,
+  created = false,
   close,
   changed,
 }: {
   book: Book
   workTitle: string
+  /** 剛新增完這本書：先說明已經存好，再列出可一併加入的版本。 */
+  created?: boolean
   close: () => void
   changed: (work: BookWork) => void
 }) {
@@ -64,6 +67,11 @@ export function RelatedEditions({
       title={t('books.relatedTitle', { title: workTitle })}
       description={t('books.relatedHint')}
     >
+      {created && (
+        <p role="status" className="type-body-strong text-aerugo">
+          {t('books.createdNotice', { title: workTitle })}
+        </p>
+      )}
       {results.loading ? (
         <LoadingBlock />
       ) : results.error ? (
@@ -81,6 +89,7 @@ export function RelatedEditions({
             {results.data?.map(({ work_id, work_title, book: candidate }) => (
               <li key={candidate.source_id}>
                 <EditionRow
+                  coverTint={book.work_id}
                   tone={selected.includes(candidate.source_id) ? 'pending' : 'default'}
                   title={
                     <label className="flex min-h-11 cursor-pointer items-center gap-2">
@@ -134,15 +143,19 @@ export function RelatedEditions({
         </>
       )}
       {error ? <ErrorBlock error={error} /> : null}
-      <Button
-        disabled={pending || results.loading || !!results.error || !selected.length}
-        onClick={() => void save()}
-      >
-        {t(pending ? 'books.saving' : 'books.relatedImport')}
-      </Button>
-      <Button variant="quiet" disabled={pending} onClick={close}>
-        {t('books.close')}
-      </Button>
+      <BookDialogActions>
+        <Button variant="quiet" disabled={pending} onClick={close}>
+          {t('books.close')}
+        </Button>
+        {results.data?.length ? (
+          <Button
+            disabled={pending || results.loading || !!results.error || !selected.length}
+            onClick={() => void save()}
+          >
+            {t(pending ? 'books.saving' : 'books.relatedImport')}
+          </Button>
+        ) : null}
+      </BookDialogActions>
     </BookDialog>
   )
 }

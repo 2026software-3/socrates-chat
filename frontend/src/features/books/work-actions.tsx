@@ -135,7 +135,6 @@ export function WorkActions({
   const me = useMe()
   const [action, setAction] = useState<Action>()
   const [renaming, setRenaming] = useState(false)
-  const merge = () => setAction('merge')
   return (
     <>
       {search && (
@@ -148,19 +147,11 @@ export function WorkActions({
           <Search />
         </Button>
       )}
-      <Button
-        className="hidden md:inline-flex"
-        variant="icon"
-        aria-label={t('books.workAction.merge')}
-        onClick={merge}
-      >
-        <Network />
-      </Button>
       <MoreMenu
         label={t('books.more', { title: work.title })}
         items={[
           search && { icon: Search, label: t('books.relatedSearch'), onSelect: search },
-          { icon: Network, label: t('books.workAction.merge'), onSelect: merge },
+          { icon: Network, label: t('books.workAction.merge'), onSelect: () => setAction('merge') },
           { icon: Pencil, label: t('books.renameWork'), onSelect: () => setRenaming(true) },
           me.roles.admin && {
             icon: ToggleLeft,

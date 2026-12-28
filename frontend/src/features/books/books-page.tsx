@@ -27,7 +27,7 @@ export function BooksPage() {
   const t = useT()
   const me = useMe()
   const books = useFetch<BookWork[]>('/api/book-works')
-  const [related, setRelated] = useState<{ book: Book; workTitle: string }>()
+  const [related, setRelated] = useState<{ book: Book; workTitle: string; created?: boolean }>()
   const [viewing, setViewing] = useState<Book>()
   const [action, setAction] = useState<{ book: Book; action: 'delete' | 'status' }>()
   const [query, setQuery] = useState('')
@@ -46,7 +46,7 @@ export function BooksPage() {
   async function save(value: BookInput) {
     if (editing === 'new') {
       const created = await api.post<Book>('/api/books', value)
-      setRelated({ book: created, workTitle: created.title })
+      setRelated({ book: created, workTitle: created.title, created: true })
     } else if (editing) await api.put<Book>(`/api/books/${encodeURIComponent(editing.id)}`, value)
     setEditing(undefined)
     books.reload()
@@ -118,6 +118,7 @@ export function BooksPage() {
               <WorkRow
                 key={work.id}
                 inactive={!work.is_active}
+                coverTint={work.is_active ? work.id : undefined}
                 defaultExpanded={index === 0}
                 title={<h2 className="wrap-anywhere">{work.title}</h2>}
                 status={
@@ -153,6 +154,7 @@ export function BooksPage() {
                 {work.editions.map((book) => (
                   <EditionRow
                     key={book.id}
+                    coverTint={work.is_active && book.is_active ? work.id : undefined}
                     language={languageLabel(t, bookLanguage(book.language))}
                     title={<span className="wrap-anywhere">{book.title}</span>}
                     meta={

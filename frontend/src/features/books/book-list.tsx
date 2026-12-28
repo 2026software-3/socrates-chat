@@ -152,6 +152,7 @@ export function BookListEditor({
     return (
       <EditionRow
         key={work.id}
+        coverTint={work.is_active ? work.id : undefined}
         title={work.title}
         tone={changed ? 'pending' : 'default'}
         meta={
@@ -192,6 +193,7 @@ export function BookListEditor({
         <RelatedEditions
           book={related}
           workTitle={related.title}
+          created
           close={() => setRelated(undefined)}
           changed={(work) => {
             setSelected(chosen.map((item) => (item.id === work.id ? work : item)))

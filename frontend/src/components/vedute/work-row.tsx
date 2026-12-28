@@ -9,6 +9,8 @@ import { Skeleton } from './skeleton'
 export type WorkRowProps = {
   coverSrc?: string | null
   coverAlt?: string
+  /** 沒有封面圖時的書皮配色依據，見 BookCover 的 `tintSeed`。 */
+  coverTint?: string
   cover?: ReactNode
   title: ReactNode
   status?: ReactNode
@@ -27,6 +29,7 @@ export type WorkRowProps = {
 export function WorkRow({
   coverSrc,
   coverAlt = '',
+  coverTint,
   cover,
   title,
   status,
@@ -62,7 +65,7 @@ export function WorkRow({
       )}
     >
       <div className="flex items-center gap-3 md:gap-4">
-        {cover ?? <BookCover size="md" src={coverSrc} alt={coverAlt} />}
+        {cover ?? <BookCover size="md" src={coverSrc} alt={coverAlt} tintSeed={coverTint} />}
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <div className="type-h3 min-w-0 text-ink">{title}</div>

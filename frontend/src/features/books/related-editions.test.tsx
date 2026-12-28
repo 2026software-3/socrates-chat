@@ -26,8 +26,23 @@ describe('other edition suggestions', () => {
     expect(lookups).toBe(1)
     expect(saved).toBeUndefined()
     await userEvent.click(check)
-    await userEvent.click(screen.getByRole('button', { name: '確認加入此作品' }))
+    await userEvent.click(screen.getByRole('button', { name: '加入勾選的版本' }))
     await waitFor(() => expect(saved).toMatchObject({ confirm_title: '合成作品', books: [{ title: '合成中文版本', language: 'zh', external_sources: [{ source: 'Open Library', source_id: '/books/OL2M' }] }] }))
+  })
+  it('says the new book is saved when no other edition is found', async () => {
+    server.use(
+      http.get('/api/book-works', () => HttpResponse.json([work])),
+      http.post('/api/books', () => HttpResponse.json(edition, { status: 201 })),
+      http.get('/api/books/one/editions', () => HttpResponse.json([])),
+    )
+    renderApp(null, { route: '/teacher/books' })
+    await userEvent.click(await screen.findByRole('button', { name: '新增書目' }))
+    await userEvent.click(await screen.findByRole('button', { name: '手動填寫' }))
+    await userEvent.type(screen.getByLabelText('書名（必填）'), '合成作品')
+    await userEvent.click(screen.getByRole('button', { name: '儲存書目' }))
+    expect(await screen.findByText('「合成作品」已加入共用書庫。')).toBeInTheDocument()
+    expect(await screen.findByText('沒有找到其他版本，之後可以再搜尋。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '加入勾選的版本' })).not.toBeInTheDocument()
   })
   it('lets teachers close failed lookups and retry explicitly without deleting the saved book', async () => {
     let attempts = 0

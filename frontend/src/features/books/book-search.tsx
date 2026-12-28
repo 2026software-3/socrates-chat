@@ -100,6 +100,7 @@ export function BookSearch({
           {visible.map((book) => (
             <li key={`${book.source}-${book.source_id}`}>
               <EditionRow
+                coverTint={book.source_id}
                 title={book.title}
                 meta={
                   <div className="type-note text-ink-soft">
