@@ -1,6 +1,8 @@
 //! 同一場對話同時間只允許一條回覆串流：開始前在資料庫原子 claim（`generating_since`），
 //! 結束時釋放；服務異常中斷造成的殘留 claim 會在逾時上限後視為過期。
 
+mod request;
+
 use std::{
     collections::HashMap,
     convert::Infallible,
@@ -28,9 +30,8 @@ use crate::{
     AppState,
     ai::json_reply::ReplySplitter,
     ai::{
-        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, PromptContext,
-        TurnMeta, build_system_prompt, closing_instruction, continuation_instruction,
-        continuation_instruction_structured, language_instruction, language_retry_instruction,
+        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, TurnMeta,
+        continuation_instruction, continuation_instruction_structured, language_retry_instruction,
         rules_version,
     },
     auth::RequireStudent,
@@ -472,146 +473,16 @@ async fn generate(
         } else {
             conv.dimension_rules
         };
-    // 下面組請求時會移走 `messages`，所以先算：上一則 AI 回覆或學生這一則是另一種語言時，模型容易跟著回覆
     let settings = state.config.language_guard;
-    let foreign = |m: &Message| {
-        crate::ai::lang_check::foreign_share(&conv.language, &m.content)
-            .exceeds(settings.max_foreign_share)
-    };
-    let risky = messages
-        .last()
-        .filter(|m| m.role == "student")
-        .is_some_and(foreign)
-        || messages
-            .iter()
-            .rev()
-            .find(|m| m.role == "ai")
-            .is_some_and(foreign);
-    let vague_note = (conv.dimension_rules && !local)
-        .then_some(())
-        .and_then(|()| {
-            let student = messages.last().filter(|m| m.role == "student")?;
-            // 第 1 回合沒有上一則 AI 訊息，含糊或附和的回答仍要附提醒（只是沒有上一個問題可以引）
-            let previous = messages
-                .iter()
-                .rev()
-                .find(|m| m.role == "ai")
-                .map_or("", |m| m.content.as_str());
-            crate::chat::dimension_dialogue::vague_reply_note(
-                &conv.language,
-                &student.content,
-                previous,
-            )
-        });
-    let history: Vec<ChatTurn> = messages
-        .into_iter()
-        .map(|m| ChatTurn {
-            role: ChatRole::from_db_role(&m.role),
-            content: m.content,
-        })
-        .collect();
-    // 同一場對話每回合用同一個標籤：系統提示不變，供應商才能快取提示與歷史
-    let note_tag = crate::chat::dimension_dialogue::note_tag(conv.id, &history);
-    // 供應商拒絕 schema 時要能退回分隔標記格式，所以請求依格式各組一次
-    let build_request = |structured: bool| -> AiRequest {
-        let turn_note = dimension_context
-            .as_ref()
-            .map(|(dimensions, covered, asked)| {
-                [
-                    Some(crate::chat::dimension_dialogue::turn_state(
-                        conv, covered, asked,
-                    )),
-                    crate::chat::dimension_dialogue::turn_note_for(
-                        &conv.language,
-                        dimensions,
-                        covered,
-                        conv.converge_ready,
-                        structured,
-                    ),
-                    vague_note.clone(),
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<String>>()
-                .join("\n")
-            });
-        let mut req = AiRequest {
-            system: if let Some((dimensions, _, _)) = &dimension_context {
-                crate::chat::dimension_dialogue::prompt_for(conv, dimensions, &note_tag, structured)
-            } else {
-                build_system_prompt(&PromptContext {
-                    title: &conv.title,
-                    guiding_questions: &conv.guiding_questions,
-                    stage: conv.stage,
-                    turn: conv.turn_count,
-                    wrap_up_turn: state.config.wrap_up_turn,
-                    language: &conv.language,
-                })
-            },
-            messages: history.clone(),
-        };
-        // 歷史裡一長串追問會蓋過系統提示，所以收尾指令也放在模型最後讀到的地方；只在請求裡，不寫進紀錄
-        if !local
-            && !conv.dimension_rules
-            && conv.turn_count >= state.config.wrap_up_turn as i32
-            && let Some(last) = req.messages.last_mut()
-        {
-            last.content.push_str("\n\n");
-            last.content.push_str(closing_instruction(&conv.language));
-        }
-        if let Some(note) = &turn_note
-            && let Some(last) = req.messages.last_mut()
-        {
-            last.content.push_str("\n\n");
-            last.content
-                .push_str(&crate::chat::dimension_dialogue::wrap_note(&note_tag, note));
-        }
-        if risky
-            && !local
-            && let Some(last) = req.messages.last_mut()
-        {
-            last.content.push_str("\n\n");
-            last.content.push_str(language_instruction(&conv.language));
-        }
-        if let Some(context) = &exploration {
-            if local {
-                let parts = crate::exploration_store::local_prompt_parts(
-                    context,
-                    &conv.title,
-                    &conv.language,
-                );
-                req.system = parts.system;
-                if let Some(guard) = crate::exploration_store::loop_guard(context) {
-                    req.system.push_str(&guard);
-                }
-                if let Some(aspect) = crate::exploration_store::aspect_guard(context) {
-                    req.system.push_str(&aspect);
-                }
-                if let Some(closing) = crate::exploration_store::closing_guard(context) {
-                    req.system.push_str(&closing);
-                }
-                if structured {
-                    req.system = crate::exploration_store::structured_transport(&req.system);
-                }
-                if let Some(turn_state) = &parts.turn_state {
-                    crate::exploration_store::attach_turn_state(&mut req, turn_state, &note_tag);
-                }
-            } else {
-                req.system
-                    .push_str(&crate::exploration_store::prompt(context, &conv.language));
-            }
-            if context.registry.strategy.is_some() {
-                if crate::exploration_strategy::bounds_history(&context.prompt_version) {
-                    crate::exploration_strategy::bound_messages(&mut req.messages);
-                }
-                if !exploration_structured && !structured {
-                    crate::exploration_strategy::append_protocol_note(&mut req, &note_tag);
-                }
-            }
-        }
-        req
-    };
-    let mut req = build_request(structured);
+    let builder = request::Builder::new(
+        conv,
+        messages,
+        dimension_context,
+        exploration.as_ref(),
+        state.config.wrap_up_turn,
+        settings.max_foreign_share,
+    );
+    let mut req = builder.build(structured);
     let guard = Guard {
         language: &conv.language,
         settings,
@@ -721,7 +592,7 @@ async fn generate(
                     "provider rejected the structured reply schema; falling back to the delimited format"
                 );
                 structured = false;
-                req = build_request(false);
+                req = builder.build(false);
             }
             Err((_, true)) => break,
             Err(_) => retry += 1,
@@ -1201,16 +1072,16 @@ type DimensionState = (
 async fn dimension_context(
     pool: &sqlx::PgPool,
     id: Uuid,
-) -> Result<(serde_json::Value, Vec<String>, Vec<String>), sqlx::Error> {
+) -> Result<request::DimensionContext, sqlx::Error> {
     let (dimensions, covered, asked, _): DimensionState = sqlx::query_as(DIMENSION_STATE_SQL)
         .bind(id)
         .fetch_one(pool)
         .await?;
-    Ok((
-        dimensions.unwrap_or(serde_json::Value::Null),
+    Ok(request::DimensionContext {
+        dimensions: dimensions.unwrap_or(serde_json::Value::Null),
         covered,
         asked,
-    ))
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -222,16 +222,76 @@ async fn failure_inside_the_reply_field_still_discards_the_partial_reply(pool: P
     assert_eq!(count, 0);
 }
 
+fn delimited_first_reply() -> Script {
+    let meta = json!({"question_type":"reason","advance":false,"exploration":first()});
+    Script::Reply(vec![Box::leak(
+        format!("Why do you prefer it?<<<META>>>{meta}").into_boxed_str(),
+    )])
+}
+
+#[sqlx::test]
+async fn dynamic_schema_rejection_rebuilds_the_delimited_request_and_saves_one_turn(pool: PgPool) {
+    use socrates_chat_backend::exploration_store::{LOCAL_PROMPT_VERSION, LOCAL_RULE_VERSION};
+    let a = actors(&pool).await;
+    let ai = FakeAi::structured(vec![Script::FailStatus(400), delimited_first_reply()]);
+    let app = test_app_with_config(
+        pool.clone(),
+        ai.clone(),
+        config(vec![a.classroom.parse().unwrap()]),
+    );
+    let id = start_conversation(&app, &a).await;
+    let (status, events) = student_says_events(&app, &a, &id, "I prefer pulling").await;
+    assert_eq!(status, StatusCode::OK);
+    let events = events.unwrap();
+    assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+
+    assert_eq!(ai.schemas.lock().unwrap().len(), 1);
+    {
+        let requests = ai.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests[0]
+                .system
+                .contains("Transport: addc_turn_stream_v2")
+        );
+        assert!(!requests[0].system.contains("<<<META>>>"));
+        assert!(
+            !requests[1]
+                .system
+                .contains("Transport: addc_turn_stream_v2")
+        );
+        assert!(requests[1].system.contains("<<<META>>>"));
+        for request in requests.iter() {
+            assert_eq!(request.system.matches(LOCAL_PROMPT_VERSION).count(), 1);
+            assert!(!request.system.contains("LEDGER (data)\n"));
+            let last = &request.messages.last().unwrap().content;
+            assert!(last.starts_with("I prefer pulling"));
+            assert_eq!(last.matches("LEDGER (data)\n").count(), 1);
+        }
+    }
+
+    let saved: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT role, content, rules_version FROM messages WHERE conversation_id=$1 ORDER BY seq",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[0].0, "student");
+    assert_eq!(saved[0].1, "I prefer pulling");
+    assert_eq!(saved[1].0, "ai");
+    assert_eq!(saved[1].1, "Why do you prefer it?");
+    assert_eq!(saved[1].2.as_deref(), Some(LOCAL_RULE_VERSION));
+    let (_, Json(r)) = state_row(&pool, &id).await.unwrap();
+    assert_eq!(r.revision, 1);
+    assert_eq!(r.branches.len(), 1);
+}
+
 #[sqlx::test]
 async fn provider_without_structured_output_still_runs_dynamic_mode_with_delimiters(pool: PgPool) {
     let a = actors(&pool).await;
-    let ai = FakeAi::with(vec![Script::Reply(vec![Box::leak(
-        format!(
-            "Why do you prefer it?<<<META>>>{}",
-            json!({"question_type":"reason","advance":false,"exploration":first()})
-        )
-        .into_boxed_str(),
-    )])]);
+    let ai = FakeAi::with(vec![delimited_first_reply()]);
     let app = test_app_with_config(
         pool.clone(),
         ai.clone(),
