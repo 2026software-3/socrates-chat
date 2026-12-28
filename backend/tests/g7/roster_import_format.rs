@@ -17,7 +17,7 @@ async fn database_enforces_student_identifier_and_name_invariants(pool: PgPool) 
         "INSERT INTO users (student_id, imported_name) VALUES ('12345678a', '合成姓名')",
         "INSERT INTO users (student_id) VALUES ('12345678A')",
         "INSERT INTO users (student_id, imported_name, is_admin) VALUES ('12345678A', '合成姓名', true)",
-        "INSERT INTO users (student_id, imported_name) VALUES ('12345678A', repeat('字', 31))",
+        "INSERT INTO users (student_id, imported_name) VALUES ('12345678A', repeat('字', 51))",
     ] {
         assert!(sqlx::query(query).execute(&pool).await.is_err());
     }
@@ -103,15 +103,15 @@ fn supports_quoted_csv_fields_and_rejects_malformed_quotes() {
 }
 
 #[test]
-fn imported_name_limit_is_thirty_unicode_characters_after_trimming() {
+fn imported_name_limit_is_fifty_unicode_characters_after_trimming() {
     let input = format!(
         " {} ,12345678A\n{},12345679A",
-        "字".repeat(30),
-        "字".repeat(31)
+        "字".repeat(50),
+        "字".repeat(51)
     );
     let parsed = parse_student_roster(&input);
     assert_eq!(parsed.students.len(), 1);
-    assert_eq!(parsed.students[0].name, "字".repeat(30));
+    assert_eq!(parsed.students[0].name, "字".repeat(50));
     assert_eq!(parsed.invalid[0].line, 2);
 }
 

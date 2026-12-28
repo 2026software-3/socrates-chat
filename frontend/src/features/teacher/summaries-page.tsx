@@ -12,6 +12,7 @@ import { useWatchedJob } from '@/features/jobs/use-watched-job'
 import { api, isInvalidCursor } from '@/lib/api'
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { translateInBrowser } from '@/lib/browser-translator'
+import { LIMITS } from '@/lib/limits'
 import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
 import type { Page as PageResult, SummaryTranslation, TeacherSummary } from '@/lib/types'
@@ -100,8 +101,8 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
               </p>
               <p className="text-muted-foreground text-sm break-all">{row.student_email}</p>
             </div>
-            <div className="sm:text-right">
-              <p className="text-sm font-medium break-words">{row.title}</p>
+            <div className="min-w-0 sm:text-right">
+              <p className="text-sm font-medium wrap-anywhere">{row.title}</p>
               {row.ended_at ? (
                 <p className="text-muted-foreground text-xs">
                   {t('teacher.summaries.endedAt', {
@@ -111,7 +112,7 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
               ) : null}
             </div>
           </div>
-          {row.claim ? <p className="text-sm font-medium break-words">{row.claim}</p> : null}
+          {row.claim ? <p className="text-sm font-medium wrap-anywhere">{row.claim}</p> : null}
           <dl className="space-y-2">
             <Field label={t('teacher.summaries.stance')} value={visible.stance} />
             <Field label={t('teacher.summaries.reasons')} value={visible.reasons} />
@@ -168,7 +169,7 @@ export function SummariesPage() {
       <form role="search" onSubmit={submit} className="flex max-w-sm items-end gap-2">
         <div className="flex-1 space-y-1.5">
           <Label htmlFor="summaries-search">{t('teacher.summaries.searchLabel')}</Label>
-          <Input id="summaries-search" type="search" value={draft} onChange={(e) => setDraft(e.target.value)} />
+          <Input id="summaries-search" type="search" maxLength={LIMITS.search} value={draft} onChange={(e) => setDraft(e.target.value)} />
         </div>
         <Button type="submit" variant="outline">
           {t('teacher.summaries.search')}

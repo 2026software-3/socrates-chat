@@ -109,7 +109,7 @@ services:
     # 固定位址直接寫進 /etc/hosts（S-16）。
     extra_hosts:
       app: *app_ip
-    # 映像沒有 wget／curl，用 bash 內建的 TCP 連線打 /proxy-health
+    # 用 bash 內建的 TCP 連線打 /proxy-health
     healthcheck:
       test:
         - "CMD"

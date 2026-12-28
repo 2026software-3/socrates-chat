@@ -28,21 +28,18 @@ BUILTIN_TOPIC = "00000000-0000-4000-8000-000000000001"
 
 # 不掃的端點。格式是「方法 路徑」，方法 * 代表全部。
 EXCLUDED = {
-    # 登入狀態：會觸發限流或讓掃描用的 sid 失效
     "* /api/auth/login",
     "* /api/auth/logout",
     "* /api/auth/change-password",
     "* /api/auth/google/login",
     "* /api/auth/google/callback",
     "* /api/auth/google/link",
-    # SSE、WebSocket 與長時間執行的端點
     "* /api/conversations/{id}/messages",
     "* /api/conversations/{id}/messages/{message_id}/edit",
     "* /api/conversations/{id}/stream",
     "* /api/conversations/{id}/voice",
     "* /api/voice/transcribe",
     "* /api/voice/speech",
-    # 會呼叫外部服務（圖書、翻譯、AI 供應商）
     "* /api/books/search",
     "* /api/books/{id}/editions",
     "* /api/summaries/{id}/translation",
@@ -56,7 +53,6 @@ EXCLUDED = {
     "* /api/admin/system-ai/models",
     "* /api/admin/system-ai/keys/{id}/test",
     "PUT /api/classrooms/{id}/ai-settings",
-    # 會讓整個系統對其他請求回 503
     "PUT /api/admin/maintenance",
 }
 # 同一組路徑裡只有另一種身分能用的端點

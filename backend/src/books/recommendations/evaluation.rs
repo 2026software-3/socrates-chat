@@ -310,6 +310,10 @@ fn evaluation_cases_build_production_requests_in_each_language() {
     let cases = cases();
     assert_eq!(cases.len(), 45);
     for case in cases {
+        let prompt = &case.request.system;
+        assert!(prompt.contains("cap generic topic-only matches at 59"));
+        assert!(prompt.contains("If there is little discussion, use the topic"));
+        assert!(prompt.contains("Do not force different titles"));
         assert_eq!(case.request.input["context"]["language"], case.language);
         assert!(case.request.input["context"]["dialogue"].is_array());
         assert_eq!(case.candidates.is_empty(), case.name == "empty_catalog");

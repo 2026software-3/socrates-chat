@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The PR must be merged with a merge commit, never squashed,
-# otherwise main stays "not merged" and the next run would try the same commits again.
+# The PR must be merged with a merge commit.
 # $SYNC_BRANCH is owned by this script and rebuilt every run, so it is updated with --force-with-lease.
 #
 # Env: GH_TOKEN (GitHub App token: contents + pull-requests + issues write; not GITHUB_TOKEN), REPO (owner/name),

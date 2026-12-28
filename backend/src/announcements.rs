@@ -27,13 +27,14 @@ use crate::{
     auth::RequireAdmin,
     catalog::nullable,
     error::ApiError,
+    input_text::{Lines, TRANSLATION_FACTOR, clean},
     pagination::DbTime,
 };
 
 const KINDS: [&str; 2] = ["general", "downtime"];
-const MAX_TEXT_CHARS: usize = 1000;
+const MAX_TEXT_CHARS: usize = 300;
 /// en、es 譯文的上限：機器譯文與管理者手動修正共用，避免長公告的機器譯文改一個字就被拒（#528）。
-const MAX_TRANSLATION_CHARS: usize = MAX_TEXT_CHARS * 2;
+const MAX_TRANSLATION_CHARS: usize = MAX_TEXT_CHARS * TRANSLATION_FACTOR;
 
 /// 文字欄位的字數上限，與超過時回給前端的訊息（訊息裡寫的字數要等於 `max_chars`）。
 #[derive(Clone, Copy)]
@@ -44,11 +45,11 @@ struct TextLimit {
 
 const TEXT_LIMIT: TextLimit = TextLimit {
     max_chars: MAX_TEXT_CHARS,
-    message: "公告內文不得為空、不可含控制字元 NUL，且最多 1000 字",
+    message: "公告內文不得為空、不可含控制字元 NUL，且最多 300 字",
 };
 const TRANSLATION_LIMIT: TextLimit = TextLimit {
     max_chars: MAX_TRANSLATION_CHARS,
-    message: "公告譯文不得為空、不可含控制字元 NUL，且最多 2000 字",
+    message: "公告譯文不得為空、不可含控制字元 NUL，且最多 600 字",
 };
 const TRANSLATION_PROMPT_VERSION: &str = "announcement-translation-v1";
 const TRANSLATED: [(&str, &str); 2] = [("en", "English"), ("es", "Spanish")];
@@ -253,7 +254,8 @@ macro_rules! view_columns {
 pub(crate) struct NewAnnouncement {
     /// `general` 或 `downtime`
     kind: String,
-    /// zh-TW 內文（必填，最多 1000 字）；en、es 由系統翻譯
+    /// zh-TW 內文（必填，最多 300 字）；en、es 由系統翻譯
+    #[schema(max_length = 300)]
     text_zh_tw: String,
     /// 預設為建立當下
     starts_at: Option<DateTime<Utc>>,
@@ -269,9 +271,12 @@ pub(crate) struct NewAnnouncement {
 pub(crate) struct AnnouncementPatch {
     kind: Option<String>,
     /// 內文改變時會重新翻譯，並覆蓋 en、es 的譯文（同次請求手動給的譯文優先）
+    #[schema(max_length = 300)]
     text_zh_tw: Option<String>,
     /// 手動修改譯文
+    #[schema(max_length = 600)]
     text_en: Option<String>,
+    #[schema(max_length = 600)]
     text_es: Option<String>,
     starts_at: Option<DateTime<Utc>>,
     #[serde(default, deserialize_with = "nullable")]
@@ -339,12 +344,8 @@ fn invalid_body(_: JsonRejection) -> ApiError {
 }
 
 fn clean_text(raw: &str, limit: TextLimit) -> Result<String, ApiError> {
-    let text = raw.trim();
-    // NUL 字元存不進 Postgres 的 text 欄位，寫入會失敗變成 500，所以在這裡就拒絕
-    if text.is_empty() || text.chars().count() > limit.max_chars || text.contains('\0') {
-        return Err(ApiError::bad_request("invalid_text", limit.message));
-    }
-    Ok(text.to_string())
+    clean(raw, limit.max_chars, Lines::Multi)
+        .ok_or(ApiError::bad_request("invalid_text", limit.message))
 }
 
 fn check_kind(kind: &str) -> Result<(), ApiError> {
@@ -781,17 +782,19 @@ pub(crate) async fn update(
     check_period(starts, ends)?;
 
     let text = match &b.text_zh_tw {
+        // 沒改動就照舊收下：上限調低之前的長公告仍能修改其他欄位（S-22）
+        Some(raw) if raw.trim() == current.text_zh_tw => current.text_zh_tw.clone(),
         Some(raw) => clean_text(raw, TEXT_LIMIT)?,
         None => current.text_zh_tw.clone(),
     };
     let zh_changed = text != current.text_zh_tw;
-    let manual = |raw: &Option<String>| {
-        raw.as_deref()
-            .map(|t| clean_text(t, TRANSLATION_LIMIT))
-            .transpose()
+    let manual = |raw: &Option<String>, old: &Option<String>| match raw.as_deref() {
+        Some(t) if old.as_deref() == Some(t.trim()) => Ok(old.clone()),
+        Some(t) => clean_text(t, TRANSLATION_LIMIT).map(Some),
+        None => Ok(None),
     };
-    let manual_en = manual(&b.text_en)?;
-    let manual_es = manual(&b.text_es)?;
+    let manual_en = manual(&b.text_en, &current.text_en)?;
+    let manual_es = manual(&b.text_es, &current.text_es)?;
     let (auto_en, auto_es) = translate_pair(
         &state,
         &text,

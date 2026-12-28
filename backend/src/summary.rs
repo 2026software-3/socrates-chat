@@ -193,6 +193,8 @@ async fn on_conversation_completed(
         points::Source::Conversation,
         &source_id,
     );
+    // 入帳會鎖學生，要先鎖成就目錄，與成就回溯的順序一致。
+    crate::achievements::lock_catalog_for_event(tx).await?;
     points::record(tx, &entry).await?;
     crate::achievements::record_completed_conversation_in_tx(tx, owner, id, Utc::now()).await?;
     Ok(())
@@ -439,7 +441,7 @@ async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView,
                 CASE WHEN t.stance IS NOT NULL THEN
                     jsonb_build_object('language', t.language, 'stance', t.stance, 'reasons', t.reasons)
                 END AS translation,
-                (s.status = 'ready' AND c.language <> $2 AND t.stance IS NULL) AS translation_pending
+                ($3 AND s.status = 'ready' AND c.language <> $2 AND t.stance IS NULL) AS translation_pending
          FROM summaries s
          JOIN conversations c ON c.id = s.conversation_id
          LEFT JOIN summary_translations t ON t.conversation_id = s.conversation_id AND t.language = $2
@@ -447,6 +449,7 @@ async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView,
     )
         .bind(id)
         .bind(language)
+        .bind(state.config.summary_translation_retry_secs.is_some())
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(ApiError::not_found)
@@ -781,11 +784,12 @@ async fn translate_and_store(state: &AppState, task: &TranslateTask) -> Result<(
         translation
     };
     sqlx::query(
-        "INSERT INTO summary_translations (conversation_id, language, stance, reasons)
-         SELECT conversation_id, $2, $3, $4 FROM summaries
+        "INSERT INTO summary_translations (conversation_id, language, stance, reasons, completed_at)
+         SELECT conversation_id, $2, $3, $4, clock_timestamp() FROM summaries
          WHERE conversation_id = $1 AND status = 'ready'
          ON CONFLICT (conversation_id, language) DO UPDATE
-         SET stance = EXCLUDED.stance, reasons = EXCLUDED.reasons, attempt_token = NULL
+         SET stance = EXCLUDED.stance, reasons = EXCLUDED.reasons, attempt_token = NULL,
+             completed_at = EXCLUDED.completed_at
          WHERE summary_translations.stance IS NULL",
     )
     .bind(task.conversation)
@@ -1033,7 +1037,7 @@ pub(crate) async fn list(
                 CASE WHEN t.stance IS NOT NULL THEN
                     jsonb_build_object('language', t.language, 'stance', t.stance, 'reasons', t.reasons)
                 END AS translation,
-                (NOT $1 AND c.language <> $11 AND t.stance IS NULL) AS translation_pending
+                ($13 AND NOT $1 AND c.language <> $11 AND t.stance IS NULL) AS translation_pending
          FROM summaries s
          JOIN conversations c ON c.id = s.conversation_id
          JOIN classrooms cl ON cl.id = c.classroom_id AND ($1 OR cl.created_by = $2)
@@ -1073,6 +1077,7 @@ pub(crate) async fn list(
     .bind((limit + 1) as i64)
     .bind(&cu.user.language)
     .bind(language)
+    .bind(state.config.summary_translation_retry_secs.is_some())
     .fetch_all(&state.pool)
     .await?;
     // 管理者身分優先：總結屬敏感欄位，管理者一律看到遮蔽內容（S-02.2），
