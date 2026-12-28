@@ -20,7 +20,7 @@ function same(a: Measured, b: Measured) {
  */
 export function useMeasured(container: RefObject<HTMLElement | null>): Measured {
   const [measured, setMeasured] = useState<Measured>({ width: 0, height: 0, heights: {} })
-  // 刻意不列相依：卡片內容、寬度或數量的任何改變都要重量，量到一樣的結果就不再更新
+  // 每次更新都重量：卡片內容、寬度或數量都會影響高度；量到一樣的結果就停止更新
   useLayoutEffect(() => {
     const element = container.current
     if (!element) return
