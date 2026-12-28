@@ -130,7 +130,7 @@ it('covers the nose, the mouth and the moustache with the face mask and leaves t
     const ray = new Raycaster(accessory.localToWorld(new Vector3(x, y, 3)), new Vector3(0, 0, -1))
     return ray.intersectObjects(meshes(root).filter(({ name }) => name !== 'outline'))[0]?.point.z ?? -Infinity
   }
-  for (let x = -0.7; x <= 0.7; x += 0.05) {
+  for (let x = -0.65; x <= 0.65; x += 0.05) {
     for (let y = -0.75; y <= -0.2; y += 0.05) expect(front(accessory, x, y), `${x}, ${y}`).toBeGreaterThan(front(base, x, y))
   }
   for (let y = -0.2; y <= -0.02; y += 0.03) expect(front(accessory, 0, y)).toBeGreaterThan(front(base, 0, y))

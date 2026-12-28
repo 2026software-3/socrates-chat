@@ -37,7 +37,7 @@ export function hoops(part: Group) {
   }
 }
 
-const maskHalf = 0.78
+const maskHalf = 0.7
 /** The mask bulges past the nose and the moustache; `u` runs across it from -1 to 1 and `v` from its upper to its lower edge. */
 function maskPoint(u: number, v: number): Triple {
   const x = u * maskHalf
