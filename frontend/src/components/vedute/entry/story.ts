@@ -51,7 +51,7 @@ const opening = {
 export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail, isBusy }: Options) {
   const find = <T extends HTMLElement = HTMLElement>(name: string) => root.querySelector<T>(`.entry-${name}`)!
   const page = document.documentElement
-  const view = find('view'), login = find('login'), story = find('story'), tag = find('tag')
+  const view = find('view'), login = find('login'), story = find('story'), tag = find('tag'), top = find('top')
   const coarse = window.matchMedia('(pointer: coarse)')
   const life = new AbortController()
   const listen = { signal: life.signal }, passive = { signal: life.signal, passive: true }
@@ -175,7 +175,8 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     if (next !== shownPlace) onPlace((shownPlace = next))
     if (!next) return
     const left = Math.min(screen.width - tag.offsetWidth - 8, pointer.x + 16)
-    tag.style.transform = `translate(${left}px, ${clamp(8, screen.height - 70, pointer.y - 66)}px)`
+    const under = top.getBoundingClientRect().bottom + 8 // 靠近頁首的建築，標籤不被頁首蓋住
+    tag.style.transform = `translate(${left}px, ${clamp(under, screen.height - 70, pointer.y - 66)}px)`
   }
 
   // 停在登入、畫面沒有變化時就不重畫，手機不會一直發熱
