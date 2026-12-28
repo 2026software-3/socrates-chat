@@ -45,8 +45,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    # 打本機 /ready（資料庫可連線才算健康）。映像是 distroless，沒有 shell 與 curl，
-    # 所以呼叫 binary 自己的 healthcheck 子命令。只標示狀態，不會因此重啟容器。
+    # 打本機 /ready（資料庫可連線才算健康）。只標示狀態，不會因此重啟容器。
     healthcheck:
       test: ["CMD", "/usr/local/bin/socrates-chat-backend", "healthcheck"]
       interval: 30s
@@ -143,7 +142,7 @@ services:
     # 固定位址直接寫進 /etc/hosts（S-16）。
     extra_hosts:
       app: *app_ip
-    # 映像沒有 wget／curl，用 bash 內建的 TCP 連線打 /proxy-health
+    # 用 bash 內建的 TCP 連線打 /proxy-health
     healthcheck:
       test:
         - "CMD"

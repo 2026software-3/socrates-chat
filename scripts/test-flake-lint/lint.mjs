@@ -14,6 +14,7 @@ const BASELINE = join(HERE, 'baseline.txt')
 
 const SLEEP_MS_THRESHOLD = 100
 const SHORT_TIMEOUT_MS = 1000
+const SHORT_POLL_MS = 5000
 
 export const RULES = {
   'thread-sleep': {
@@ -27,6 +28,9 @@ export const RULES = {
   },
   'short-timeout': {
     why: `測試裡不到 ${SHORT_TIMEOUT_MS / 1000} 秒的 Duration（逾時、期限）在 CI 開覆蓋率等慢機器上會誤判成失敗。預期成功的路徑用寬鬆的逾時（數秒以上）；只用在「預期逾時」的失敗路徑時，加 flaky-ok 寫明理由。`,
+  },
+  'short-poll': {
+    why: `輪詢總共等不到 ${SHORT_POLL_MS / 1000} 秒就放棄，CI 忙的時候會誤判成失敗。把次數調高（條件一成立就會離開迴圈，平常不會變慢）。`,
   },
   'pool-acquire-count': {
     why: '數連線池被取用的次數，背景任務（如 request_stats）也會取用，計數會被污染。重複量測取最小值，或改驗行為。',
@@ -77,6 +81,18 @@ function shortestDurationMillis(line, previous = '') {
   return values.length ? Math.min(...values) : null
 }
 
+/** `for _ in 0..N` 迴圈裡每次睡 M 毫秒時，最久會等多少毫秒；不是這種輪詢就回傳 null。 */
+function pollMillis(lines, index) {
+  const loop = /^(\s*)for\s+_\w*\s+in\s+0\.\.(=?)(\d[\d_]*)\s*\{/.exec(lines[index])
+  if (!loop) return null
+  const end = lines.findIndex((line, i) => i > index && line.startsWith(`${loop[1]}}`))
+  const interval = lines
+    .slice(index + 1, end)
+    .map((line) => (isComment(line) || /\bthread::sleep\(/.test(line) ? null : sleepMillis(line)))
+    .find((millis) => millis !== null)
+  return interval === undefined ? null : (Number(loop[3].replaceAll('_', '')) + (loop[2] ? 1 : 0)) * interval
+}
+
 /** 掃一份原始碼，回傳 [{rule, line, text}]。ranges 是要掃的行（0 起算、含頭尾）；不給就掃整份。 */
 export function scan(source, ranges = null) {
   const lines = source.split('\n')
@@ -94,6 +110,8 @@ export function scan(source, ranges = null) {
     if (/\bbefore_acquire\(/.test(line)) rules.push('pool-acquire-count')
     const shortest = shortestDurationMillis(line, lines[index - 1] ?? '')
     if (shortest !== null && shortest < SHORT_TIMEOUT_MS) rules.push('short-timeout')
+    const poll = pollMillis(lines, index)
+    if (poll !== null && poll < SHORT_POLL_MS) rules.push('short-poll')
     if (rules.length === 0 || allowed(lines, index)) return
     for (const rule of rules) found.push({ rule, line: index + 1, text: line.trim() })
   })

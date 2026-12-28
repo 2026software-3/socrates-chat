@@ -83,7 +83,7 @@ async fn process_next(state: &AppState, retry_delay: Duration) -> Result<bool, s
              LIMIT 1 FOR UPDATE OF t SKIP LOCKED
          )
          UPDATE summary_translations t
-         SET attempt_token = $1, available_at = clock_timestamp() + make_interval(secs => $2)
+         SET attempt_token = $1, started_at = clock_timestamp(), available_at = clock_timestamp() + make_interval(secs => $2)
          FROM next_job j
          WHERE t.conversation_id = j.conversation_id AND t.language = j.language
          RETURNING j.conversation_id, j.source_language, j.language, j.stance, j.reasons",
@@ -111,6 +111,7 @@ async fn process_next(state: &AppState, retry_delay: Duration) -> Result<bool, s
         });
         let updated = sqlx::query(
             "UPDATE summary_translations SET stance = $3, reasons = $4, attempt_token = NULL,
+                    completed_at = CASE WHEN $3 IS NOT NULL THEN clock_timestamp() END,
                     available_at = clock_timestamp() + make_interval(secs => $5)
              WHERE conversation_id = $1 AND language = $2 AND attempt_token = $6 AND stance IS NULL",
         )

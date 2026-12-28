@@ -1,3 +1,4 @@
+import type { useT } from '@/i18n'
 import type { Book, BookWork } from './types'
 
 export function normalizeBookLanguage(language: string | null | undefined): string | null {
@@ -25,4 +26,9 @@ export function filterWorks(works: BookWork[], query: string, language: string, 
   return works.filter((work) => (language === 'all' || work.editions.some((edition) => bookLanguage(edition.language) === language)) &&
     [work.title, ...work.editions.flatMap((edition) => [edition.title, edition.authors ?? ''])].join(' ').toLocaleLowerCase().includes(search))
     .sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title) : ((Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0)) * (sort === 'oldest' ? -1 : 1) || a.title.localeCompare(b.title))
+}
+
+export function languageLabel(t: ReturnType<typeof useT>, code: string) {
+  if (code === 'missing') return t('books.languageMissing')
+  return code === 'zh' || code === 'en' || code === 'es' || code === 'other' ? t(`books.language.${code}`) : code
 }

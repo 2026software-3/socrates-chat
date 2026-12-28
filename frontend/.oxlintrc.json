@@ -17,6 +17,47 @@
   "overrides": [
     {
       "files": [
+        "src/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "frontend/button-type": "error",
+        "frontend/native-file-input": "error",
+        "frontend/no-inner-html": "error",
+        "frontend/copied-after-write": "error",
+        "frontend/greek-decoration": "error"
+      }
+    },
+    {
+      "files": [
+        "src/**/*.test.{ts,tsx}",
+        "src/components/ui/**"
+      ],
+      "rules": {
+        "frontend/button-type": "off",
+        "frontend/native-file-input": "off",
+        "frontend/no-inner-html": "off",
+        "frontend/copied-after-write": "off",
+        "frontend/greek-decoration": "off"
+      }
+    },
+    {
+      "files": [
+        "tests/e2e/**/*.ts"
+      ],
+      "rules": {
+        "frontend/screenshot-helper": "error"
+      }
+    },
+    {
+      "files": [
+        "tests/e2e/fixtures.ts"
+      ],
+      "rules": {
+        "frontend/screenshot-helper": "off"
+      }
+    },
+    {
+      "files": [
         "src/{app,features,components/vedute,components/ui,lib}/**/*.{ts,tsx}"
       ],
       "rules": {

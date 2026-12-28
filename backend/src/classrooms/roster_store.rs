@@ -28,7 +28,7 @@ pub async fn find_import_account(
     conn: &mut PgConnection,
     student_number: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    sqlx::query_scalar("SELECT id FROM users WHERE student_id = $1 FOR UPDATE")
+    sqlx::query_scalar("SELECT id FROM users WHERE student_id = $1 FOR NO KEY UPDATE")
         .bind(student_number)
         .fetch_optional(conn)
         .await

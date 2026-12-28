@@ -72,7 +72,7 @@ impl ApiError {
     }
 
     pub const fn invalid_title() -> Self {
-        Self::bad_request("invalid_title", "標題不可為空")
+        Self::bad_request("invalid_title", "標題不可為空，且最多 100 個字元")
     }
 
     pub const fn invalid_cursor() -> Self {
@@ -109,6 +109,13 @@ pub fn db_error_class(e: &sqlx::Error) -> String {
     e.as_database_error()
         .and_then(|d| d.code().map(|c| c.to_string()))
         .unwrap_or_else(|| "non-database".to_string())
+}
+
+/// 收尾時的資料庫寫入：失敗只記錄錯誤類別與正在做的事，呼叫端照常結束。
+pub fn log_db_failure<T>(result: Result<T, sqlx::Error>, operation: &'static str) {
+    if let Err(e) = result {
+        tracing::error!(class = %db_error_class(&e), operation, "database write failed");
+    }
 }
 
 /// PostgreSQL 拒收文字內容時的 SQLSTATE：text 是 22021（character_not_in_repertoire），

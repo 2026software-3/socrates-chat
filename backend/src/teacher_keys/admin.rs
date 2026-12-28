@@ -112,7 +112,7 @@ pub(crate) async fn delete_key(
     let key = crate::teacher_keys::store::delete_any(&mut *tx, id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let owner_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+    let owner_email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
         .bind(key.owner_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -120,7 +120,11 @@ pub(crate) async fn delete_key(
     // 稽核只記操作者與受影響的教師帳號；不記 key 內容、遮蔽識別或用量
     audit::record(
         &mut tx,
-        AuditEntry::new(cu.user.id, AuditAction::TeacherKeyDeleted, &owner_email),
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::TeacherKeyDeleted,
+            owner_email.as_deref().unwrap_or(&key.owner_id.to_string()),
+        ),
     )
     .await?;
     tx.commit().await?;

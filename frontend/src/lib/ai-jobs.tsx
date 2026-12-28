@@ -5,7 +5,16 @@ const AiJobsContext = createContext<PollStore | null>(null)
 
 export function AiJobsProvider({ userKey, children }: { userKey?: string; children: ReactNode }) {
   const [store] = useState(() => new PollStore())
-  useEffect(() => () => store.dispose(), [store, userKey])
+  useEffect(() => {
+    const resume = () => store.resumeInterrupted()
+    window.addEventListener('online', resume)
+    window.addEventListener('focus', resume)
+    return () => {
+      window.removeEventListener('online', resume)
+      window.removeEventListener('focus', resume)
+      store.dispose()
+    }
+  }, [store, userKey])
   return <AiJobsContext.Provider value={store}>{children}</AiJobsContext.Provider>
 }
 

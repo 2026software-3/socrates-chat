@@ -4,7 +4,7 @@ export const STUDENT_SHOP_SCENARIO = 'socrates:e2e-student-shop'
 const PURCHASED = 'socrates:e2e-shop-purchased'
 const REPRICED = 'socrates:e2e-shop-repriced'
 const SAVED = 'socrates:e2e-outfits'
-type Outfit = { number: number; clothes: string | null; shoes: string | null; accessory: string | null; hat: string | null }
+type Outfit = { number: number; active: boolean; clothes: string | null; shoes: string | null; accessory: string | null; hat: string | null }
 type Row = [category: string, id: string, zh: string, en: string, es: string]
 const ROWS: Row[] = [
   ['clothes', 'robe_classic', '古典長袍', 'Classical robe', 'Túnica clásica'],
@@ -35,9 +35,9 @@ function outfits(): Outfit[] {
   const saved = sessionStorage.getItem(SAVED)
   if (saved) return JSON.parse(saved) as Outfit[]
   return [
-    { number: 1, clothes: 'robe_classic', shoes: 'sandals', accessory: 'round', hat: 'olive_wreath' },
-    { number: 2, clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null },
-    { number: 3, clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null },
+    { number: 1, active: true, clothes: 'robe_classic', shoes: 'sandals', accessory: 'round', hat: 'olive_wreath' },
+    { number: 2, active: false, clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null },
+    { number: 3, active: false, clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null },
   ]
 }
 
@@ -56,9 +56,19 @@ export const studentShopHandlers = [
     if (current === 'save-error') {
       return HttpResponse.json({ error: { code: 'internal', request_id: 'e2e-outfit-save' } }, { status: 500 })
     }
-    const outfit = { number: Number(params.number), ...await request.json() as Omit<Outfit, 'number'> }
-    sessionStorage.setItem(SAVED, JSON.stringify(outfits().map((other) => other.number === outfit.number ? outfit : other)))
+    const number = Number(params.number)
+    const outfit = { number, active: true, ...await request.json() as Omit<Outfit, 'number' | 'active'> }
+    sessionStorage.setItem(SAVED, JSON.stringify(outfits().map((other) => other.number === number ? outfit : { ...other, active: false })))
     return HttpResponse.json(outfit)
+  }),
+  http.put('/api/outfits/:number/active', ({ params }) => {
+    const current = scenario()
+    if (!current) return
+    if (current === 'save-error') {
+      return HttpResponse.json({ error: { code: 'internal', request_id: 'e2e-outfit-active' } }, { status: 500 })
+    }
+    sessionStorage.setItem(SAVED, JSON.stringify(outfits().map((other) => ({ ...other, active: other.number === Number(params.number) }))))
+    return new HttpResponse(null, { status: 204 })
   }),
   http.get('/api/parts', () => {
     const current = scenario()
