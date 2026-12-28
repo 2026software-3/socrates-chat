@@ -488,7 +488,7 @@ Unless LEDGER_DELAYED, interpret short replies against the preceding question. A
 {}"#,
         language_name(language),
         json!({"title":title}),
-        reply_shape::REASON_THROUGH_CASE,
+        reply_shape::CHECK_THE_THOUGHT,
         reply_shape::REPLY_SHAPE,
         recording,
         output_format_with(&without_server_fields(output_example(language)))
