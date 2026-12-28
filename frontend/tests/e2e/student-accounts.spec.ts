@@ -7,7 +7,7 @@ import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtur
 
 const list = (page: Page) => page.getByRole('list', { name: '學生帳號管理' })
 const more = (page: Page, name = ACCOUNT_NAME) => page.getByRole('button', { name: `${name}的更多操作` })
-const search = (page: Page) => page.getByRole('searchbox', { name: '搜尋電子郵件或姓名' })
+const search = (page: Page) => page.getByRole('searchbox', { name: '搜尋姓名、學號或電子郵件' })
 const picker = (page: Page) => page.getByRole('combobox', { name: '教室' })
 const rosterPath = (id: string) => `/api/classrooms/${id}/students`
 const alertDialog = (page: Page) => page.getByRole('alertdialog')
