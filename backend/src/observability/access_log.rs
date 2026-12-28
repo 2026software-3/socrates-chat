@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use axum::{extract::MatchedPath, http::Method};
 use tracing::Span;
@@ -70,6 +73,29 @@ impl RequestLogEntry {
 /// 失敗的探測仍照常記錄，方便排查。
 pub(crate) fn is_quiet_probe(route: &str, status: u16) -> bool {
     route == "/ready" && (200..300).contains(&status)
+}
+
+/// 統一一般回應與 SSE 串流結束時的 4 步收尾：統計、追蹤錨點、Prometheus 指標與 access log。
+pub(crate) fn finish_request(
+    state: &AppState,
+    span: &Span,
+    entry: &RequestLogEntry,
+    anchor: Option<&AsyncTraceAnchor>,
+    elapsed: Duration,
+    extra_trace_failure: bool,
+) {
+    state.request_stats.record(entry.status, entry.duration_ms);
+    if let Some(anchor) = anchor {
+        trace_spans::finish_with_anchor(state, anchor, entry.status, elapsed, extra_trace_failure);
+    }
+    state.metrics.record_http_request(
+        entry.method.as_str(),
+        entry.route.as_str(),
+        entry.status,
+        elapsed,
+        entry.error_code_str(),
+    );
+    record(span, entry);
 }
 
 pub(crate) fn record(span: &Span, entry: &RequestLogEntry) {
@@ -223,26 +249,14 @@ impl Drop for StreamLog {
         entry.duration_ms = elapsed.as_millis() as u64;
         entry.error_code = None;
         entry.dynamic_error_code = self.outcome.error_code().map(str::to_string);
-        self.state
-            .request_stats
-            .record(entry.status, entry.duration_ms);
-        if let Some(anchor) = &self.anchor {
-            trace_spans::finish_with_anchor(
-                &self.state,
-                anchor,
-                entry.status,
-                elapsed,
-                entry.error_code_str().is_some(),
-            );
-        }
-        self.state.metrics.record_http_request(
-            entry.method.as_str(),
-            entry.route.as_str(),
-            entry.status,
+        finish_request(
+            &self.state,
+            &self.span,
+            &entry,
+            self.anchor.as_deref(),
             elapsed,
-            entry.error_code_str(),
+            entry.error_code_str().is_some(),
         );
-        record(&self.span, &entry);
     }
 }
 
@@ -329,34 +343,10 @@ impl Drop for RequestGuard<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::{io, sync::Mutex};
-
     use serde_json::Value;
-    use tracing_subscriber::fmt::MakeWriter;
 
     use super::*;
-
-    #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-
-    struct Sink(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Sink {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> MakeWriter<'a> for Captured {
-        type Writer = Sink;
-        fn make_writer(&'a self) -> Sink {
-            Sink(self.0.clone())
-        }
-    }
+    use crate::observability::logging::Captured;
 
     #[test]
     fn stream_outcome_reads_the_error_code_across_chunk_boundaries() {
@@ -430,7 +420,7 @@ mod tests {
             );
         }
 
-        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let out = captured.text();
         let lines: Vec<Value> = out
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
@@ -498,7 +488,7 @@ mod tests {
         }));
         assert!(panicked.is_err());
 
-        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let out = captured.text();
         assert!(!out.contains("SECRET-GUARD-PANIC-PAYLOAD"));
         let lines: Vec<Value> = out
             .lines()

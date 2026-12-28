@@ -18,10 +18,10 @@ use std::{
 use axum::{
     Json, Router,
     extract::{Query, State, rejection::QueryRejection},
-    http::{HeaderValue, StatusCode, header},
+    http::StatusCode,
     routing::get,
 };
-use chrono::{DateTime, DurationRound, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool};
@@ -37,7 +37,7 @@ use crate::{
     auth::RequireAdmin,
     error::{ApiError, ErrorBody},
     mutex::lock,
-    observability::diagnostics::Period,
+    observability::{diagnostics::Period, timed_db, zero_fill_buckets},
 };
 
 const APP_TARGET_PREFIX: &str = "socrates_chat_backend";
@@ -195,16 +195,15 @@ impl ErrorFingerprints {
         let taken = std::mem::take(&mut *lock(&self.pending));
         let mut failed = Vec::new();
         for ((key, hour), entry) in taken {
-            match tokio::time::timeout(FLUSH_TIMEOUT, write(pool, &key, hour, &entry)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    tracing::warn!(class = %crate::error::db_error_class(&error), "error fingerprint write failed");
-                    failed.push(((key, hour), entry));
-                }
-                Err(_) => {
-                    tracing::warn!(class = "timeout", "error fingerprint write failed");
-                    failed.push(((key, hour), entry));
-                }
+            if timed_db(
+                FLUSH_TIMEOUT,
+                "error fingerprint write",
+                write(pool, &key, hour, &entry),
+            )
+            .await
+            .is_none()
+            {
+                failed.push(((key, hour), entry));
             }
         }
         let all_ok = failed.is_empty();
@@ -352,16 +351,7 @@ pub(crate) async fn purge_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/admin/error-fingerprints", get(list))
-        .route_layer(axum::middleware::map_response(
-            |mut response: axum::response::Response| async move {
-                response
-                    .headers_mut()
-                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-                response
-            },
-        ))
+    Router::new().route("/api/admin/error-fingerprints", get(list))
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
@@ -445,37 +435,17 @@ fn zero_fill_trend(
     now: DateTime<Utc>,
     daily: bool,
 ) -> Vec<ErrorFingerprintPoint> {
-    let trunc = |dt: DateTime<Utc>| -> DateTime<Utc> {
-        if daily {
-            dt.date_naive()
-                .and_hms_opt(0, 0, 0)
-                .map_or(dt, |naive| naive.and_utc())
-        } else {
-            dt.duration_trunc(TimeDelta::hours(1)).unwrap_or(dt)
-        }
-    };
-    let step = if daily {
-        TimeDelta::days(1)
-    } else {
-        TimeDelta::hours(1)
-    };
-    let start = trunc(from.duration_trunc(TimeDelta::hours(1)).unwrap_or(from));
-    let end = trunc(now);
-    let counts: HashMap<i64, i64> = sparse
-        .iter()
-        .map(|row| (trunc(row.bucket).timestamp(), row.count))
-        .collect();
-    let mut out = Vec::new();
-    let mut cursor = start;
-    while cursor <= end {
-        let ts = cursor.timestamp();
-        out.push(ErrorFingerprintPoint {
-            bucket: cursor,
-            count: counts.get(&ts).copied().unwrap_or(0),
-        });
-        cursor += step;
-    }
-    out
+    zero_fill_buckets(
+        sparse.iter().map(|row| ErrorFingerprintPoint {
+            bucket: row.bucket,
+            count: row.count,
+        }),
+        from,
+        now,
+        daily,
+        |point| point.bucket,
+        |bucket| ErrorFingerprintPoint { bucket, count: 0 },
+    )
 }
 
 #[utoipa::path(get, path = "/api/admin/error-fingerprints", tag = "admin",
@@ -546,17 +516,9 @@ pub(crate) async fn list(
         }
         Ok::<_, sqlx::Error>(items)
     };
-    let items = match tokio::time::timeout(crate::READY_DB_TIMEOUT, load).await {
-        Ok(Ok(items)) => items,
-        Ok(Err(error)) => {
-            tracing::warn!(class = %crate::error::db_error_class(&error), "error fingerprint read failed");
-            return Err(unavailable());
-        }
-        Err(_) => {
-            tracing::warn!(class = "timeout", "error fingerprint read failed");
-            return Err(unavailable());
-        }
-    };
+    let items = timed_db(crate::READY_DB_TIMEOUT, "error fingerprint read", load)
+        .await
+        .ok_or_else(unavailable)?;
     Ok(Json(ErrorFingerprintList {
         period,
         bucket,
@@ -566,8 +528,10 @@ pub(crate) async fn list(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use chrono::TimeDelta;
     use tracing_subscriber::layer::SubscriberExt;
+
+    use super::*;
 
     fn with_layer<T>(fingerprints: &Arc<ErrorFingerprints>, run: impl FnOnce() -> T) -> T {
         // 在單元測試安裝無輸出的全域訂閱者，避免 callsite 的 interest 被快取成 never（見 logging.rs）。
