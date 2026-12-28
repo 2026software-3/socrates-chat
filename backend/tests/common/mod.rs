@@ -102,6 +102,7 @@ pub fn test_config() -> Config {
         exploration_strategy_ab: None,
         exploration_active_classrooms: Vec::new(),
         exploration_dynamic_all: false,
+        exploration_ledger_model: None,
         database_url: String::new(),
         app_base_url: APP_URL.to_string(),
         google_client_id: "test-client".to_string(),

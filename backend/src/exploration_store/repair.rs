@@ -645,7 +645,7 @@ fn parse(text: &str) -> Option<Value> {
 async fn generate(state: &AppState, job: &Work, c: &Context) -> Option<Value> {
     let activity = AiActivity::new("exploration_repair", Some(job.owner), job.classroom_id);
     let route = match state
-        .ai_for_conversation(job.classroom_id, Some(job.conversation_id))
+        .ai_for_ledger(job.classroom_id, job.conversation_id)
         .await
     {
         Ok(route) => route,
