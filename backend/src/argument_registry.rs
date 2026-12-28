@@ -329,8 +329,14 @@ impl Registry {
                     .parameters
                     .ambiguous_limit
                     .is_some_and(|limit| ambiguous_streak >= limit));
+        // 沒有事件可能是帳本漏記，也可能是學生看不懂或抱怨：模型沒說「沒有新內容」就當成不知道
+        let unexplained = self.parameters.guidance
+            && events.progress == Progress::NoProgress
+            && b.student_added != Some(StudentAdded::NothingNew);
+        let forced_stagnation = forced_stagnation && !unexplained;
         let progress_observed = forced_stagnation
-            || ((!progress_mismatch || events.progress != Progress::NoProgress)
+            || (!unexplained
+                && (!progress_mismatch || events.progress != Progress::NoProgress)
                 && (self.strategy.is_none()
                     || events.progress != Progress::NoProgress
                     || b.strategy.as_ref().is_some_and(|a| {

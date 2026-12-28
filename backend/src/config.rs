@@ -36,6 +36,9 @@ pub struct Config {
     /// `EXPLORATION_DYNAMIC_ALL=true`：所有新對話（含個人練習）都走動態維度模式，不限教室。
     /// release build 與公開網址都能用；與 shadow 不能同時開。
     pub exploration_dynamic_all: bool,
+    /// 帳本背景重記用的模型（`EXPLORATION_LEDGER_MODEL`），與教室的主模型同一家供應商、同一把 key。
+    /// `None` 表示和回覆用同一個模型。回覆時順便記的帳本屬於同一次呼叫，不受影響。
+    pub exploration_ledger_model: Option<String>,
     pub database_url: String,
     /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`。
     /// 登入完成後導回此處，也是 CSRF `Origin` 檢查的比對對象。
@@ -560,6 +563,7 @@ impl Config {
             exploration_strategy_ab: exploration.strategy_ab,
             exploration_active_classrooms: exploration.active_classrooms,
             exploration_dynamic_all: exploration.dynamic_all,
+            exploration_ledger_model: exploration.ledger_model,
             database_url: required("DATABASE_URL")?,
             app_base_url,
             google_client_id: required("GOOGLE_CLIENT_ID")?,
