@@ -538,7 +538,6 @@ async fn backfill_translations(
     {
         return Ok(false);
     }
-    // 原文欄位就是自己，不需要翻譯
     current
         .dimensions_pending_languages
         .retain(|lang| lang != source);

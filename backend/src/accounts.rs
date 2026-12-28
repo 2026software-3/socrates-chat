@@ -301,7 +301,7 @@ pub(crate) async fn set_status(
     let reason = clean_reason(body.reason);
     let mut tx = state.pool.begin().await?;
     // 以相同順序鎖住管理者，避免並行操作把最後兩位管理者同時停用。
-    // 用 NO KEY：其他交易鎖住目標帳號後，寫稽核時外鍵要對管理者取 KEY SHARE，FOR UPDATE 會與它互鎖。
+    // 用 NO KEY：其他交易鎖住目標帳號後，寫稽核時外鍵要對管理者取 KEY SHARE。
     sqlx::query("SELECT id FROM users WHERE is_admin ORDER BY id FOR NO KEY UPDATE")
         .fetch_all(&mut *tx)
         .await?;

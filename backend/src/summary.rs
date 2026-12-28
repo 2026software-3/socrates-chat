@@ -367,7 +367,7 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
                 crate::radar::spawn_claimed(state.clone(), id, claimed);
             }
             // 主張分組以活動內的題目為單位（S-04.7）：個人練習沒有活動，不分組。盡力而為，失敗不影響總結。
-            // 動態維度對話與舊對話用同一份總結提示與 `claim` 欄位，要和同活動的舊對話分進同一組群，所以不排除。
+            // 動態維度對話與舊對話用同一份總結提示與 `claim` 欄位，要和同活動的舊對話分進同一組群。
             if let (Some(claim), Some(activity)) = (s.claim.as_deref(), activity_id) {
                 crate::summary::claims::assign_group(state, id, activity, &title, claim).await;
             }
@@ -418,7 +418,7 @@ pub struct SummaryView {
     /// 學生最終主張的一句短句（暫定）
     pub claim: Option<String>,
     /// 思考軌跡的起點：學生最初的想法（AI 改寫）。舊總結、AI 沒給或對話太短時為 null。
-    /// 維持對話語言、不翻譯（翻譯請求不得帶對話原文，S-12.1），`translation` 不含此欄
+    /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄
     pub starting_point: Option<String>,
     /// 思考軌跡的關鍵追問：這場對話裡蘇格拉底真的問過的一句，對話原句。為 null 的情況同 `starting_point`。
     /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄
@@ -597,7 +597,7 @@ pub struct SummaryTranslation {
 ///
 /// 翻譯是背景工作（S-20）：同語言與已保存的譯文立即回 200；否則登記工作回 202，翻譯與保存在背景完成，
 /// 切頁不會中斷。完成後再呼叫一次同一個端點，就會以 200 拿到保存的譯文。
-/// 已有進行中的同一翻譯時回 202 與那一筆工作（此端點的 200 是譯文，所以不用 200）。
+/// 已有進行中的同一翻譯時回 202 與那一筆工作。
 #[utoipa::path(
     post,
     path = "/api/summaries/{id}/translation",

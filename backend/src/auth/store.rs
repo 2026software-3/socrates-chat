@@ -32,8 +32,7 @@ macro_rules! google_display_name_sql {
 }
 
 pub const SESSION_IDLE_TTL: Duration = Duration::days(7);
-/// `last_seen_at` 距上次寫入未滿這段時間時不再寫入（S-08.2）：每個已登入的請求都會查 session，
-/// 不必每次都多一筆寫入。閒置期限因此最多提早這麼久到期。
+/// `last_seen_at` 距上次寫入未滿這段時間時不再寫入（S-08.2）。閒置期限因此最多提早這麼久到期。
 pub const SESSION_TOUCH_INTERVAL: Duration = Duration::minutes(1);
 pub const SESSION_ABSOLUTE_TTL: Duration = Duration::days(30);
 pub const LOGIN_STATE_TTL: Duration = Duration::minutes(10);
@@ -214,7 +213,6 @@ pub async fn initialize_language(
     match set {
         Some(language) => Ok(language),
         // 兩個首次登入同時進來，另一個先寫入了：重新讀已提交的值。
-        // （單一語句的 CTE 做不到：同一語句內的 SELECT 讀的是語句開始時的快照，會回傳舊值。）
         None => {
             sqlx::query_scalar("SELECT language FROM users WHERE id = $1")
                 .bind(user_id)
@@ -602,7 +600,7 @@ async fn bump_failures(
 }
 
 /// 成功登入：清掉這個（登入帳號輸入, 來源 IP）的計數與這個登入帳號輸入的跨 IP 總量；別的 IP
-/// （可能是攻擊者）各自的計數不動。
+/// 各自的計數不動。
 pub async fn clear_login_failures_for(
     conn: impl sqlx::PgExecutor<'_>,
     account: &str,
@@ -644,9 +642,7 @@ pub async fn clear_login_failures_of_user(
 
 /// 更改密碼時「目前密碼錯誤」的限流鍵：以使用者為單位（S-18），與登入共用 `login_failures`。
 ///
-/// 登入的鍵是「正規化後的帳號輸入」的雜湊，而帳號輸入由未驗證的人控制，所以這裡**不能**用
-/// `login_key`：否則有人送出 `change-password:<使用者 ID>` 當帳號，就會落在同一列，不登入也能把對方
-/// 的更改密碼鎖住。這裡的原文含小寫字母卻沒有 `@`，而正規化後的登入輸入不含 `@` 時一定全大寫、
+/// 這裡的原文含小寫字母卻沒有 `@`，而正規化後的登入輸入不含 `@` 時一定全大寫、
 /// 含 `@` 時一定有 `@`，兩者的雜湊原文不可能相同。
 fn change_password_key(user_id: Uuid) -> String {
     use sha2::{Digest, Sha256};
@@ -661,7 +657,7 @@ fn change_password_key(user_id: Uuid) -> String {
 /// 成功更改或管理者重設密碼時由 `clear_login_failures_of_user` 清掉，所以只有輸錯才會累積。
 ///
 /// 檢查與累計在同一個交易內，並以使用者為單位的 advisory lock 序列化：並行送出的猜測沒辦法
-/// 在鎖定生效前一起通過檢查，之後才各自驗證（先檢查、驗證完才記失敗會有這個競態）。
+/// 在鎖定生效前一起通過檢查，之後才各自驗證。
 pub async fn try_charge_change_password_attempt(
     pool: &PgPool,
     user_id: Uuid,

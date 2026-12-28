@@ -51,7 +51,6 @@ export async function expectNoA11yViolations(page: Page, { exclude = [] }: { exc
 /**
  * 等字型載入後，強制 <select> 重新排版。
  * 網頁字型換上時，Chromium 不一定會重算 <select> 內文字的位置（差不到 1px），同一頁會隨機拍出兩種截圖。
- * 用 letter-spacing 而不是 display: none，避免動到焦點。
  */
 async function settleSelectText(page: Page) {
   await page.evaluate(async () => {

@@ -144,8 +144,7 @@ pub fn init_from_env() -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// 安裝 panic hook：只記原始碼位置（檔案、行號、欄號）與執行緒名稱，**不記 panic 訊息內容**，
-/// 避免意外把敏感字串寫入日誌。重複呼叫不會疊加多層 hook。
+/// 安裝 panic hook：只記原始碼位置（檔案、行號、欄號）與執行緒名稱，**不記 panic 訊息內容**。重複呼叫不會疊加多層 hook。
 pub fn install_panic_hook() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {

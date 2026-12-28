@@ -409,7 +409,6 @@ async fn translate(state: &AppState, language: &str, text: &str) -> Option<Strin
 }
 
 /// 同時翻譯 en 與 es；不需要的語言傳 `false`，回傳 `None`。
-/// 依序翻譯會讓兩次 AI 逾時相加，撞上請求的時間上限（#528）。
 async fn translate_pair(
     state: &AppState,
     text: &str,
@@ -831,7 +830,7 @@ pub(crate) async fn update(
     }
 
     // 翻譯可能等很久，期間其他管理者可能改過這則公告：只寫這次請求真正要改的欄位，
-    // 其餘欄位保留資料庫當下的值，不用一開始讀到的舊快照整列寫回（#527）。
+    // 其餘欄位保留資料庫當下的值（#527）。
     // 起訖時間以合併後的結果再檢查一次，衝突時不寫入。
     let mut tx = state.pool.begin().await?;
     let view: Option<AnnouncementView> = sqlx::query_as(concat!(

@@ -18,7 +18,6 @@ cp Cargo.lock fuzz/Cargo.lock
 host=$(rustc -vV | sed -n 's/^host: //p')
 cargo fuzz build --sanitizer none --target "$host"
 
-# 直接跑執行檔：cargo fuzz run 會替每個 crash 再執行一次 target，crash 多時很慢
 bin_dir=fuzz/target/$host/release
 
 export RUST_LOG=off

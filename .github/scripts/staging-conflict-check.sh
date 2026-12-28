@@ -2,7 +2,7 @@
 # Advisory check for PRs into main: would this PR add a conflict to the next main -> staging sync?
 # It trial-merges the PR's merge result (main + PR) into the staging branch with `git merge-tree`, which writes
 # nothing to the work tree or refs, and compares with main alone so conflicts that already exist are not blamed
-# on the PR. It never fails the job: staging carries its own feature stack, so some conflicts are expected.
+# on the PR. It never fails the job.
 #
 # Env: CANDIDATE (commit to check, default HEAD; for pull_request events this is the PR's merge commit, whose
 #        first parent is the base branch), BASE (default CANDIDATE^1),

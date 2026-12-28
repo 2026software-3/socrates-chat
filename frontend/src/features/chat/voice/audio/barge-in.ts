@@ -46,8 +46,7 @@ type Options = {
 type Run = { ctrl: AbortController; path: PlaybackPath; mic?: Microphone; capture?: FrameCapture; reconnected: boolean }
 
 /**
- * 這些失敗在同一次語音對話內重試也沒用：可能重複跳出權限詢問，
- * 或是每輪都白白佔用音訊工作階段。
+ * 這些失敗在同一次語音對話內不再重試。
  */
 const PERMANENT: readonly BargeInFailure[] = ['permission', 'unsupported', 'muted']
 
@@ -83,7 +82,6 @@ export function createBargeInMonitor({ onSpeech, onStatus, stages = [] }: Option
 
   const suspend = (c: AudioContext) => c.suspend().catch((e: unknown) => console.warn('[voice] audio context did not suspend:', e))
 
-  // 不看 `state`：前一次 suspend 可能還沒生效，呼叫順序才可靠
   const resume = (c: AudioContext) => c.resume().catch((e: unknown) => console.warn('[voice] audio context did not resume:', e))
 
   function abandon(r: Run, failure: BargeInFailure, cause?: unknown) {
