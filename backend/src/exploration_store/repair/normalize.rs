@@ -7,7 +7,7 @@
 //! `jobs.original_batch`; `debug.normalization` lists which rule touched which field.
 use super::patch::{fold_spans, folded};
 use crate::{
-    argument_registry::{Registry, key},
+    argument_registry::{Registry, key, supports_debt},
     dialogue_scoring::Progress,
     exploration_events::{EventType, SCHEMA_VERSION},
     exploration_references::LocalReferences,
@@ -48,8 +48,11 @@ pub(crate) fn normalize(raw: &Value, c: &Context, reply: &str) -> Normalized {
     );
     exact_evidence(&mut out, c);
     let merged = one_event_per_quote(&mut out);
+    answer_on_its_own_line(&mut out, &ledger);
     undelivered_question(&mut out, reply);
+    question_on_closed_debt(&mut out);
     source_events(&mut out, &ledger);
+    let merged = restated_answer(&mut out, &ledger) || merged;
     invalidated_events(&mut out, &ledger);
     if merged || out.value.get("progress_class").is_none() {
         out.value["progress_class"] = json!(supported_progress(&out.value, &ledger));
@@ -361,6 +364,118 @@ fn undelivered_question(out: &mut Normalized, reply: &str) {
     }
     out.value["next_question"] = Value::Null;
     out.note("question_not_delivered", "/next_question".into());
+}
+
+/// The student answered the pending question, but the answer was put on a new line that has no
+/// claim of its own. Such a line is never valid, and the debt it resolves names the right one.
+fn answer_on_its_own_line(out: &mut Normalized, ledger: &Registry) {
+    let b = &out.value;
+    let Some(debt) = ledger
+        .pending_question
+        .as_ref()
+        .and_then(|q| q.debt.as_ref())
+        .and_then(|id| {
+            ledger
+                .debts
+                .iter()
+                .find(|d| d.id == *id && d.status == "open")
+        })
+    else {
+        return;
+    };
+    let events = list(b, "events");
+    let resolves = list(b, "debt_operations")
+        .iter()
+        .any(|op| op["op"] == "RESOLVE" && op["debt"] == debt.id.as_str());
+    if !resolves || events.iter().any(|e| e["branch"] == debt.branch.as_str()) {
+        return;
+    }
+    let on = |line: &Value| {
+        events
+            .iter()
+            .filter(|e| e["branch"] == *line)
+            .collect::<Vec<_>>()
+    };
+    let mut lines = list(b, "branch_operations")
+        .iter()
+        .enumerate()
+        .filter(|(_, op)| {
+            op["op"] == "ADD"
+                && op["supersedes"].is_null()
+                && matches!(on(&op["reference"]).as_slice(), [e]
+                    if serde_json::from_value::<EventType>(e["kind"].clone())
+                        .is_ok_and(|kind| kind != EventType::CoreClaim && supports_debt(debt.kind, kind)))
+        })
+        .map(|(i, op)| (i, op["reference"].clone()));
+    let (Some((i, line)), None) = (lines.next(), lines.next()) else {
+        return;
+    };
+    let target = json!(debt.branch);
+    for group in ["events", "debt_operations"] {
+        for item in objects(&mut out.value, group) {
+            if item["branch"] == line {
+                item["branch"] = target.clone();
+            }
+        }
+    }
+    if let Some(slot) = out.value.pointer_mut("/next_question/branch")
+        && *slot == line
+    {
+        *slot = target;
+    }
+    if let Some(ops) = out.value["branch_operations"].as_array_mut() {
+        ops.remove(i);
+    }
+    out.note(
+        "answer_moved_to_debt_line",
+        format!("/branch_operations/{i}"),
+    );
+}
+
+/// The next question cannot wait on a debt that this same turn closes. The question itself and
+/// its line stay.
+fn question_on_closed_debt(out: &mut Normalized) {
+    let debt = &out.value["next_question"]["debt"];
+    if debt.is_string()
+        && list(&out.value, "debt_operations")
+            .iter()
+            .any(|op| op["op"] != "OPEN" && op["debt"] == *debt)
+    {
+        out.value["next_question"]["debt"] = Value::Null;
+        out.note("question_debt_closed", "/next_question/debt".into());
+    }
+}
+
+/// With no pending question there is nothing to answer. If the ledger already holds the same
+/// fact, the event adds nothing and only its kind is wrong. A new fact is left to validation.
+fn restated_answer(out: &mut Normalized, ledger: &Registry) -> bool {
+    if ledger.pending_question.is_some() {
+        return false;
+    }
+    let mut removed = false;
+    let mut original = 0;
+    let mut i = 0;
+    while let Some(event) = list(&out.value, "events").get(i) {
+        let answers =
+            event["kind"] == "COUNTEREXAMPLE_ANSWERED" || event["kind"] == "BOUNDARY_CONFIRMED";
+        let known = stored_reference(&out.value, ledger, i)
+            .is_some_and(|reference| !reference.starts_with("event:"));
+        if answers && known {
+            if let Some(events) = out.value["events"].as_array_mut() {
+                events.remove(i);
+            }
+            shift_references(&mut out.value, "event:", i);
+            out.note(
+                "restated_answer_without_question",
+                format!("/events/{original}"),
+            );
+            removed = true;
+        } else {
+            i += 1;
+        }
+        original += 1;
+    }
+    removed
 }
 
 fn is_critical(op: &Value) -> bool {
@@ -780,6 +895,84 @@ mod tests {
         );
         let r = validate(&c, &n.value, "好。").unwrap();
         assert_eq!(r.events.iter().filter(|e| e.active).count(), 1);
+    }
+
+    /// The pending question waits on D1 (PREMISE_UNCONFIRMED), opened on B1.
+    fn asked_about_a_premise(answer: &str) -> Context {
+        let mut c = context("會檢舉");
+        let mut b = claim("會檢舉");
+        b["debt_operations"] = json!([open("event:0")]);
+        b["debt_operations"][0]["kind"] = json!("PREMISE_UNCONFIRMED");
+        b["next_question"] = json!({"text":"看結果還是看規則？","branch":"NEW1","debt":"debt:0",
+            "opens_topic":false,"pending_label":null});
+        c.registry = validate(&c, &b, "看結果還是看規則？").unwrap();
+        c.student_id = Uuid::new_v4();
+        c.student_text = answer.into();
+        c
+    }
+
+    #[test]
+    fn short_answer_on_a_new_line_returns_to_the_line_of_its_question() {
+        let c = asked_about_a_premise("看規則");
+        let mut b = claim("看規則");
+        b["events"][0]["kind"] = json!("PREMISE_CLARIFIED");
+        b["events"][0]["proposition"] = json!("看規則");
+        b["branch_operations"][0]["proposition"] = json!("看規則");
+        b["progress_class"] = json!("IMPORTANT_CLARIFICATION");
+        b["debt_operations"] = json!([{"op":"RESOLVE","debt":"D1","evidence":"看規則"}]);
+        b["next_question"] = json!({"text":"規則錯了呢？","branch":"NEW1","debt":"D1",
+            "opens_topic":false,"pending_label":null});
+        assert_eq!(
+            validate(&c, &b, "規則錯了呢？").unwrap_err(),
+            "unsupported_debt_resolution"
+        );
+        let n = normalize(&b, &c, "規則錯了呢？");
+        assert_eq!(
+            rules(&n),
+            ["answer_moved_to_debt_line", "question_debt_closed"]
+        );
+        let r = validate(&c, &n.value, "規則錯了呢？").unwrap();
+        assert_eq!((r.branches.len(), r.events.len()), (1, 2));
+        assert_eq!(r.debts[0].status, "resolved");
+        let q = r.pending_question.unwrap();
+        assert_eq!(q.branch.as_deref(), Some(r.branches[0].id.as_str()));
+        // A line with a claim of its own is a new position, and stays where it is.
+        b["events"][0]["kind"] = json!("CORE_CLAIM");
+        assert!(!rules(&normalize(&b, &c, "規則錯了呢？")).contains(&"answer_moved_to_debt_line"));
+        // An event that cannot answer this kind of debt is not moved either.
+        b["events"][0]["kind"] = json!("NEW_REASON");
+        assert!(!rules(&normalize(&b, &c, "規則錯了呢？")).contains(&"answer_moved_to_debt_line"));
+    }
+
+    #[test]
+    fn agreeing_without_a_question_adds_nothing_but_keeps_the_next_question() {
+        let mut c = second_turn("為什麼？", "對");
+        c.registry.pending_question = None;
+        let mut b = reason("對");
+        b["events"][0]["kind"] = json!("BOUNDARY_CONFIRMED");
+        b["events"][0]["proposition"] = json!("會檢舉");
+        b["progress_class"] = json!("IMPORTANT_CLARIFICATION");
+        b["debt_operations"] = json!([open("event:0")]);
+        b["debt_operations"][0]["branch"] = json!("B1");
+        b["debt_operations"][0]["evidence"] = json!("對");
+        b["next_question"] = json!({"text":"朋友呢？","branch":"B1","debt":"debt:0",
+            "opens_topic":false,"pending_label":null});
+        assert_eq!(
+            validate(&c, &b, "朋友呢？").unwrap_err(),
+            "unasked_question"
+        );
+        let n = normalize(&b, &c, "朋友呢？");
+        assert_eq!(n.value["progress_class"], "NO_PROGRESS");
+        let r = validate(&c, &n.value, "朋友呢？").unwrap();
+        assert_eq!((r.events.len(), r.debts.len()), (1, 1));
+        assert_eq!(r.pending_question.unwrap().text, "朋友呢？");
+        // A fact the ledger does not hold must not disappear silently.
+        b["events"][0]["proposition"] = json!("看情況");
+        let n = normalize(&b, &c, "朋友呢？");
+        assert_eq!(
+            validate(&c, &n.value, "朋友呢？").unwrap_err(),
+            "unasked_question"
+        );
     }
 
     #[test]

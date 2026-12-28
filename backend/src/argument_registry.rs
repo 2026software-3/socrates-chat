@@ -166,7 +166,7 @@ pub(crate) fn id(student: Uuid, kind: &str, index: usize) -> String {
     Uuid::from_bytes(bytes).to_string()
 }
 
-fn supports_debt(debt: DebtType, event: EventType) -> bool {
+pub(crate) fn supports_debt(debt: DebtType, event: EventType) -> bool {
     match debt {
         DebtType::NewTopicUnclarified => {
             matches!(event, EventType::CoreClaim | EventType::NewReason)
