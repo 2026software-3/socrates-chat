@@ -306,6 +306,7 @@ jobs:
       - run: .github/scripts/staging-conflict-check.test.sh
       - run: .github/scripts/staging-promote.test.sh
       - run: .github/scripts/staging-bot-mention.test.sh
+      - run: .github/scripts/staging-supersede.test.sh
       - run: .github/scripts/image-reuse.test.sh
       - run: .github/scripts/create-release.test.sh
       - run: .github/scripts/commitlint-config.test.sh
