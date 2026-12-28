@@ -15,6 +15,8 @@ export type Branch = Pick<Limb, 'outline' | 'grain'> & {
   tone: 'plain' | 'faint' | 'focus'
 }
 export type Scene = {
+  /** 這份位置是為哪個想法算的。 */
+  focus: string
   width: number
   height: number
   /** 畫圖的原點（目前主張的下緣中央）在畫布上的位置。 */
@@ -261,6 +263,7 @@ export function buildScene({ tree, focus, plan, heights, view }: {
   const clamp = (value: number, max: number) => Math.min(Math.max(0, value), Math.max(0, max))
 
   return {
+    focus,
     width: right - left,
     height: bottom - top,
     origin: [-left, -top],

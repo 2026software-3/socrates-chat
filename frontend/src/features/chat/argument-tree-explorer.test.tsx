@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ArgumentNode, ArgumentTree } from '@/features/chat/argument-tree'
 import { ArgumentTreeExplorer } from '@/features/chat/argument-tree-explorer'
+import * as oliveScene from '@/features/chat/olive-scene'
 import { I18nProvider } from '@/i18n'
 
 const relations = { claim: null, premise: 'support', rebuttal: 'attack', boundary: 'qualify', precision: 'precision', independent_judgment: 'reflect', opposing_proposition: 'context_only' } as const
@@ -48,6 +49,16 @@ describe('argument tree camera', () => {
     expect(screen.getByRole('status')).toHaveTextContent('長出 2 個想法')
     await userEvent.click(card('例如數學')!)
     expect(screen.getByRole('status')).toHaveTextContent('這個想法到這裡為止。')
+  })
+
+  it('draws the tree once per step, after the new cards are measured', async () => {
+    const build = vi.spyOn(oliveScene, 'buildScene')
+    show()
+    build.mockClear()
+    await userEvent.click(card('基礎課需要考試')!)
+    expect(card('例如數學')).toBeDefined()
+    expect(build).toHaveBeenCalledTimes(1)
+    build.mockRestore()
   })
 
   it('goes back one level with the button or Escape and keeps focus on the thought', async () => {

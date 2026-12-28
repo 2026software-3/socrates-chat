@@ -32,15 +32,18 @@ export function ArgumentTreeCamera({ tree, labelLang, lens, stops, position, onM
   const t = useT()
   const { focus, quote } = position
   const view = useRef<HTMLDivElement>(null)
-  const measured = useMeasured(view)
+  const measured = useMeasured(view, focus)
   const [fullQuote, setFullQuote] = useState<string | null>(null)
   const [moved, setMoved] = useState(false)
   const focusAfterMoveRef = useRef(false)
 
   const path = useMemo(() => pathTo(tree, focus), [tree, focus])
   const plan = useMemo(() => planCards(tree, focus, measured.width), [tree, focus, measured.width])
-  // 第一次還沒量到大小前先用 0，量到後在顯示前就會重算
-  const scene = useMemo(() => buildScene({ tree, focus, plan, heights: measured.heights, view: measured }), [tree, focus, plan, measured])
+  // 新的一層先放上看不見的卡片，量好高度才算一次位置與枝幹；手機上重畫整棵樹會讓畫面頓一下
+  const scene = useMemo(() => {
+    const drawn = measured.content
+    return buildScene({ tree, focus: drawn, plan: planCards(tree, drawn, measured.width), heights: measured.heights, view: measured })
+  }, [tree, measured])
   useTreeCamera(view, scene, position, measured, focusAfterMoveRef)
 
   const node = path.at(-1)
@@ -168,11 +171,11 @@ function CameraCard({ id, thought, match, panel, focus, quote, labelLang, scene,
 }) {
   const place = scene.places[id]
   const card = plan.get(id)
-  if (!place || !card) return null
+  if (!card) return null
   const open = id === focus && quote
   return (
     <div data-measure={id} className={cn('absolute', id === focus && 'z-10')}
-      style={{ left: place.x, top: place.y, width: card.width }}>
+      style={{ left: place?.x ?? 0, top: place?.y ?? 0, width: card.width, ...(place ? {} : { visibility: 'hidden' }) }}>
       <button type="button" data-card={id} data-match={match} aria-expanded={open} onClick={() => choose(id)}
         className={cardClass(thought.look, match, cn('min-h-11 cursor-pointer', id === focus && 'outline-2 outline-chalk'))}>
         <CardFace thought={thought} labelLang={labelLang} match={match}>{children}</CardFace>

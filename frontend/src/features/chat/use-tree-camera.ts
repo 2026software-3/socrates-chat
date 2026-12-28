@@ -55,6 +55,8 @@ export function useTreeCamera(
   const stop = useRef<() => void>(() => {})
   useLayoutEffect(() => {
     const view = viewRef.current
+    // 新的一層還在量，等位置算好再移動
+    if (scene.focus !== focus) return
     if (!view || width === 0) {
       if (view && focusAfterMoveRef.current) focusCard(view, focus)
       focusAfterMoveRef.current = false
