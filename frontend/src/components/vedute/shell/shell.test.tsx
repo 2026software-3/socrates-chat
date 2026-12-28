@@ -206,6 +206,17 @@ describe('Vedute shell primitives', () => {
     for (const el of spoken.querySelectorAll('[aria-label]')) expect(el.getAttribute('aria-label')).not.toMatch(/[\u0370-\u03ff]/)
   })
 
+  it.each(['student', 'teacher', 'admin'] as const)('ends the %s sidebar with the usage meter, not a footnote', (role) => {
+    render(
+      <I18nProvider initial="zh-TW">
+        <MemoryRouter>
+          <Sidebar areas={AREAS_BY_ROLE[role]} footerExtra={<p data-testid="usage">AI 用量</p>} />
+        </MemoryRouter>
+      </I18nProvider>,
+    )
+    expect(document.querySelector('[data-vedute-sidebar]')?.lastElementChild).toBe(screen.getByTestId('usage'))
+  })
+
   it('tells screen readers the current area by name in the sidebar and the plan sheet', () => {
     const areas = AREAS_BY_ROLE.student
     const props = { role: 'student', areas, currentArea: areas[5] } as const
@@ -566,7 +577,6 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
             onOpenSheet={() => {}}
           />
           <Sidebar
-            role="student"
             areas={AREAS_BY_ROLE.student}
             currentArea={AREAS_BY_ROLE.student[0]}
           />
