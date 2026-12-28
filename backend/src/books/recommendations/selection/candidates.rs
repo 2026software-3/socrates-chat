@@ -50,11 +50,8 @@ impl Candidate {
         )
     }
 
-    pub(in crate::books::recommendations) fn from_work(
-        work: BookWork,
-        teacher_recommended: bool,
-        language: &str,
-    ) -> Option<Self> {
+    #[doc(hidden)]
+    pub fn from_work(work: BookWork, teacher_recommended: bool, language: &str) -> Option<Self> {
         let mut candidate = Self {
             web_content: Vec::new(),
             identity_review: false,
@@ -144,7 +141,8 @@ pub(super) fn shares_edition(first: &[Edition], second: &[Edition]) -> bool {
         .any(|edition| second.iter().any(|other| same_edition(edition, other)))
 }
 
-pub(in crate::books::recommendations) fn external_candidates(
+#[doc(hidden)]
+pub fn external_candidates(
     books: Vec<RecommendationEdition>,
     category: RecommendationCategory,
     local: &[Candidate],

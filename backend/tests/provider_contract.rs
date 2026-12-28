@@ -2680,7 +2680,7 @@ mod google_translation_contract {
             pool,
             common::test_config(),
             Arc::new(common::FakeIdentity),
-            Arc::new(common::FakeAi::with(vec![])),
+            common::FakeAi::with(vec![]),
         );
         let prom = metrics.render(&state);
         assert!(prom.contains("socrates_translations_total{provider=\"google\",outcome=\"ok\"} 1"));

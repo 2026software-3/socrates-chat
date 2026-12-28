@@ -1,6 +1,7 @@
 //! F-14.1 post-summary reading recommendations and student-only snapshots.
 mod content;
-mod digest;
+#[doc(hidden)]
+pub mod digest;
 pub use digest::BookDigests;
 #[doc(hidden)]
 pub mod embedding;
@@ -41,7 +42,9 @@ use crate::{
     error::{ApiError, db_error_class},
     observability::diagnostics::{self, AiActivity, Failure},
 };
-use selection::{AI_FAILED, Candidate, INVALID_OUTPUT};
+#[doc(hidden)]
+pub use selection::Candidate;
+use selection::{AI_FAILED, INVALID_OUTPUT};
 use store::Snapshot;
 
 #[doc(hidden)]

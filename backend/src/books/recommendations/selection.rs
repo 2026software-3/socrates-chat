@@ -3,8 +3,8 @@ mod matching;
 mod pipeline;
 mod prompts;
 
-#[cfg(test)]
-pub(super) use candidates::external_candidates;
+#[doc(hidden)]
+pub use candidates::external_candidates;
 #[doc(hidden)]
 pub use candidates::{Candidate, finalize, writing_candidates};
 #[doc(hidden)]
