@@ -223,6 +223,19 @@ test.describe('the whole tree', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   })
 
+  test('opens with the current claim in view on a short laptop screen', async ({ page }) => {
+    for (const height of [620, 720]) {
+      await page.setViewportSize({ width: 1280, height })
+      await page.goto('/conversations/dialogue-shift/argument-tree')
+      await expect(card(page, '目前主張不拉桿')).toBeInViewport({ ratio: 1 })
+    }
+    // 看得到主張時留在頁首
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/conversations/dialogue-shift/argument-tree')
+    await expect(card(page, '目前主張不拉桿')).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+  })
+
   test('works with the keyboard alone', async ({ page }) => {
     await page.goto('/conversations/dialogue-shift/argument-tree')
     await card(page, '目前主張不拉桿').focus()

@@ -47,6 +47,17 @@ export function ArgumentTreeWhole({ tree, labelLang, lens, plan, width, position
     if (selected !== null) uncover(card(selected))
   }, [selected])
 
+  // 打開時主張若在畫面下方，往下捲到剛好看得到；高度量好之後才知道位置，只捲一次
+  const opened = useRef(false)
+  const ready = measured.heights[tree.current.key] !== undefined
+  useLayoutEffect(() => {
+    if (!ready || opened.current) return
+    opened.current = true
+    if (selected !== null || window.scrollY > 0) return
+    const below = card(tree.current.key)!.getBoundingClientRect().bottom + 24 - window.innerHeight
+    if (below > 0) window.scrollBy(0, below)
+  }, [ready, selected, tree])
+
   const close = () => {
     card(position.focus)?.focus({ preventScroll: true })
     onMove({ ...position, quote: false })
