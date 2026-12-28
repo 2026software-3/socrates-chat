@@ -29,6 +29,14 @@ export const boots = pair((foot, side) => {
   oval(foot, 'gold', [0.215 * side, 0.5, 0.03], [0.022, 0.042, 0.042])
 })
 
+/** Plain black lace-ups, low enough to stay under every hem. */
+export const doctorShoes = pair((foot) => {
+  oval(foot, 'black', [0, 0.255, 0.13], [0.25, 0.055, 0.385])
+  oval(foot, 'black', [0, 0.35, 0.13], [0.235, 0.15, 0.36])
+  turned(foot, 'black', [[0.17, 0.38], [0.2, 0.4], [0.195, 0.5], [0.175, 0.535], [0.155, 0.525]], {}, 24)
+  for (let i = 0; i < 3; i++) oval(foot, 'lapel', [0, 0.51 - 0.018 * i, 0.19 + 0.065 * i], [0.085, 0.014, 0.014])
+})
+
 /** Worn when the shoes slot is empty. */
 export const bareFeet = pair((foot, side) => {
   oval(foot, 'skin', [0, 0.315, 0.115], [0.205, 0.115, 0.32])

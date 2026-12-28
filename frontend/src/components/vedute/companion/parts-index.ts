@@ -6,9 +6,9 @@ export type Outfit = Record<Slot, string | null>
 
 /** These match the part identifiers of the backend and must never be renamed. */
 export const partIds = {
-  clothes: ['robe_classic', 'robe_trim', 'top_06'],
-  shoes: ['sandals', 'sneakers', 'boots'],
-  accessory: ['round', 'sunglasses', 'hoop'],
+  clothes: ['robe_classic', 'robe_trim', 'top_06', 'doctor_coat'],
+  shoes: ['sandals', 'sneakers', 'boots', 'doctor_shoes'],
+  accessory: ['round', 'sunglasses', 'hoop', 'face_mask'],
   hat: ['olive_wreath', 'mortarboard', 'straw_hat'],
 } as const satisfies Record<Slot, readonly string[]>
 

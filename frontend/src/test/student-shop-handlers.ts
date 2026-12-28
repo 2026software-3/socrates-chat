@@ -5,23 +5,25 @@ const PURCHASED = 'socrates:e2e-shop-purchased'
 const REPRICED = 'socrates:e2e-shop-repriced'
 const SAVED = 'socrates:e2e-outfits'
 type Outfit = { number: number; active: boolean; clothes: string | null; shoes: string | null; accessory: string | null; hat: string | null }
-type Row = [category: string, id: string, zh: string, en: string, es: string]
+type Row = [category: string, sort_order: number, id: string, zh: string, en: string, es: string]
 const ROWS: Row[] = [
-  ['clothes', 'robe_classic', '古典長袍', 'Classical robe', 'Túnica clásica'],
-  ['clothes', 'robe_trim', '金邊禮袍', 'Gold-trimmed robe', 'Túnica con ribete dorado'],
-  ['clothes', 'top_06', '休閒西裝', 'Casual suit', 'Traje informal'],
-  ['shoes', 'sandals', '涼鞋', 'Sandals', 'Sandalias'],
-  ['shoes', 'sneakers', '運動鞋', 'Sneakers', 'Zapatillas deportivas'],
-  ['shoes', 'boots', '長靴', 'Tall boots', 'Botas altas'],
-  ['accessory', 'round', '復古圓框眼鏡', 'Vintage round glasses', 'Gafas redondas retro'],
-  ['accessory', 'sunglasses', '經典墨鏡', 'Classic sunglasses', 'Gafas de sol clásicas'],
-  ['accessory', 'hoop', '圓圈耳環', 'Hoop earrings', 'Pendientes de aro'],
-  ['hat', 'olive_wreath', '橄欖枝頭冠', 'Olive wreath', 'Corona de olivo'],
-  ['hat', 'mortarboard', '學士帽', 'Graduation cap', 'Birrete'],
-  ['hat', 'straw_hat', '草帽', 'Straw hat', 'Sombrero de paja'],
+  ['clothes', 1, 'robe_classic', '古典長袍', 'Classical robe', 'Túnica clásica'],
+  ['clothes', 2, 'robe_trim', '金邊禮袍', 'Gold-trimmed robe', 'Túnica con ribete dorado'],
+  ['clothes', 3, 'top_06', '休閒西裝', 'Casual suit', 'Traje informal'],
+  ['clothes', 21, 'doctor_coat', '醫師袍', "Doctor's coat", 'Bata de médico'],
+  ['shoes', 1, 'sandals', '涼鞋', 'Sandals', 'Sandalias'],
+  ['shoes', 2, 'sneakers', '運動鞋', 'Sneakers', 'Zapatillas deportivas'],
+  ['shoes', 3, 'boots', '長靴', 'Tall boots', 'Botas altas'],
+  ['shoes', 21, 'doctor_shoes', '黑色醫師鞋', "Doctor's shoes", 'Zapatos de médico'],
+  ['accessory', 1, 'round', '復古圓框眼鏡', 'Vintage round glasses', 'Gafas redondas retro'],
+  ['accessory', 2, 'sunglasses', '經典墨鏡', 'Classic sunglasses', 'Gafas de sol clásicas'],
+  ['accessory', 3, 'hoop', '圓圈耳環', 'Hoop earrings', 'Pendientes de aro'],
+  ['accessory', 21, 'face_mask', '口罩', 'Face mask', 'Mascarilla'],
+  ['hat', 1, 'olive_wreath', '橄欖枝頭冠', 'Olive wreath', 'Corona de olivo'],
+  ['hat', 2, 'mortarboard', '學士帽', 'Graduation cap', 'Birrete'],
+  ['hat', 3, 'straw_hat', '草帽', 'Straw hat', 'Sombrero de paja'],
 ]
-const PARTS = ROWS.map(([category, id, name_zh_tw, name_en, name_es], index) => {
-  const sort_order = (index % 3) + 1
+const PARTS = ROWS.map(([category, sort_order, id, name_zh_tw, name_en, name_es]) => {
   const free = sort_order === 1
   return { id, category, sort_order, name_zh_tw, name_en, name_es, price: free ? 0 : 30, enabled: true, owned: free }
 })

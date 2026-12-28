@@ -517,17 +517,20 @@ async fn migration_preserves_existing_audit_actions_and_records() {
 }).await;
 }
 
-/// 首批清單（S-07.1 第 3 節）：類別、同類排序、識別碼、價格。
-const FIRST_PARTS: [(&str, i64, &str, i64); 12] = [
+/// 商店清單（S-07.1 第 3 節與 3.1 節的主題部件）：類別、同類排序、識別碼、價格。
+const STORE_PARTS: &[(&str, i64, &str, i64)] = &[
     ("clothes", 1, "robe_classic", 0),
     ("clothes", 2, "robe_trim", 30),
     ("clothes", 3, "top_06", 30),
+    ("clothes", 21, "doctor_coat", 30),
     ("shoes", 1, "sandals", 0),
     ("shoes", 2, "sneakers", 30),
     ("shoes", 3, "boots", 30),
+    ("shoes", 21, "doctor_shoes", 30),
     ("accessory", 1, "round", 0),
     ("accessory", 2, "sunglasses", 30),
     ("accessory", 3, "hoop", 30),
+    ("accessory", 21, "face_mask", 30),
     ("hat", 1, "olive_wreath", 0),
     ("hat", 2, "mortarboard", 30),
     ("hat", 3, "straw_hat", 30),
@@ -540,7 +543,7 @@ fn owned_ids(parts: &[Value]) -> Vec<&str> {
 }
 
 #[sqlx::test]
-async fn students_browse_the_first_parts_by_category_and_own_the_free_ones(pool: PgPool) {
+async fn students_browse_the_parts_by_category_and_own_the_free_ones(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
     let parts = catalog(&app, &a.student).await;
@@ -556,7 +559,7 @@ async fn students_browse_the_first_parts_by_category_and_own_the_free_ones(pool:
             )
         })
         .collect();
-    assert_eq!(shown, FIRST_PARTS);
+    assert_eq!(shown, STORE_PARTS);
     for part in &parts {
         assert_eq!(part["enabled"], true);
         for name in ["name_zh_tw", "name_en", "name_es"] {
@@ -626,7 +629,8 @@ async fn administrators_see_parts_in_the_same_order(pool: PgPool) {
         .iter()
         .map(|part| part["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, FIRST_PARTS.map(|(_, _, id, _)| id));
+    let expected: Vec<_> = STORE_PARTS.iter().map(|(_, _, id, _)| *id).collect();
+    assert_eq!(ids, expected);
 }
 
 #[sqlx::test]

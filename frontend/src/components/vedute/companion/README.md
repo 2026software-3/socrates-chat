@@ -35,6 +35,16 @@ import { Companion } from '@/components/vedute/companion/companion'
 | 帽子 `hat` | 2 | `mortarboard` | 學士帽 | Graduation cap | Birrete |
 | 帽子 `hat` | 3 | `straw_hat` | 草帽 | Straw hat | Sombrero de paja |
 
+## 主題部件清單
+
+依 [S-07.1 第 3.1 節](../../../../../docs/specs/S-07.1-character-parts.md)擴充，一個主題一個 migration。排序接在首批之後，價格暫定 30 點。
+
+| 主題 | 類別 | 排序 | 識別碼 | zh-TW | en | es |
+| --- | --- | --- | --- | --- | --- | --- |
+| 醫生 | 衣服 `clothes` | 21 | `doctor_coat` | 醫師袍 | Doctor's coat | Bata de médico |
+| 醫生 | 鞋子 `shoes` | 21 | `doctor_shoes` | 黑色醫師鞋 | Doctor's shoes | Zapatos de médico |
+| 醫生 | 配件 `accessory` | 21 | `face_mask` | 口罩 | Face mask | Mascarilla |
+
 縮圖是 `src/assets/companion-parts/<識別碼>.webp`，頁面用 `part-images.ts` 的 `partImage(id)` 取得。
 
 ## 新增一個部件

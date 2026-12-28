@@ -1,6 +1,6 @@
-import type { Group } from 'three'
+import { BufferGeometry, Float32BufferAttribute, type Group } from 'three'
 import { eyes } from './figure'
-import { cord, group, oval, ring, sides } from './shapes'
+import { cord, group, mesh, oval, ring, sides, stroke, type Triple } from './shapes'
 
 const lensSize = 0.9 + 0.1 * eyes.size
 
@@ -34,5 +34,60 @@ export function hoops(part: Group) {
     const stud = group(part, { position: [1.02 * s, -0.18, 0.14] })
     oval(stud, 'gold', [0, 0, 0], [0.051, 0.051, 0.051])
     ring(stud, 'gold', 0.11, 0.023, { position: [0.025 * s, -0.13, 0], rotation: [0, 0.28 * s, 0] })
+  }
+}
+
+const maskHalf = 0.78
+/** The mask bulges past the nose and the moustache; `u` runs across it from -1 to 1 and `v` from its upper to its lower edge. */
+function maskPoint(u: number, v: number): Triple {
+  const x = u * maskHalf
+  // The upper edge peaks over the nose and dips below the eyes.
+  const dip = Math.min(1, Math.max(0, (Math.abs(x) - 0.05) / 0.24))
+  const top = -0.17 * dip * dip * (3 - 2 * dip)
+  const bottom = -0.8 + 0.18 * u * u
+  const y = top + (bottom - top) * v
+  return [x, y, 1.15 - 0.25 * x * x - 0.5 * x ** 4 - 0.3 * (y + 0.2) ** 2]
+}
+
+function maskSheet(part: Group, inside: boolean) {
+  const columns = 16
+  const rows = 8
+  const positions: number[] = []
+  const indices: number[] = []
+  for (let j = 0; j <= rows; j++) {
+    for (let i = 0; i <= columns; i++) {
+      const [x, y, z] = maskPoint((i / columns) * 2 - 1, j / rows)
+      positions.push(x, y, inside ? z - 0.02 : z)
+      if (!i || !j) continue
+      const d = j * (columns + 1) + i
+      const [a, b, c] = [d - columns - 2, d - columns - 1, d - 1]
+      indices.push(...(inside ? [a, b, c, b, d, c] : [a, c, b, b, c, d]))
+    }
+  }
+  const sheet = new BufferGeometry()
+  sheet.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  sheet.setIndex(indices)
+  sheet.computeVertexNormals()
+  mesh(part, sheet, 'gauze')
+}
+
+/** A pleated mask over the nose and the mouth. The beard shows below it and the loops hook behind the ears. */
+export function faceMask(part: Group) {
+  maskSheet(part, false)
+  maskSheet(part, true)
+  const across = [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1]
+  for (const v of [0, 1]) cord(part, 'gauze', 0.024, across.map((u) => maskPoint(u, v)))
+  for (const v of [0.34, 0.54, 0.74]) {
+    stroke(part, 'softInk', 0.008, across.map((u): Triple => {
+      const [x, y, z] = maskPoint(u * 0.94, v)
+      return [x, y, z + 0.012]
+    }))
+  }
+  for (const s of sides) {
+    cord(part, 'gauze', 0.024, [0, 0.5, 1].map((v) => maskPoint(s, v)))
+    cord(part, 'gauze', 0.018, [
+      maskPoint(s, 0.04), [0.95 * s, -0.08, 0.5], [1.06 * s, 0.03, 0.28], [1.12 * s, 0.09, 0.02],
+      [1.1 * s, -0.14, -0.02], [1.03 * s, -0.33, 0.28], [0.95 * s, -0.48, 0.5], maskPoint(s, 0.96),
+    ])
   }
 }
