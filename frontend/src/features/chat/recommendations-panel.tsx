@@ -9,11 +9,12 @@ import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { useRecommendations, type RecommendationTiming } from '@/features/chat/use-recommendations'
 import { recommendationCoverUrl } from '@/features/chat/recommendation-cover'
-import { errorText, useI18n, useT } from '@/i18n'
+import { useOnDeviceTranslation, type OnDeviceTranslations } from '@/lib/use-on-device-translation'
+import { errorText, useI18n } from '@/i18n'
 import { isApiError } from '@/lib/api'
 import type { BookRecommendation, RecommendationReference } from '@/lib/types'
 
-type Props = { conversationId: string } & RecommendationTiming
+type Props = { conversationId: string; sourceLanguage?: string; translations?: OnDeviceTranslations } & RecommendationTiming
 const bookGrid = 'grid grid-cols-1 gap-4 @2xl:grid-cols-2'
 
 export function RecommendationsPanel(props: Props) {
@@ -22,8 +23,8 @@ export function RecommendationsPanel(props: Props) {
   return <StudentRecommendations key={props.conversationId} {...props} />
 }
 
-function StudentRecommendations({ conversationId, ...timing }: Props) {
-  const t = useT()
+function StudentRecommendations({ conversationId, sourceLanguage, translations, ...timing }: Props) {
+  const { t, lang } = useI18n()
   const titleId = useId()
   const referenceId = useId()
   const { state, check, request, retrying, retryError, coolingDown } = useRecommendations(conversationId, timing)
@@ -31,6 +32,11 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
   const data = error ? undefined : state.data
   const failed = data?.status === 'failed' || data?.status === 'interrupted'
   const showBooks = !state.timedOut && data?.status === 'ready' && data.recommendations.length > 0
+  const texts = useOnDeviceTranslation(
+    sourceLanguage, lang,
+    showBooks ? data.recommendations.flatMap(({ reason, question }) => [reason, question]) : undefined,
+    translations,
+  )
   return (
     <section aria-labelledby={titleId} className="@container min-w-0 space-y-6">
       <h2 id={titleId} className="type-body-strong text-ink">
@@ -100,7 +106,7 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
                 <ul role="list" aria-labelledby={titleId} className={bookGrid}>
                   {data.recommendations.map((book, index) => (
                     <li key={book.work_id ?? index} className="flex min-w-0 flex-col">
-                      <RecommendationBook book={book} />
+                      <RecommendationBook book={texts ? { ...book, reason: texts[2 * index]!, question: texts[2 * index + 1]! } : book} />
                     </li>
                   ))}
                 </ul>
