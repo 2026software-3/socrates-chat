@@ -437,7 +437,8 @@ async fn write_turn(
     }
     sqlx::query("UPDATE exploration_states SET revision=$2,state=$3,updated_at=now() WHERE conversation_id=$1")
         .bind(conversation).bind(revision+1).bind(Json(&registry)).execute(&mut **tx).await?;
-    if transcript_first {
+    if registry.local_autonomy {
+        // `repair::rewind` restores this when an earlier message is edited.
         // Also refreshed when a regenerated reply rebinds the question of a scored turn.
         sqlx::query("UPDATE exploration_evaluations SET state_after=$3 WHERE conversation_id=$1 AND student_message_id=$2 AND rule_version=$4")
             .bind(conversation).bind(context.student_id).bind(Json(&registry)).bind(rule_version).execute(&mut **tx).await?;

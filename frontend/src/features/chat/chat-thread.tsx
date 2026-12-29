@@ -8,7 +8,7 @@ import {
   type TextMessagePartComponent,
 } from '@assistant-ui/react'
 import { ArrowDown, ArrowUp, RefreshCw, Volume2, VolumeX } from 'lucide-react'
-import { useCallback, useState, type ReactNode, type RefObject } from 'react'
+import { useCallback, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
@@ -281,7 +281,14 @@ function ChatComposer({
     'aria-label': t('chat.thread.inputLabel'),
     placeholder: t(running ? 'chat.design.replyPlaceholder' : 'chat.thread.placeholder'),
     // 過長時 Enter 也不送出；內容保留給學生縮短
-    submitMode: tooLong ? 'none' as const : undefined, 'aria-invalid': tooLong || undefined, rows: 1, disabled: disabled || running,
+    submitMode: tooLong ? 'none' as const : undefined, 'aria-invalid': tooLong || undefined, rows: 1, disabled,
+    // 回覆中可以先打下一則；Esc 不能因此中斷回覆
+    cancelOnEscape: false,
+    onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      // 回覆中按 Enter 不送出也不換行；Shift+Enter 與輸入法選字照常
+      const composing = event.nativeEvent.isComposing || event.keyCode === 229
+      if (running && event.key === 'Enter' && !event.shiftKey && !composing) event.preventDefault()
+    },
   }
   return (
     <ComposerPrimitive.Root data-guide="composer" className="flex flex-col gap-2">

@@ -347,8 +347,8 @@ describe('Vedute classroom detail and student roster', () => {
       }),
     )
     renderAt(`${detail}/students`)
-    const search = await screen.findByRole('searchbox', { name: '搜尋電子郵件或姓名' })
-    expect(search).toHaveAttribute('placeholder', '搜尋姓名或電子郵件')
+    const search = await screen.findByRole('searchbox', { name: '搜尋姓名、學號或電子郵件' })
+    expect(search).toHaveAttribute('placeholder', '搜尋姓名、學號或電子郵件')
     expect(screen.queryByRole('button', { name: '搜尋' })).not.toBeInTheDocument()
     // 匯入表單不在頁面上，按「匯入學生名單」才開彈出視窗
     expect(screen.queryByLabelText('名單（姓名,學號）')).not.toBeInTheDocument()
