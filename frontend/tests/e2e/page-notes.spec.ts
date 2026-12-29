@@ -4,6 +4,7 @@ import { expect, expectNoA11yViolations, test, type E2eRole } from './fixtures'
 const PAGES: { role: E2eRole; path: string; name: string; note: RegExp }[] = [
   { role: 'student', path: '/', name: '我的教室說明', note: /只顯示目前有可選活動的教室/ },
   { role: 'teacher', path: '/teacher/keys?search-key-test', name: 'API key 管理說明', note: /之後只顯示末四碼/ },
+  { role: 'teacher', path: '/teacher/summaries', name: '學生總結說明', note: /已結束的活動對話可以打開看原文/ },
   { role: 'admin', path: '/admin/traces', name: '慢請求與追蹤說明', note: /不代表沒有發生過/ },
 ]
 

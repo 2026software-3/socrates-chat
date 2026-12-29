@@ -22,6 +22,7 @@ import { CompanionPage } from '@/features/student/companion-page'
 import { MyClassroomsPage } from '@/features/student/my-classrooms-page'
 import { TasksPage } from '@/features/tasks/tasks-page'
 import { RosterPage } from '@/features/teacher/roster-page'
+import { SummariesPage } from '@/features/teacher/summaries-page'
 import { makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
@@ -46,6 +47,7 @@ it.each<[string, ComponentType, RegExp]>([
   ['教師 API key', AdminKeysPage, /看不到用量與完整 key/],
   ['系統 AI', SystemAiPage, /都用這裡設定的 key 與模型/],
   ['API key 管理', KeysPage, /之後只顯示末四碼/],
+  ['學生總結', SummariesPage, /總結由 AI 產生。已結束的活動對話可以打開看原文/],
   ['我的教室', MyClassroomsPage, /目前有可選活動的教室/],
 ])('%s keeps its background note behind the info icon', async (_, page, note) => {
   open(page)
