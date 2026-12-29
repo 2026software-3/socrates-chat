@@ -18,6 +18,11 @@ const ready = () => ({
   })),
   locked: false, prompt_version: 'topic-dimensions-v1', rubric_language: 'zh-TW', pending_languages: [],
 })
+const field = (label: string, index: number) => screen.getAllByLabelText(label)[index] as HTMLElement
+const firstName = async () => {
+  await screen.findAllByLabelText('維度名稱')
+  return field('維度名稱', 0)
+}
 const render = () => {
   mockMe(makeMe({ teacher: true }))
   return renderApp(<TopicDimensionsDialog topic={topic} close={() => {}} />)
@@ -35,13 +40,13 @@ describe('topic dimension editing', () => {
       }),
     )
     render()
-    const name = (await screen.findAllByLabelText('維度名稱'))[0]
+    const name = await firstName()
     await userEvent.clear(name)
     await userEvent.type(name, '  維度1  ')
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
     expect(await screen.findByText('已儲存維度。')).toBeInTheDocument()
-    expect(screen.getAllByLabelText('維度名稱')[0]).toHaveValue('維度1')
-    await userEvent.type(screen.getAllByLabelText('給學生的說明')[0], '。')
+    expect(field('維度名稱', 0)).toHaveValue('維度1')
+    await userEvent.type(field('給學生的說明', 0), '。')
     expect(screen.queryByText('已儲存維度。')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
     await waitFor(() => expect(submissions).toHaveLength(2))
@@ -54,7 +59,7 @@ describe('topic dimension editing', () => {
       http.patch(path, () => apiError(500, 'internal')),
     )
     render()
-    const name = (await screen.findAllByLabelText('維度名稱'))[0]
+    const name = await firstName()
     await userEvent.clear(name)
     await userEvent.type(name, '珍惜資源')
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
@@ -77,11 +82,76 @@ describe('topic dimension editing', () => {
     render()
     await screen.findAllByLabelText('維度名稱')
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    expect(await screen.findByText('已有對話，評分準則已鎖定。')).toBeInTheDocument()
-    expect(screen.getAllByLabelText('維度名稱')[0]).not.toHaveAttribute('readonly')
+    await waitFor(() => expect(screen.getAllByText('已有對話，評分準則已鎖定。')).toHaveLength(2))
+    expect(screen.getByRole('alert')).toHaveTextContent('已有對話，評分準則已鎖定。')
+    expect(field('維度名稱', 0)).not.toHaveAttribute('readonly')
     const rubrics = screen.getAllByRole('textbox', { hidden: true })
       .filter((input) => input.id.startsWith('dimension-rubric-'))
     expect(rubrics).toHaveLength(30)
     for (const input of rubrics) expect(input).toHaveAttribute('readonly')
+  })
+
+  it('keeps edited names when a conversation locks the rubric during editing', async () => {
+    let view = ready()
+    server.use(
+      http.get(path, () => HttpResponse.json(view)),
+      http.patch(path, () => {
+        view = { ...view, locked: true }
+        return apiError(409, 'dimensions_locked')
+      }),
+    )
+    render()
+    const name = await firstName()
+    await userEvent.clear(name)
+    await userEvent.type(name, '珍惜資源')
+    const rubric = document.getElementById('dimension-rubric-d1-0') as HTMLTextAreaElement
+    await userEvent.type(rubric, '改過的準則')
+    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+    await waitFor(() => expect(screen.getAllByText('已有對話，評分準則已鎖定。')).toHaveLength(2))
+    expect(screen.getByRole('alert')).toHaveTextContent('已有對話，評分準則已鎖定。')
+    expect(field('維度名稱', 0)).toHaveValue('珍惜資源')
+    expect(document.getElementById('dimension-rubric-d1-0')).toHaveValue('1')
+  })
+
+  it('locks the fields while saving and confirms a save that completes a pending language', async () => {
+    let finish = () => {}
+    const saving = new Promise<void>((resolve) => { finish = resolve })
+    server.use(
+      http.get(path, () => HttpResponse.json({ ...ready(), pending_languages: ['zh-TW'] })),
+      http.patch(path, async () => {
+        await saving
+        return HttpResponse.json(ready())
+      }),
+    )
+    render()
+    const name = await firstName()
+    await userEvent.type(name, '！')
+    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+    expect(name).toBeDisabled()
+    finish()
+    expect(await screen.findByText('已儲存維度。')).toBeInTheDocument()
+    expect(field('維度名稱', 0)).toHaveValue('維度1')
+  })
+
+  it('keeps an unsaved edit when a missing translation arrives', async () => {
+    let view: Omit<ReturnType<typeof ready>, 'pending_languages'> & { pending_languages: string[] } =
+      { ...ready(), pending_languages: ['zh-TW'] }
+    server.use(
+      http.get(path, () => HttpResponse.json(view)),
+      http.post(`${path}/retry`, () => HttpResponse.json({ job_id: 'j1', status: 'pending' }, { status: 202 })),
+      http.get('/api/ai-jobs/j1', () => {
+        view = ready()
+        view.dimensions[1]!.name.zh_tw = '補好的名稱'
+        return HttpResponse.json({ id: 'j1', kind: 'topic_dimensions', status: 'ready', scope: { topic_id: 't1' },
+          label_key: 'jobs.topic_dimensions', started_at: '2026-12-30T00:00:00Z', retryable: false })
+      }),
+    )
+    render()
+    const name = await firstName()
+    await userEvent.clear(name)
+    await userEvent.type(name, '珍惜資源')
+    await userEvent.click(screen.getByRole('button', { name: '重新翻譯' }))
+    await waitFor(() => expect(field('維度名稱', 1)).toHaveValue('補好的名稱'))
+    expect(field('維度名稱', 0)).toHaveValue('珍惜資源')
   })
 })

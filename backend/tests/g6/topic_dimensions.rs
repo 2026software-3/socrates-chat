@@ -482,12 +482,13 @@ async fn a_failed_generation_marks_the_job_failed_and_a_running_one_is_joined(po
 async fn database_rejects_incomplete_localizations_and_rubrics(pool: PgPool) {
     // sqlx::test migrates a fresh database; running again must be harmless.
     sqlx::migrate!().run(&pool).await.unwrap();
-    let drafts: Vec<Value> = serde_json::from_str(GENERATED).unwrap();
-    let original = json!(drafts.iter().enumerate().map(|(index, draft)| json!({
-        "id": format!("d{}", index + 1),
+    let drafts: std::collections::BTreeMap<String, Value> =
+        serde_json::from_str(GENERATED).unwrap();
+    let original = json!(drafts.iter().map(|(id, draft)| json!({
+        "id": id,
         "name": { "zh_tw": draft["name"], "en": draft["name"], "es": draft["name"] },
         "description": { "zh_tw": draft["description"], "en": draft["description"], "es": draft["description"] },
-        "rubric": draft["rubric"],
+        "rubric": draft["rubric"].as_object().unwrap().values().collect::<Vec<_>>(),
     })).collect::<Vec<_>>());
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO topics (title, dimensions, dimensions_prompt_version, dimensions_language) VALUES ('Synthetic test', $1, 'test', 'en') RETURNING id"
@@ -533,7 +534,7 @@ async fn database_rejects_incomplete_localizations_and_rubrics(pool: PgPool) {
             .bind(&dimensions)
             .execute(&pool)
             .await
-            .expect_err("incomplete dimension data must violate a CHECK constraint");
+            .expect_err("incomplete dimension data must be rejected");
         assert_eq!(
             error.as_database_error().unwrap().code().as_deref(),
             Some("23514")
@@ -606,5 +607,74 @@ async fn invalid_edit_contracts_leave_the_stored_dimensions_unchanged(pool: PgPo
         StatusCode::NOT_FOUND,
         "not_found",
     )
+    .await;
+}
+
+/// 正式環境的舊資料可能有不完整的維度：部署不能因此失敗，學生也要能照常開始對話。
+#[tokio::test]
+async fn content_check_migration_keeps_incomplete_old_rows_usable() {
+    const VERSION: i64 = 20261230020000;
+    with_empty_test_db(|pool| async move {
+        let all = sqlx::migrate!();
+        sqlx::migrate::Migrator::with_migrations(
+            all.iter().filter(|m| m.version != VERSION).cloned().collect(),
+        )
+        .run(&pool)
+        .await
+        .unwrap();
+        let old: Uuid = sqlx::query_scalar(
+            "INSERT INTO topics (title, dimensions, dimensions_prompt_version, dimensions_language)
+             SELECT '合成舊題目', jsonb_agg(jsonb_build_object('id', 'd' || n,
+                'name', jsonb_build_object('zh_tw', '甲'), 'description', '{}'::jsonb,
+                'rubric', '[]'::jsonb) ORDER BY n), 'topic-dimensions-v1', 'zh-TW'
+             FROM generate_series(1, 6) n RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let before: Value = sqlx::query_scalar("SELECT dimensions FROM topics WHERE id = $1")
+            .bind(old)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        all.run(&pool).await.unwrap();
+        all.run(&pool).await.unwrap();
+
+        // 上下架與開始對話都會更新題目列
+        sqlx::query("UPDATE topics SET is_active = false, dimensions = dimensions WHERE id = $1")
+            .bind(old)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "WITH student AS (INSERT INTO users (email) VALUES ('old-topic@example.com') RETURNING id)
+             INSERT INTO conversations (user_id, topic_id, title) SELECT id, $1, '合成對話' FROM student",
+        )
+        .bind(old)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (locked, after): (bool, Value) =
+            sqlx::query_as("SELECT has_had_conversation, dimensions FROM topics WHERE id = $1")
+                .bind(old)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(locked);
+        assert_eq!(after, before);
+
+        let error = sqlx::query(
+            "UPDATE topics SET dimensions = jsonb_set(dimensions, '{0,name,en}', '\"a\"') WHERE id = $1",
+        )
+        .bind(old)
+        .execute(&pool)
+        .await
+        .expect_err("a changed value must be complete");
+        assert_eq!(
+            error.as_database_error().unwrap().code().as_deref(),
+            Some("23514")
+        );
+    })
     .await;
 }
