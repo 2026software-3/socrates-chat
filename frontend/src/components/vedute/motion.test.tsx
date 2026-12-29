@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { startingShares } from './chart-motion'
+import { RequestChart } from '@/features/admin/request-chart'
+import { I18nProvider } from '@/i18n'
+import { startingShares, useChartMotion } from './chart-motion'
 import { Expand } from './expand'
+import { StackBar } from './stack-bar'
 import { SkeletonRegion } from './skeleton'
 import { SlidingList } from './sliding-list'
 
@@ -90,5 +93,74 @@ describe('SlidingList', () => {
     expect(calls).toHaveLength(0)
     rerender(list(['a', 'c', 'b']))
     expect(calls.map(({ element }) => element.textContent)).toEqual(['c'])
+  })
+  it('leaves rows that did not move alone when more are loaded', () => {
+    const list = (rows: string[]) => <SlidingList>{rows.map((row) => <li key={row}><button>{row}</button></li>)}</SlidingList>
+    const { rerender } = render(list(['a', 'b']))
+    screen.getByRole('button', { name: 'b' }).focus()
+    rerender(list(['a', 'b', 'c', 'd']))
+    expect(calls.map(({ element }) => element.textContent)).toEqual(['c', 'd'])
+    expect(screen.getByRole('button', { name: 'b' })).toHaveFocus()
+  })
+
+  it('does not move anything with reduced motion', () => {
+    reduced = true
+    const { rerender } = render(<SlidingList><li key="a">a</li></SlidingList>)
+    rerender(<SlidingList><li key="b">b</li><li key="a">a</li></SlidingList>)
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('charts', () => {
+  function Dot({ x }: { x: number }) {
+    const chart = useRef<SVGSVGElement>(null)
+    useChartMotion(chart)
+    return <svg ref={chart}><circle data-testid="dot" data-chart-mark="" cx={x} cy={5} /></svg>
+  }
+
+  it('continues from where a mark is now when the value changes again', () => {
+    let progress = 0.5
+    Element.prototype.animate = (() => ({
+      cancel() {}, effect: { getComputedTiming: () => ({ progress }) },
+    })) as unknown as Element['animate']
+    const { rerender } = render(<Dot x={0} />)
+    rerender(<Dot x={100} />)
+    expect(screen.getByTestId('dot')).toHaveAttribute('cx', '50.0')
+    progress = 0
+    rerender(<Dot x={20} />)
+    expect(screen.getByTestId('dot')).toHaveAttribute('cx', '50.0')
+  })
+
+  it('shows the new value at once with reduced motion', () => {
+    reduced = true
+    const { rerender } = render(<Dot x={0} />)
+    rerender(<Dot x={100} />)
+    expect(screen.getByTestId('dot')).toHaveAttribute('cx', '100')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('keeps the bars of a background refresh, and draws another period again', () => {
+    const chart = (total: number, range: number) => (
+      <I18nProvider>
+        <RequestChart bucket="hour" range={range} points={[{ bucket: '2026-11-02T00:00:00Z', total, status_2xx: total, status_3xx: 0, status_4xx: 0, status_5xx: 0, p95_ms: 10 }]} />
+      </I18nProvider>
+    )
+    const { container, rerender } = render(chart(3, 1))
+    const bar = container.querySelector('.vedute-chart-rise')
+    rerender(chart(8, 1))
+    expect(container.querySelector('.vedute-chart-rise')).toBe(bar)
+    rerender(chart(8, 7))
+    expect(container.querySelector('.vedute-chart-rise')).not.toBe(bar)
+  })
+
+  it('does not move a proportion bar when a refresh brings the same numbers', () => {
+    const bar = (first: number) => (
+      <StackBar segments={[{ label: 'a', value: first, tone: 'caeruleum' }, { label: 'b', value: 1, tone: 'ochra' }]} />
+    )
+    const { rerender } = render(bar(1))
+    rerender(bar(1))
+    expect(calls).toHaveLength(0)
+    rerender(bar(3))
+    expect(calls).toHaveLength(2)
   })
 })

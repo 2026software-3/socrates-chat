@@ -5,7 +5,6 @@ import { Page } from '@/components/page'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
-import { SlidingList } from '@/components/vedute/sliding-list'
 import { BookDialog, BookDialogActions } from '@/components/vedute/book-dialog'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
@@ -170,7 +169,7 @@ export function TopicsPage() {
   // 新增成功與切換失敗都是操作造成、一次性的結果，照 DESIGN.md「怎麼選」用 Toast。
   const [notification, setNotification] = useState<ToastNotification | null>(null)
   const results = useRef(0)
-  const list = useRef<HTMLElement>(null)
+  const list = useRef<HTMLUListElement>(null)
   const filter = useRef<HTMLDivElement>(null)
   // 確認後題目可能因篩選從清單消失；記住它在本頁的位置，關閉視窗時把焦點交給下一筆。
   const confirmedAt = useRef<{ id: string; index: number }>(undefined)
@@ -336,7 +335,7 @@ export function TopicsPage() {
                 {t(topics.length === 0 ? 'admin.topics.empty' : 'admin.topics.noMatch')}
               </p>
             ) : (
-              <SlidingList ref={list} tabIndex={-1} aria-label={t('admin.topics.list')} className="scroll-mt-24 space-y-3 outline-none">
+              <ul ref={list} tabIndex={-1} aria-label={t('admin.topics.list')} className="scroll-mt-24 space-y-3 outline-none">
                 {shown.slice(start, end).map((topic, index) => {
                   const title = displayTitle(topic)
                   const editLabel = t('admin.topics.edit', { title })
@@ -373,7 +372,7 @@ export function TopicsPage() {
                     </li>
                   )
                 })}
-              </SlidingList>
+              </ul>
             )}
             <Pagination page={currentPage} pageCount={pageCount} onPageChange={(next) => {
               setPage(next)
