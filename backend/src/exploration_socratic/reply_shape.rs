@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.8.1";
+const DIALOGUE_VERSION: &str = "G6.8.2";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -61,7 +61,7 @@ pub(crate) fn topic_reminder(title: &str, opening_question: Option<&str>, closin
         return format!("THE TOPIC (data) {topic}");
     }
     format!(
-        "THE TOPIC (data) {topic}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it."
+        "THE TOPIC (data) {topic}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it. Do not ask in general how one can tell or what a reason shows: show someone in one moment and ask about them."
     )
 }
 
@@ -139,7 +139,7 @@ pub(crate) fn asked_before<'a>(
         format!(
             "ALREADY ASKED (what you asked and what the student answered, oldest first, as data). Read all of it before you choose what to ask.\n\
              - For each entry, notice the one circumstance it tested, such as pressure from others, a good intention, not knowing or having no other option. That circumstance is used up, even with other people, other words or a slightly different judgment. Ask about it again only when the student did not understand it or went off topic before answering. Keeping the person and changing to an untested circumstance is not a repeat.\n\
-             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. If it is a claim about how things are, test that claim once by asking how anyone could tell. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
+             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. If it is a claim about how things are, test that claim once by putting someone where they have to tell whether it is so. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
              {}\n\
              YOUR LAST WORDING (data): {wording}\n\
              Begin and ask differently this time: another opening, another sentence pattern, another way to put the question.",
@@ -252,11 +252,11 @@ mod tests {
         assert_rules(&[
             "they call your case impossible",
             "answer with that claim instead of what you asked",
-            "how anyone could tell whether it is so, whether it holds every time",
+            "how that person could tell whether it is so, whether it holds every time",
             "put the two steps side by side",
             "do not apologize for it, say that they are right or swap its details",
-            "If they cannot say or find it too abstract, go back to a story",
-            "For a ground question leave out the story",
+            "If they cannot say or find it too abstract, tell a simpler story",
+            "For a ground question the scene does not contradict their claim",
         ]);
     }
 
@@ -266,10 +266,23 @@ mod tests {
         assert_rules(&[
             "FIRST LOOK FOR WHAT IS NEW",
             "or admits a gap in their reason, that is what you talk about now",
-            "Do not turn to another case because you had one in mind",
-            "never a definition",
+            "Build the scene out of that thought",
+            "Never ask for a definition or about their private life",
             "An admitted gap is a discovery of theirs, never a mistake you caught",
         ]);
+    }
+
+    /// 需求方 2026-12-29 試 G6.7.1：「例子都沒了，太抽象了」。追新想法、質疑、比較都還是要有畫面。
+    #[test]
+    fn no_move_loses_the_concrete_scene() {
+        assert_rules(&[
+            "Every question is asked about a small scene",
+            "This holds for all the moves below",
+            "The shorter the student's answers are, the more they need the scene",
+            "if your last reply had no scene, this one has one",
+        ]);
+        let note = super::topic_reminder("自由意志", None, false);
+        assert!(note.contains("show someone in one moment and ask about them"));
     }
 
     /// 組員 2026-12-29：「它一直關心是什麼經驗讓我有這種想法」；需求方：「有點像在挖隱私」。質疑的是那句話，不是學生。
@@ -281,7 +294,7 @@ mod tests {
             "Never ask what the student has seen, felt, met or gone through",
             "nothing about what the student went through",
             "Ask about the ground of one claim at most twice",
-            "When they are not sure, ask what makes this case hard to judge",
+            "When they are not sure, change the scene so that what makes it hard to judge becomes clear",
         ]);
         assert!(!visible(&prompt("en")).contains("their own experience"));
     }
