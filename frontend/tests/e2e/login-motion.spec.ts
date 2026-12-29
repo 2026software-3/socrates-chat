@@ -24,11 +24,15 @@ test.describe('入口的動態版', () => {
         return name === 0x9246 ? 'Test GPU' : read.call(this, name) // UNMASKED_RENDERER_WEBGL
       }
     })
+    await open(page)
+  })
+
+  async function open(page: Page) {
     await page.goto('/login')
     await expect(entry(page)).toHaveAttribute('data-drawn', '', { timeout: 60_000 })
     // 3D 已經畫得出來；接下來只看操作的結果，略過繪圖，測試快慢才不受 CPU 影響
     await page.evaluate(() => { WebGL2RenderingContext.prototype.drawElements = WebGL2RenderingContext.prototype.drawArrays = () => {} })
-  })
+  }
 
   test('隨時按「登入」都直接進表單，按返回回到剛才的位置', async ({ page }) => {
     await page.evaluate(() => window.scrollTo(0, 3000))
@@ -44,6 +48,60 @@ test.describe('入口的動態版', () => {
     await expect(entry(page)).toHaveAttribute('data-phase', 'story')
     await expect(page.getByRole('button', { name: '前往登入' })).toBeFocused()
     expect(await page.evaluate(() => window.scrollY)).toBe(3000)
+  })
+
+  test('開頁就在登入的人按返回，圓收回問號的句點', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('logged-in-before', '1')
+      // 圓畫在 WebGL 裡，從送進去的數值看它在哪裡：uDisc 是圓心，uHook 是問號，句點在鉤的下方 2.42 倍
+      const names = new WeakMap<WebGLUniformLocation, string>(), gl = WebGL2RenderingContext.prototype
+      const locate = gl.getUniformLocation, one = gl.uniform3f, many = gl.uniform3fv
+      const now = { disc: [0, 0], dot: [0, 0] }, trail = { closing: [0, 0], dot: [0, 0] }
+      const note = (at: WebGLUniformLocation | null, x: number, y: number, size: number) => {
+        const name = at && names.get(at)
+        if (name === 'uDisc') now.disc = [x, y]
+        if (name === 'uHook') now.dot = [x, y + size * 2.42]
+      }
+      gl.getUniformLocation = function (program, name) {
+        const at = locate.call(this, program, name)
+        if (at) names.set(at, name)
+        return at
+      }
+      gl.uniform3f = function (at, x, y, z) { note(at, x, y, z); one.call(this, at, x, y, z) }
+      gl.uniform3fv = function (at, data, ...rest) {
+        const [x = 0, y = 0, z = 0] = data
+        note(at, x, y, z)
+        many.call(this, at, data, ...rest)
+      }
+      const watch = () => {
+        if (document.documentElement?.classList.contains('entry-held')) trail.closing = now.disc // 短動畫還在跑
+        trail.dot = now.dot
+        requestAnimationFrame(watch)
+      }
+      requestAnimationFrame(watch)
+      Object.assign(window, { trail })
+    })
+    await open(page)
+    const read = () => page.evaluate(() => (window as unknown as { trail: Record<'closing' | 'dot', [number, number]> }).trail)
+    await expect.poll(async () => (await read()).dot[0], { timeout: 30_000 }).toBeGreaterThan(0) // 確定量得到，才不會兩邊都是 0 而通過
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000)) // 每一格固定 16 毫秒，不受 CPU 影響
+
+    const expectClosesOnDot = async () => {
+      await page.getByRole('button', { name: '返回剛才的畫面' }).click()
+      await page.clock.runFor(3000)
+      await expect(page.locator('html')).not.toHaveClass(/entry-held/)
+      const { closing, dot } = await read()
+      expect(Math.hypot(closing[0] - dot[0], closing[1] - dot[1]), `圓收在 ${closing}，句點在 ${dot}`).toBeLessThan(8)
+    }
+    await expectClosesOnDot()
+
+    // 停在登入時改變視窗大小，句點的位置跟著變
+    await page.getByRole('button', { name: '前往登入' }).click()
+    await page.clock.runFor(3000)
+    const { width, height } = page.viewportSize()!
+    await page.setViewportSize({ width: width - 40, height: height - 60 })
+    await page.clock.runFor(1000)
+    await expectClosesOnDot()
   })
 
   test('捲到最後就是登入表單', async ({ page }) => {
