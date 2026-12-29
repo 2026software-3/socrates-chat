@@ -135,6 +135,7 @@ const DECISIONS: &[(&str, &str, Decision)] = &[
     ("POST", "/api/conversations/{id}/unarchive", Exempt(OWN)),
     ("POST", "/api/conversations/{id}/end", Exempt(OWN)),
     ("POST", "/api/conversations/{id}/messages", Exempt(OWN)),
+    ("POST", "/api/conversations/{id}/stream", Exempt(OWN)),
     (
         "POST",
         "/api/conversations/{id}/messages/{message_id}/edit",

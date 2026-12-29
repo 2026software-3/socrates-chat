@@ -96,7 +96,7 @@ const done: StreamDone = { message_id: 'm1', question_type: 'clarify', suggest_e
 describe('streamReply', () => {
   it('yields delta then done events and ignores unknown events', async () => {
     server.use(
-      http.get('/api/conversations/c1/stream', () =>
+      http.post('/api/conversations/c1/stream', () =>
         sse(
           'event: delta\ndata: {"text":"你"}\n\n',
           'event: ping\ndata: {}\n\n',
@@ -115,7 +115,7 @@ describe('streamReply', () => {
 
   it('throws an ApiError with the code of an error event', async () => {
     server.use(
-      http.get('/api/conversations/c1/stream', () =>
+      http.post('/api/conversations/c1/stream', () =>
         sse('event: delta\ndata: {"text":"x"}\n\n', 'event: error\ndata: {"code":"ai_unavailable"}\n\n'),
       ),
     )
@@ -126,7 +126,7 @@ describe('streamReply', () => {
 
   it('throws the HTTP error code when the stream cannot be opened', async () => {
     server.use(
-      http.get('/api/conversations/c1/stream', () =>
+      http.post('/api/conversations/c1/stream', () =>
         HttpResponse.json({ error: { code: 'reply_in_progress', request_id: 'r1' } }, { status: 409 }),
       ),
     )
@@ -134,25 +134,25 @@ describe('streamReply', () => {
   })
 
   it('throws a network error when the stream ends without a done event', async () => {
-    server.use(http.get('/api/conversations/c1/stream', () => sse('event: delta\ndata: {"text":"x"}\n\n')))
+    server.use(http.post('/api/conversations/c1/stream', () => sse('event: delta\ndata: {"text":"x"}\n\n')))
     await expect(collect(streamReply('c1'))).rejects.toMatchObject({ code: 'network' })
   })
 
   it('throws a network error when the request fails', async () => {
-    server.use(http.get('/api/conversations/c1/stream', () => HttpResponse.error()))
+    server.use(http.post('/api/conversations/c1/stream', () => HttpResponse.error()))
     await expect(collect(streamReply('c1'))).rejects.toMatchObject({ code: 'network' })
   })
 
   it('treats a malformed done frame as a finished stream without a done event', async () => {
     for (const bad of ['event: done\ndata: not-json\n\n', 'event: done\ndata: {"suggest_end":"yes"}\n\n']) {
-      server.use(http.get('/api/conversations/c1/stream', () => sse('event: delta\ndata: {"text":"x"}\n\n' + bad)))
+      server.use(http.post('/api/conversations/c1/stream', () => sse('event: delta\ndata: {"text":"x"}\n\n' + bad)))
       const events = await collect(streamReply('c1'))
       expect(events).toEqual([{ type: 'delta', text: 'x' }])
     }
   })
 
   it('rethrows AbortError when aborted', async () => {
-    server.use(http.get('/api/conversations/c1/stream', () => sse('event: delta\ndata: {"text":"x"}\n\n')))
+    server.use(http.post('/api/conversations/c1/stream', () => sse('event: delta\ndata: {"text":"x"}\n\n')))
     const ctrl = new AbortController()
     ctrl.abort()
     await expect(collect(streamReply('c1', ctrl.signal))).rejects.toMatchObject({ name: 'AbortError' })
@@ -221,10 +221,10 @@ describe('reply streams: AI usage refresh', () => {
     const frames = (...f: string[]) =>
       new HttpResponse(streamOf(f.map((x) => enc.encode(x))), { headers: { 'Content-Type': 'text/event-stream' } })
     server.use(
-      http.get('/api/conversations/ok/stream', () =>
+      http.post('/api/conversations/ok/stream', () =>
         frames('event: delta\ndata: {"text":"x"}\n\n', 'event: done\ndata: {"message_id":"m","question_type":"q","suggest_end":false}\n\n'),
       ),
-      http.get('/api/conversations/over/stream', () => frames('event: error\ndata: {"code":"ai_usage_exceeded"}\n\n')),
+      http.post('/api/conversations/over/stream', () => frames('event: error\ndata: {"code":"ai_usage_exceeded"}\n\n')),
     )
     let n = 0
     const on = () => (n += 1)

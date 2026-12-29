@@ -52,9 +52,11 @@ async fn say(s: &Setup, text: &str) -> Vec<(String, Value)> {
 async fn stream_events(s: &Setup) -> Vec<(String, Value)> {
     let res = send(
         &s.app,
-        get(
+        json_req(
+            "POST",
             &format!("/api/conversations/{}/stream", s.conv),
             Some(&s.a.student),
+            None,
         ),
     )
     .await;
@@ -299,10 +301,10 @@ async fn reasoning_before_the_first_word_does_not_trip_the_first_token_timeout(p
 async fn nothing_to_reply_when_last_message_is_ai(pool: PgPool) {
     let s = setup(pool, vec![Reply(REPLY.to_vec())]).await;
     let url = format!("/api/conversations/{}/stream", s.conv);
-    let res = send(&s.app, get(&url, Some(&s.a.student))).await;
+    let res = send(&s.app, json_req("POST", &url, Some(&s.a.student), None)).await;
     assert_eq!(res.status(), StatusCode::CONFLICT);
     say(&s, "嗨").await;
-    let res = send(&s.app, get(&url, Some(&s.a.student))).await;
+    let res = send(&s.app, json_req("POST", &url, Some(&s.a.student), None)).await;
     assert_eq!(res.status(), StatusCode::CONFLICT);
     assert_eq!(json_body(res).await["error"]["code"], "nothing_to_reply");
     assert_eq!(s.ai.request_count(), 1);
@@ -318,9 +320,11 @@ async fn stream_rejects_ended_conversation(pool: PgPool) {
         .unwrap();
     let res = send(
         &s.app,
-        get(
+        json_req(
+            "POST",
             &format!("/api/conversations/{}/stream", s.conv),
             Some(&s.a.student),
+            None,
         ),
     )
     .await;
@@ -436,22 +440,39 @@ async fn prompt_asks_to_wrap_up_from_configured_turn(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn reading_the_stream_url_does_not_generate_a_reply(pool: PgPool) {
+    let s = setup(pool.clone(), vec![Reply(REPLY.to_vec())]).await;
+    seed_student_message(&pool, &s.conv, "嗨").await;
+    let url = format!("/api/conversations/{}/stream", s.conv);
+    let res = send(&s.app, get(&url, Some(&s.a.student))).await;
+    assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(s.ai.request_count(), 0);
+    assert_eq!(stream_events(&s).await.last().unwrap().0, "done");
+}
+
+#[sqlx::test]
 async fn stream_is_owner_only(pool: PgPool) {
     let s = setup(pool.clone(), vec![Reply(REPLY.to_vec())]).await;
     seed_student_message(&pool, &s.conv, "嗨").await;
     let url = format!("/api/conversations/{}/stream", s.conv);
     for cookie in [&s.a.teacher, &s.a.admin] {
         assert_eq!(
-            send(&s.app, get(&url, Some(cookie))).await.status(),
+            send(&s.app, json_req("POST", &url, Some(cookie), None))
+                .await
+                .status(),
             StatusCode::FORBIDDEN
         );
     }
     assert_eq!(
-        send(&s.app, get(&url, Some(&s.a.outsider))).await.status(),
+        send(&s.app, json_req("POST", &url, Some(&s.a.outsider), None))
+            .await
+            .status(),
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        send(&s.app, get(&url, None)).await.status(),
+        send(&s.app, json_req("POST", &url, None, None))
+            .await
+            .status(),
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(s.ai.request_count(), 0);
@@ -467,7 +488,7 @@ async fn only_one_reply_stream_per_conversation(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let res = send(&s.app, get(&url, Some(&s.a.student))).await;
+    let res = send(&s.app, json_req("POST", &url, Some(&s.a.student), None)).await;
     assert_eq!(res.status(), StatusCode::CONFLICT);
     assert_eq!(json_body(res).await["error"]["code"], "reply_in_progress");
     let res = send(
@@ -512,10 +533,12 @@ async fn second_stream_joins_the_running_reply_instead_of_starting_another(pool:
     let url = format!("/api/conversations/{}/stream", s.conv);
 
     let (app, cookie, url1) = (s.app.clone(), s.a.student.clone(), url.clone());
-    let first =
-        tokio::spawn(async move { text_body(send(&app, get(&url1, Some(&cookie))).await).await });
+    let first = tokio::spawn(async move {
+        text_body(send(&app, json_req("POST", &url1, Some(&cookie), None)).await).await
+    });
     wait_until_generating(&s).await;
-    let second = text_body(send(&s.app, get(&url, Some(&s.a.student))).await).await;
+    let second =
+        text_body(send(&s.app, json_req("POST", &url, Some(&s.a.student), None)).await).await;
     let events = parse_sse(&first.await.unwrap());
     assert_eq!(events.last().unwrap().0, "error");
     assert_eq!(parse_sse(&second), events);

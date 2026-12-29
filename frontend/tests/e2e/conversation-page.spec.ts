@@ -400,7 +400,7 @@ test('interrupted reply retains text and retries through the existing stream end
   await expect(page.getByRole('log').getByText(replyStart)).toBeVisible()
   await expect(input).toBeDisabled()
   await expectNoA11yViolations(page)
-  const resumed = page.waitForRequest((request) => request.method() === 'GET' && request.url().endsWith('/dialogue-error/stream'))
+  const resumed = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/dialogue-error/stream'))
   await page.getByRole('button', { name: '重試' }).click()
   await resumed
   await expect(page.getByRole('log').getByText(replyEnd, { exact: false })).toBeVisible()

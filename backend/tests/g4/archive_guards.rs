@@ -109,9 +109,11 @@ async fn an_archived_classroom_rejects_every_conversation_write_without_side_eff
     }
     let res = send(
         &app,
-        get(
+        json_req(
+            "POST",
             &format!("/api/conversations/{conv}/stream"),
             Some(&a.student),
+            None,
         ),
     )
     .await;
