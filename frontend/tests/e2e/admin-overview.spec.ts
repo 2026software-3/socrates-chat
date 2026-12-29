@@ -100,7 +100,7 @@ test('a count that cannot be read becomes a dash and its area stays reachable', 
 test('a classroom without activities shows zero participants and says so', async ({ page }) => {
   await useScenario(page, 'no-activities')
   await page.goto(`${ROOM}?tab=distribution`)
-  await expect(page.getByText('參與學生總數')).toBeVisible()
+  await expect(page.getByText('完成過對話的學生')).toBeVisible()
   await expect(page.getByRole('tab', { name: '參與概況' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('tabpanel').getByText('這間教室還沒有活動。')).toBeVisible()
   await expectNoA11yViolations(page)
