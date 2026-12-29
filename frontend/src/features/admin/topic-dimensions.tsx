@@ -1,5 +1,5 @@
 import { ChevronRight, Lock } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { useWatchedJob } from '@/features/jobs/use-watched-job'
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { Alert } from '@/components/vedute/alert'
@@ -11,10 +11,12 @@ import { InfoHint } from '@/components/vedute/info-hint'
 import { Select } from '@/components/vedute/select'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { Textarea } from '@/components/vedute/textarea'
+import type { ToastNotification } from '@/components/vedute/toast'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import type { Topic } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
+import { operationErrorText } from './operation-error'
 
 const languages = ['zh-TW', 'en', 'es'] as const
 type Language = (typeof languages)[number]
@@ -39,33 +41,36 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
   const [language, setLanguage] = useState<Language>(lang)
   const [latest, setLatest] = useState<Dimensions>()
   const [pending, setPending] = useState(false)
-  const [actionError, setActionError] = useState<unknown>()
+  const [notification, setNotification] = useState<ToastNotification | null>(null)
+  const results = useRef(0)
+  const notify = (kind: ToastNotification['kind'], message: string) => setNotification({ id: ++results.current, kind, message })
+  const fail = (err: unknown) => notify('error', operationErrorText(t, err))
   const view = latest ?? data
 
   const { running: generating, watch } = useWatchedJob(
     'topic_dimensions',
     (scope) => scope.topic_id === topic.id,
     (outcome) => {
-      if (!outcome.ok) return setActionError(outcome.error)
-      api.get<Dimensions>(path).then(setLatest, setActionError)
+      if (!outcome.ok) return fail(outcome.error)
+      api.get<Dimensions>(path).then(setLatest, fail)
     },
   )
 
   async function retry() {
     setPending(true)
-    setActionError(undefined)
+    setNotification(null)
     try {
       const accepted = await api.post<{ job_id: string }>(`${path}/retry`)
       watch(accepted.job_id)
       wakeAiJobs()
     } catch (err) {
-      setActionError(err)
+      fail(err)
     } finally {
       setPending(false)
     }
   }
 
-  const failure = actionError ? <Alert kind="error">{errorText(t, actionError)}</Alert> : null
+  const toast = { notification, dismissLabel: t('admin.topics.dismissToast'), onDismiss: () => setNotification(null) }
   const closeButton = (
     <Button variant="quiet" className="flex-1 md:flex-none" disabled={pending} onClick={close}>{t('admin.dimensions.close')}</Button>
   )
@@ -93,7 +98,10 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
                 options={languages.map((choice) => ({ value: choice, label: labels[choice] }))}
                 value={language}
                 disabled={pending}
-                onValueChange={(value) => setLanguage(value as Language)}
+                onValueChange={(value) => {
+                  setLanguage(value as Language)
+                  setNotification(null)
+                }}
               />
             </div>
             <InfoHint standalone kind="ai" label={t('common.hint.about', { topic: t('admin.dimensions.open') })}>
@@ -123,19 +131,20 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
             rubricEditable={!view.locked && view.rubric_language === language}
             locked={view.locked}
             pending={pending}
-            failure={failure}
+            toast={toast}
             closeButton={closeButton}
             onSave={async (dimensions) => {
               setPending(true)
-              setActionError(undefined)
+              setNotification(null)
               try {
                 setLatest(await api.patch<Dimensions>(path, { language, dimensions }))
+                notify('success', t('admin.dimensions.saved'))
                 return true
               } catch (err) {
-                setActionError(err)
+                fail(err)
                 if (isApiError(err) && err.code === 'dimensions_locked') {
                   // 不清空目前內容，編輯區才不會卸載而丟掉還沒存的名稱與說明
-                  api.get<Dimensions>(path).then(setLatest, setActionError)
+                  api.get<Dimensions>(path).then(setLatest, fail)
                 }
                 return false
               } finally {
@@ -147,8 +156,7 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
       ) : (
         <>
           {view ? <p role="status" className="type-body">{t('admin.dimensions.pending')}</p> : null}
-          <BookDialogActions>
-            {failure ? <div className="w-full">{failure}</div> : null}
+          <BookDialogActions toast={toast}>
             {closeButton}
             {view ? (
               <Button className="flex-1 md:flex-none" disabled={busy} onClick={() => void retry()}>
@@ -165,13 +173,13 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
 type Draft = { id: string; name: string; description: string; rubric: string[] }
 type Edit = { id: string; name: string; description: string; rubric?: string[] }
 
-function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, locked, pending, failure, closeButton, onSave }: {
+function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, locked, pending, toast, closeButton, onSave }: {
   language: Language
   dimensions: Dimension[]
   scoreStart: number
   rubricEditable: boolean
   locked: boolean
-  failure: ReactNode
+  toast: ComponentProps<typeof BookDialogActions>['toast']
   closeButton: ReactNode
   pending: boolean
   onSave: (dimensions: Edit[]) => Promise<boolean>
@@ -188,24 +196,27 @@ function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, lo
       rubric: (rubricEditable ? edit?.rubric : undefined) ?? dimension.rubric,
     }
   })
-  const [saved, setSaved] = useState(false)
   const valid = drafts.every((draft) => draft.name.trim() && draft.description.trim() &&
     (!rubricEditable || draft.rubric.every((value) => value.trim())))
 
+  const dirty = drafts.some((draft, i) => {
+    const stored = dimensions[i]
+    return !stored || draft.name.trim() !== stored.name[keys[language]] ||
+      draft.description.trim() !== stored.description[keys[language]] ||
+      draft.rubric.some((value, score) => value.trim() !== stored.rubric[score])
+  })
+
   function change(id: string, patch: Partial<Draft>) {
-    setSaved(false)
     setEdits((current) => ({ ...current, [id]: { ...current[id], ...patch } }))
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (pending || !valid) return
+    if (pending || !valid || !dirty) return
     const body = drafts.map(({ id, name, description, rubric }) => ({
       id, name, description, ...(rubricEditable ? { rubric } : {}),
     }))
-    const ok = await onSave(body)
-    if (ok) setEdits({})
-    setSaved(ok)
+    if (await onSave(body)) setEdits({})
   }
 
   return (
@@ -233,11 +244,9 @@ function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, lo
           </details>
         </FormSection>
       ))}
-      <BookDialogActions>
-        {failure ? <div className="w-full">{failure}</div> : null}
-        {saved ? <p role="status" className="type-note mr-auto text-aerugo">{t('admin.dimensions.saved')}</p> : null}
+      <BookDialogActions toast={toast}>
         {closeButton}
-        <Button type="submit" className="flex-1 md:flex-none" disabled={!valid || pending}>{t(pending ? 'admin.topics.saving' : 'common.save')}</Button>
+        <Button type="submit" className="flex-1 md:flex-none" disabled={!valid || !dirty || pending}>{t(pending ? 'admin.topics.saving' : 'common.save')}</Button>
       </BookDialogActions>
     </form>
   )

@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TopicDimensionsDialog } from './topic-dimensions'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
@@ -23,10 +23,14 @@ const firstName = async () => {
   await screen.findAllByLabelText('維度名稱')
   return field('維度名稱', 0)
 }
+const toast = () => document.querySelector('[role="dialog"] .vedute-toast')
+const savedToast = () => waitFor(() => expect(toast()).toHaveTextContent('已儲存維度。'))
 const render = () => {
   mockMe(makeMe({ teacher: true }))
   return renderApp(<TopicDimensionsDialog topic={topic} close={() => {}} />)
 }
+
+afterEach(() => vi.restoreAllMocks())
 
 describe('topic dimension editing', () => {
   it('uses the saved server values for the next edit without losing the saved notice', async () => {
@@ -36,24 +40,41 @@ describe('topic dimension editing', () => {
       http.get(path, () => HttpResponse.json(view)),
       http.patch(path, async ({ request }) => {
         submissions.push(await request.json())
+        view.dimensions[0]!.name.zh_tw = '維度1！'
         return HttpResponse.json(view)
       }),
     )
     render()
     const name = await firstName()
     await userEvent.clear(name)
-    await userEvent.type(name, '  維度1  ')
+    await userEvent.type(name, '  維度1！  ')
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    expect(await screen.findByText('已儲存維度。')).toBeInTheDocument()
-    expect(field('維度名稱', 0)).toHaveValue('維度1')
+    await savedToast()
+    expect(field('維度名稱', 0)).toHaveValue('維度1！')
+    expect(screen.getByRole('button', { name: '儲存' })).toBeDisabled()
     await userEvent.type(field('給學生的說明', 0), '。')
-    expect(screen.queryByText('已儲存維度。')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
     await waitFor(() => expect(submissions).toHaveLength(2))
-    expect(submissions[1]).toMatchObject({ dimensions: [{ id: 'd1', name: '維度1' }, {}, {}, {}, {}, {}] })
+    expect(submissions[1]).toMatchObject({ dimensions: [{ id: 'd1', name: '維度1！' }, {}, {}, {}, {}, {}] })
+  })
+
+  it('enables save only while a dimension differs from what is stored', async () => {
+    server.use(http.get(path, () => HttpResponse.json(ready())))
+    render()
+    const name = await firstName()
+    const save = screen.getByRole('button', { name: '儲存' })
+    expect(save).toBeDisabled()
+    await userEvent.type(name, '！')
+    expect(save).toBeEnabled()
+    await userEvent.type(name, '{Backspace}')
+    expect(save).toBeDisabled()
   })
 
   it('preserves drafts after a save error and permits retry', async () => {
+    // 測試環境不播動畫，舊通知的離場不會結束；改用減少動態，直接換成新的通知
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => Object.assign(new EventTarget(), {
+      matches: query.includes('prefers-reduced-motion'), media: query, onchange: null, addListener() {}, removeListener() {},
+    }) as MediaQueryList)
     server.use(
       http.get(path, () => HttpResponse.json(ready())),
       http.patch(path, () => apiError(500, 'internal')),
@@ -63,11 +84,12 @@ describe('topic dimension editing', () => {
     await userEvent.clear(name)
     await userEvent.type(name, '珍惜資源')
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('系統發生錯誤')
+    await waitFor(() => expect(toast()).toHaveTextContent('系統發生錯誤'))
+    expect(screen.getByRole('alert')).toHaveTextContent('系統發生錯誤')
     expect(name).toHaveValue('珍惜資源')
     server.use(http.patch(path, () => HttpResponse.json(ready())))
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    expect(await screen.findByText('已儲存維度。')).toBeInTheDocument()
+    await savedToast()
   })
 
   it('reloads the permanent lock if a conversation starts during editing', async () => {
@@ -80,9 +102,10 @@ describe('topic dimension editing', () => {
       }),
     )
     render()
-    await screen.findAllByLabelText('維度名稱')
+    await userEvent.type(await firstName(), '！')
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    await waitFor(() => expect(screen.getAllByText('已有對話，評分準則已鎖定。')).toHaveLength(2))
+    await waitFor(() => expect(toast()).toHaveTextContent('已有對話，評分準則已鎖定。'))
+    expect(await screen.findByText('已有對話，評分準則已鎖定。', { selector: '.type-note span' })).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('已有對話，評分準則已鎖定。')
     expect(field('維度名稱', 0)).not.toHaveAttribute('readonly')
     const rubrics = screen.getAllByRole('textbox', { hidden: true })
@@ -107,7 +130,8 @@ describe('topic dimension editing', () => {
     const rubric = document.getElementById('dimension-rubric-d1-0') as HTMLTextAreaElement
     await userEvent.type(rubric, '改過的準則')
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    await waitFor(() => expect(screen.getAllByText('已有對話，評分準則已鎖定。')).toHaveLength(2))
+    await waitFor(() => expect(toast()).toHaveTextContent('已有對話，評分準則已鎖定。'))
+    expect(await screen.findByText('已有對話，評分準則已鎖定。', { selector: '.type-note span' })).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('已有對話，評分準則已鎖定。')
     expect(field('維度名稱', 0)).toHaveValue('珍惜資源')
     expect(document.getElementById('dimension-rubric-d1-0')).toHaveValue('1')
@@ -129,7 +153,7 @@ describe('topic dimension editing', () => {
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
     expect(name).toBeDisabled()
     finish()
-    expect(await screen.findByText('已儲存維度。')).toBeInTheDocument()
+    await savedToast()
     expect(field('維度名稱', 0)).toHaveValue('維度1')
   })
 

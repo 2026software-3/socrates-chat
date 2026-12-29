@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
@@ -104,7 +104,7 @@ describe('teacher topic bank', () => {
     await user.clear(name)
     await user.type(name, 'Careful judgment')
     await user.click(within(dialog).getByRole('button', { name: '儲存' }))
-    expect(await within(dialog).findByText('已儲存維度。')).toBeInTheDocument()
+    await waitFor(() => expect(dialog.querySelector('.vedute-toast')).toHaveTextContent('已儲存維度。'))
     expect(submitted).toEqual({
       language: 'en',
       dimensions: ready.dimensions.map(({ id, name, description }) => ({
@@ -186,11 +186,14 @@ describe('teacher topic bank', () => {
     const dialog = await screen.findByRole('dialog')
     await within(dialog).findByLabelText('編輯語言')
     expect(within(dialog).getAllByLabelText('1 分')[0]).not.toHaveAttribute('readonly')
+    await user.type(within(dialog).getAllByLabelText('維度名稱')[0]!, '！')
     await user.click(within(dialog).getByRole('button', { name: '儲存' }))
+    await waitFor(() => expect(submitted).toHaveLength(1))
     await selectLanguage(dialog, 'English')
     expect(within(dialog).getAllByLabelText('1 分')[0]).toHaveAttribute('readonly')
+    await user.type(within(dialog).getAllByLabelText('維度名稱')[0]!, '!')
     await user.click(within(dialog).getByRole('button', { name: '儲存' }))
-    await within(dialog).findByText('已儲存維度。')
+    await waitFor(() => expect(submitted).toHaveLength(2))
     expect(submitted.map((body) => body.dimensions[0]!.rubric)).toEqual([dimension.rubric, undefined])
   })
 
