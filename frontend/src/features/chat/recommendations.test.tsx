@@ -1,4 +1,4 @@
-import { act, renderHook, screen, within } from '@testing-library/react'
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Link, Route, Routes } from 'react-router'
@@ -82,6 +82,38 @@ describe('推薦文字只在 Chrome 裝置端翻譯', () => {
     expect(screen.getByText('為什麼？')).toBeInTheDocument()
     expect(create).toHaveBeenCalledWith({ sourceLanguage: 'es-ES', targetLanguage: 'zh-TW' })
     expect(translate.mock.calls).toEqual([[spanish.reason], [spanish.question]])
+  })
+
+  it('保留理由與思考題中重複出現的版本書名，共用前綴時先辨識完整書名', async () => {
+    const { translate } = stubTranslator('Google Chrome')
+    const titles = ['Ética', 'Ética (I) [A]']
+    const spanish = {
+      ...book,
+      editions: titles.map(title => ({ ...book.editions[0]!, title })),
+      reason: 'Lee Ética (I) [A] y Ética.',
+      question: '¿Qué propone Ética (I) [A]?',
+    }
+    server.use(http.get('/api/conversations/c1/recommendations', () => HttpResponse.json({ ...recommendationReady, recommendations: [spanish] })))
+    translate.mockResolvedValueOnce('讀').mockResolvedValueOnce('與').mockResolvedValueOnce('如何看待')
+    renderConversation('ended', 'ready', 'es')
+    expect(await screen.findByText('讀 Ética (I) [A] 與 Ética.')).toBeInTheDocument()
+    expect(screen.getByText('如何看待 Ética (I) [A]?')).toBeInTheDocument()
+    expect(translate.mock.calls).toEqual([['Lee'], ['y'], ['¿Qué propone']])
+  })
+
+  it('短書名不拆開拉丁單字或個資佔位詞', async () => {
+    const { translate } = stubTranslator('Google Chrome')
+    const item = {
+      ...book,
+      editions: ['It', 'E'].map(title => ({ ...book.editions[0]!, title })),
+      reason: 'Italy and It',
+      question: 'Ask [EMAIL] why',
+    }
+    server.use(http.get('/api/conversations/c1/recommendations', () => HttpResponse.json({ ...recommendationReady, recommendations: [item] })))
+    renderConversation('ended', 'ready', 'en')
+    await waitFor(() => expect(translate.mock.calls).toEqual([['Italy and'], ['Ask'], ['why']]))
+    expect(await screen.findByText('EN Italy and It')).toBeInTheDocument()
+    expect(screen.getByText('EN Ask [EMAIL] EN why')).toBeInTheDocument()
   })
 
   it('切換語言只翻理由與思考題，同一頁切回時沿用譯文，書目不變且不發出網路請求', async () => {
