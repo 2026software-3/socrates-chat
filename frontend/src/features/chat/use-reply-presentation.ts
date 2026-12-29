@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { decodeHtmlEntities } from '@/lib/html-decode'
 
 type InkBatch = { start: number; end: number; at: number }
 const emptyBatches: readonly InkBatch[] = []
 
 /** Keep rendering pace separate from the runtime so voice and saved replies use raw SSE text. */
-export function useReplyPresentation(id: string | undefined, rawText: string, running: boolean, failed: boolean, animate: boolean) {
-  const text = decodeHtmlEntities(rawText)
+export function useReplyPresentation(id: string | undefined, text: string, running: boolean, failed: boolean, animate: boolean) {
   const letters = Array.from(text)
   const cursor = useRef({ id, end: 0, batches: emptyBatches })
   const [display, setDisplay] = useState({ id, end: 0, batches: emptyBatches })
@@ -61,4 +59,3 @@ export function useReplyPresentation(id: string | undefined, rawText: string, ru
     letters,
   }
 }
-
