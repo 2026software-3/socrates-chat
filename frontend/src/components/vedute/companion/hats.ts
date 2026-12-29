@@ -1,5 +1,5 @@
-import { BoxGeometry, Matrix4, Vector3, type Group } from 'three'
-import { cord, group, mesh, oval, sides, turned, type Triple } from './shapes'
+import { BoxGeometry, Matrix4, SphereGeometry, Vector3, type Group } from 'three'
+import { cord, group, mesh, oval, ring, sides, turned, type Triple } from './shapes'
 
 /** Two olive branches that meet over the forehead. The worked example for new parts in README.md. */
 export function oliveWreath(part: Group) {
@@ -52,4 +52,32 @@ export function strawHat(part: Group) {
     [0.98, 0.04], [0.97, 0.2], [0.94, 0.36], [0.88, 0.5], [0.78, 0.61], [0.63, 0.69], [0.43, 0.74], [0.22, 0.76], [0, 0.765],
   ], { rotation: seam })
   turned(hat, 'sage', [[0.97, 0.07], [1.005, 0.08], [0.985, 0.3], [0.94, 0.31]])
+}
+
+/** A red New Year official's cap with short wings and a square-holed coin over the forehead. */
+export function fortuneHat(part: Group) {
+  const deep: Triple = [1, 1, 0.92]
+  turned(part, 'cinnabar', [
+    [0.8, 0.6], [0.97, 0.57], [0.99, 0.62], [0.985, 0.73], [0.96, 0.84], [0.91, 0.94], [0.83, 1.02], [0.7, 1.08], [0.5, 1.12], [0, 1.14],
+  ], { scale: deep })
+  turned(part, 'gold', [[0.98, 0.565], [1.012, 0.575], [1.006, 0.7], [0.98, 0.71]], { scale: deep })
+  // The raised back of the cap, edged with a cord. Its lower part would be hidden inside the crown.
+  mesh(part, new SphereGeometry(1, 28, 11, 0, Math.PI * 2, 0, 1.9), 'cinnabar', { position: [0, 1.1, -0.26], scale: [0.68, 0.45, 0.46] })
+  cord(part, 'gold', 0.022, Array.from({ length: 11 }, (_, i): Triple => {
+    const a = (i / 10 - 0.5) * Math.PI * 0.98
+    return [Math.sin(a) * 0.685, 1.1 + Math.cos(a) * 0.455, -0.24]
+  }))
+
+  const coin = group(part, { position: [0, 0.83, 0.9], rotation: [-0.24, 0, 0] })
+  oval(coin, 'gold', [0, 0, 0], [0.18, 0.18, 0.04])
+  ring(coin, 'bronze', 0.162, 0.014, { position: [0, 0, 0.022] })
+  cord(coin, 'bronze', 0.012, [[-0.05, -0.05, 0.045], [-0.05, 0.05, 0.045], [0.05, 0.05, 0.045], [0.05, -0.05, 0.045]], true)
+
+  for (const s of sides) {
+    const wing = group(part, { position: [0.93 * s, 0.86, -0.12], rotation: [0, 0, 0.16 * s] })
+    cord(wing, 'gold', 0.026, [[0, 0, 0], [0.12 * s, 0.01, 0], [0.24 * s, 0, 0]])
+    mesh(wing, new SphereGeometry(1, 20, 6), 'cinnabar', { position: [0.4 * s, 0, 0], scale: [0.23, 0.115, 0.03] })
+    ring(wing, 'gold', 0.115, 0.014, { position: [0.4 * s, 0, 0], scale: [2, 1, 1] })
+    oval(wing, 'gold', [0.4 * s, 0, 0.025], [0.045, 0.045, 0.02])
+  }
 }
