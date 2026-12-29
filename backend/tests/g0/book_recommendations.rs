@@ -6243,4 +6243,60 @@ mod migrated_digest_and_embedding_tests {
         assert!(events[1][0].as_str().unwrap().contains("New note"));
         server.abort();
     }
+
+    #[sqlx::test]
+    async fn existing_catalog_html_is_plain_in_responses_and_selection(pool: PgPool) {
+        let book: Book = sqlx::query_as(
+            "INSERT INTO books(title,language,description)
+             VALUES('Synthetic','en','<p>A &amp; B</p>') RETURNING *",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(serde_json::to_value(&book).unwrap()["description"], "A & B");
+        let work = get_work(&pool, book.work_id).await.unwrap().unwrap();
+        let candidate = Candidate::from_work(work, false, "en").unwrap();
+        assert_eq!(candidate.editions[0].description.as_deref(), Some("A & B"));
+    }
+
+    #[sqlx::test]
+    async fn confirmed_public_description_is_embedded_once_and_conflicts_drop_out(pool: PgPool) {
+        BookOpenAi::seed(&pool).await;
+        let app = Router::new().route(
+            "/",
+            post(|AxumJson(payload): AxumJson<Value>| async move {
+                assert_eq!(
+                    payload["input"],
+                    json!(["Example\nTest Author\nPublic book text"])
+                );
+                AxumJson(json!({
+                    "model": "synthetic-model",
+                    "data": [{"index": 0, "embedding": vec![1.0; DIMENSIONS]}],
+                    "usage": {"total_tokens": 7}
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Embeddings::synthetic(format!("http://{}/", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        sqlx::query("INSERT INTO external_book_knowledge(title_key,author_key,verified_title_key,verified_author_key,language,name,editions,identities)
+            VALUES ('example','test author','example','test author','en',$1,$2,ARRAY['source:synthetic'])")
+            .bind(sqlx::types::Json(json!({"title":"Example","author":"Test Author"})))
+            .bind(sqlx::types::Json(json!([{"book":{"description":"<p>Public book text</p>"}}])))
+            .execute(&pool).await.unwrap();
+        // The catalog indexer visits each supported language. The one English
+        // document should be requested exactly once across all passes.
+        let first = index_catalog(&pool, &client).await.unwrap();
+        assert_eq!((first.indexed, first.calls), (1, 1));
+        let second = index_catalog(&pool, &client).await.unwrap();
+        assert_eq!((second.indexed, second.calls), (0, 0));
+        // Clear its vector so a stale cache cannot hide a broken conflict filter.
+        sqlx::query("UPDATE external_book_knowledge SET conflicted=true, name=name-'retrieval'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let last = index_catalog(&pool, &client).await.unwrap();
+        assert_eq!((last.indexed, last.calls), (0, 0));
+        server.abort();
+    }
 }

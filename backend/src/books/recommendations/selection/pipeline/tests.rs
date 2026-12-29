@@ -175,18 +175,6 @@ fn only_supplementary_open_library_searches_get_a_shorter_budget() {
     assert!(supplemental_deadline(RecommendationSource::GoogleBooks, true, true).is_none());
 }
 
-#[sqlx::test]
-async fn existing_catalog_html_is_plain_in_responses_and_selection(pool: sqlx::PgPool) {
-    let b:crate::books::store::Book=sqlx::query_as("INSERT INTO books(title,language,description) VALUES('Synthetic','en','<p>A &amp; B</p>') RETURNING *").fetch_one(&pool).await.unwrap();
-    assert_eq!(serde_json::to_value(&b).unwrap()["description"], "A & B");
-    let work = crate::books::store::get_work(&pool, b.work_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let c = Candidate::from_work(work, false, "en").unwrap();
-    assert_eq!(c.editions[0].description.as_deref(), Some("A & B"));
-}
-
 #[test]
 fn recommendations_test_the_students_reason_and_allow_book_first_openings() {
     let proposal = include_str!("../../proposal_prompt.txt");

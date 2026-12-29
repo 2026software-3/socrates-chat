@@ -248,48 +248,4 @@ mod tests {
         assert_eq!(order.len(), 1);
         assert_eq!(order[0].title, "specific dilemma");
     }
-
-    #[sqlx::test]
-    async fn confirmed_public_description_is_embedded_once_and_conflicts_drop_out(pool: PgPool) {
-        use axum::{Json, Router, routing::post};
-        use serde_json::Value;
-        crate::ai::book_openai::BookOpenAi::seed(&pool).await;
-        let app=Router::new().route("/",post(|Json(payload):Json<Value>|async move{
-            assert_eq!(payload["input"],json!(["Example\nTest Author\nPublic book text"]));
-            Json(json!({"model":"synthetic-model","data":[{"index":0,"embedding":vec![1.0;DIMENSIONS]}],"usage":{"total_tokens":7}}))
-        }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = Embeddings::synthetic(format!("http://{}/", listener.local_addr().unwrap()));
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        sqlx::query("INSERT INTO external_book_knowledge(title_key,author_key,verified_title_key,verified_author_key,language,name,editions,identities)
-            VALUES ('example','test author','example','test author','en',$1,$2,ARRAY['source:synthetic'])")
-            .bind(sqlx::types::Json(json!({"title":"Example","author":"Test Author"})))
-            .bind(sqlx::types::Json(json!([{"book":{"description":"<p>Public book text</p>"}}])))
-            .execute(&pool).await.unwrap();
-        let mut stats = IndexStats::default();
-        for _ in 0..2 {
-            let entries = documents(&pool, &client, "en", None, 4, &mut stats)
-                .await
-                .unwrap();
-            assert_eq!(entries.len(), 1);
-            assert_eq!(stats.calls, 1);
-        }
-        assert!(
-            documents(&pool, &client, "es", None, 4, &mut stats)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        sqlx::query("UPDATE external_book_knowledge SET conflicted=true")
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert!(
-            documents(&pool, &client, "en", None, 4, &mut stats)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        server.abort();
-    }
 }
