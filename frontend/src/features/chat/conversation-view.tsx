@@ -26,6 +26,7 @@ import { createEditHandoff, MessageEditProvider, useMessageEdit } from '@/featur
 import { DiscussionCompleted, EndConfirmation } from '@/features/chat/dialogue-end-dialogs'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
+import type { OnDeviceTranslations } from '@/lib/use-on-device-translation'
 import { RecommendationsPanel } from '@/features/chat/recommendations-panel'
 import { translate, useI18n, useT } from '@/i18n'
 import { DEFAULT_LANG, isLang } from '@/i18n/define'
@@ -195,6 +196,8 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     () => pickGuidingQuestion(detail.id, detail.guiding_questions ?? []),
     [detail.id, detail.guiding_questions],
   )
+  // 切換帳號語言時，總結重新載入會暫時卸載書單。只在這個對話頁重用譯文與進行中的翻譯。
+  const [recommendationTranslations] = useState<OnDeviceTranslations>(() => new Map())
   const [summaryReady, setSummaryReady] = useState(false)
   const [realtimeLive, setRealtimeLive] = useState(false)
   const navigate = useNavigate()
@@ -347,7 +350,15 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
             {summaryReady ? (
               <>
                 <div className="min-w-0 empty:hidden"><RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} detailsRef={setRadarDetail} /></div>
-                <div className="min-w-0 empty:hidden lg:col-span-2"><RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /></div>
+                <div className="min-w-0 empty:hidden lg:col-span-2">
+                  <RecommendationsPanel
+                    conversationId={detail.id}
+                    sourceLanguage={final?.language}
+                    translations={recommendationTranslations}
+                    pollMs={pollMs}
+                    maxPollMs={maxPollMs}
+                  />
+                </div>
               </>
             ) : null}
             <div className="flex min-w-0 flex-col gap-3 lg:col-span-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end">

@@ -18,6 +18,7 @@ import { LIMITS, overLimit } from '@/lib/limits'
 import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
 import type { Classroom, Page as PageResult, SummaryTranslation, TeacherSummary, Topic } from '@/lib/types'
+import { useOnDeviceTranslation } from '@/lib/use-on-device-translation'
 import { useFetch } from '@/lib/use-fetch'
 
 function SummaryField({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: string | null }) {
@@ -88,6 +89,11 @@ export function SummaryCard({ row, linkStudent = true, linkState }: { row: Teach
   const visible = shown ?? row
   const masked = row.stance === 'message' && row.reasons === 'message'
 
+  const claim = useOnDeviceTranslation(
+    row.language,
+    lang,
+    shown && !masked && row.claim && row.claim !== 'message' ? [row.claim] : undefined,
+  )?.[0]
   const waiting = translating || jobRunning
 
   async function translate() {
@@ -144,7 +150,14 @@ export function SummaryCard({ row, linkStudent = true, linkState }: { row: Teach
           {endedAt}
         </div>
       )}
-      {row.claim && <p className="type-body-strong border-l-3 border-ink bg-paper p-4 text-ink">{row.claim}</p>}
+      {row.claim && (
+        <p className="type-body-strong border-l-3 border-ink bg-paper p-4 text-ink">
+          {shown && !claim && row.language !== lang && !masked && (
+            <span className="type-note mr-2 text-ink-soft">{t('teacher.summaries.original')}</span>
+          )}
+          {claim ?? row.claim}
+        </p>
+      )}
       <dl className="space-y-4">
         <SummaryField icon={ShieldCheck} label={t('teacher.summaries.stance')} value={visible.stance} />
         <SummaryField icon={Lightbulb} label={t('teacher.summaries.reasons')} value={visible.reasons} />

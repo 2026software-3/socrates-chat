@@ -11,6 +11,8 @@ export const E2E_PASSWORD = 'e2e-password'
 
 export const E2E_SESSION_KEY = 'e2e-session-role'
 
+export const E2E_EMAIL_WITHOUT_DISPLAY_NAME_KEY = 'e2e-email-without-display-name'
+
 /** localStorage 有這個 key 時，登入中的帳號要先改密碼；值是目前的臨時密碼，改成功後移除。 */
 export const E2E_TEMP_PASSWORD_KEY = 'e2e-temp-password'
 
