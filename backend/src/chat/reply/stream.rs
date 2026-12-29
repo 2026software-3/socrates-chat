@@ -58,28 +58,6 @@ fn emit(reply: &LiveReply, sent: &mut String, emitted: &mut bool, piece: &str) {
     }
 }
 
-/// 策略模式的緩衝結構化輸出：在整則回覆期限內取完並驗證形狀後再一次送出給學生。
-pub(super) async fn attempt_exploration_buffered(
-    ai: &dyn AiProvider,
-    state: &AppState,
-    reply: &LiveReply,
-    req: &AiRequest,
-) -> Result<(String, TurnMeta), (AiError, bool, Stage)> {
-    // Local experiment: one buffered structured completion, under the total
-    // response deadline. No JSON or unvalidated reply is streamed to students.
-    let completion = tokio::time::timeout(
-        state.config.ai_total_timeout,
-        ai.complete_json(crate::exploration_structured::request(req)),
-    )
-    .await
-    .map_err(|_| (AiError::classified(Failure::Timeout), false, Stage::Request))?
-    .map_err(|e| (e, false, Stage::Request))?;
-    let (text, meta) = crate::exploration_structured::decode(&completion.content)
-        .map_err(|e| (e, false, Stage::Request))?;
-    reply.delta(&text);
-    Ok((text, meta))
-}
-
 /// 一次 AI 串流呼叫。失敗時回傳「是否已經送出內容給學生」（決定能不能自動重試）與失敗的階段：
 /// `request`（還沒開始串流）、`first_chunk`（等第一段時）、`mid_stream`（收到片段之後）、
 /// `empty_reply`（串流正常結束但沒有文字）。

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readTree, type ArgumentNode, type KeyedNode } from '@/features/chat/argument-tree'
+import { readTree, type ArgumentNode, type KeyedNode, type Lens } from '@/features/chat/argument-tree'
 import { TURN } from '@/features/chat/olive-scene'
 import { buildWhole, planWhole } from '@/features/chat/olive-whole'
 
@@ -77,4 +77,23 @@ it('grows the current claim above the soil and keeps the first claim in it', () 
   expect(bottom(TURN)).toBeLessThan(ground)
   expect(places.original!.y).toBeGreaterThan(ground)
   expect(places['original-0']!.y).toBeGreaterThan(bottom('original'))
+})
+
+it('points an arrow from the first claim, through the change of mind, to the current claim', () => {
+  const draw = (tree: ReturnType<typeof read>, lens?: Lens) => {
+    const plan = planWhole(tree, 1152)!
+    return buildWhole({ tree, plan, heights: Object.fromEntries([...plan.keys()].map((key) => [key, 80])), width: 1152, lens })
+  }
+  const { turn, places, origin } = draw(fitting['a typical tree'])
+  const { from, to } = turn!
+  expect(from[1] + origin[1]).toBeCloseTo(places.original!.y)
+  expect(to[1] + origin[1]).toBeCloseTo(places.current!.y + places.current!.height)
+  for (const [x] of [from, to]) for (const key of ['original', TURN, 'current']) {
+    expect(x + origin[0]).toBeGreaterThan(places[key]!.x)
+    expect(x + origin[0]).toBeLessThan(places[key]!.x + places[key]!.width)
+  }
+  expect(turn!.faint).toBe(false)
+  expect(draw(fitting['a typical tree'], 'change').turn!.faint).toBe(false)
+  expect(draw(fitting['a typical tree'], 'support').turn!.faint).toBe(true)
+  expect(draw(fitting['no first claim']).turn).toBeNull()
 })

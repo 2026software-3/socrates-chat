@@ -273,8 +273,8 @@ async fn persist_summary(
     .bind(id)
     .bind(s.stance)
     .bind(s.reasons)
-    .bind(if let Some(context) = local_context {
-        crate::exploration_store::local_rule_version(&context.registry)
+    .bind(if local_context.is_some() {
+        crate::exploration_store::LOCAL_RULE_VERSION
     } else {
         rules_version(&src.language)
     })

@@ -14,7 +14,6 @@ use uuid::Uuid;
 
 #[derive(Deserialize)]
 struct Row {
-    strategy_policy: Option<socrates_chat_backend::exploration_strategy::Policy>,
     #[serde(default, alias = "local_active")]
     dynamic: bool,
     prompt_version: Option<String>,
@@ -64,18 +63,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         ));
         if row.turn_index <= entry.1 || entry.2 != row.group_id {
             return Err(format!("invalid order/group at row {}", line_no + 1).into());
-        }
-        if entry.1 == 0 {
-            if row
-                .strategy_policy
-                .as_ref()
-                .is_some_and(|p| !row.dynamic || !p.valid())
-            {
-                return Err("invalid replay strategy policy".into());
-            }
-            entry.0.strategy = row
-                .strategy_policy
-                .map(socrates_chat_backend::exploration_strategy::State::new);
         }
         if entry.1 != 0 && entry.0.local_autonomy != row.dynamic {
             return Err(format!("mixed replay modes at row {}", line_no + 1).into());
@@ -157,7 +144,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             json!({"conversation_id":row.conversation_id,"group_id":row.group_id,"topic_group":row.topic_group,"language":row.language,
             "turn_index":row.turn_index,"accepted":accepted,"scores":entry.0.scores,"progress":progress,"progress_observed":progress_observed,"candidate":entry.0.candidate,"reason":reason,
             "human_action":row.human_action,"ready_interval":row.ready_interval,"stop_interval":row.stop_interval,
-            "rule_version":if row.dynamic {exploration_store::local_rule_version(&entry.0)} else {"addc-v0.2"},"parameter_version":parameters.version,
+            "rule_version":if row.dynamic {exploration_store::LOCAL_RULE_VERSION} else {"addc-v0.2"},"parameter_version":parameters.version,
             "mode":if row.dynamic {"dynamic"} else {"shadow"},"mathematics":socrates_chat_backend::exploration_debug::mathematics(&entry.0)})
         );
     }

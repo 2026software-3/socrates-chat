@@ -340,7 +340,7 @@ pub(super) async fn save_reply(
     .bind(conv.id)
     .bind(text)
     .bind(if let Some(context) = exploration.filter(|c| c.registry.local_autonomy) {
-        let mut version = crate::exploration_store::local_rule_version(&context.registry).to_owned();
+        let mut version = crate::exploration_store::LOCAL_RULE_VERSION.to_owned();
         // 結構化串流的回覆記下傳輸方式，日後比較兩種格式時分得出來
         if structured {
             version = format!("{version}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME);

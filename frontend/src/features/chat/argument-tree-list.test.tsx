@@ -93,6 +93,11 @@ describe('argument tree list', () => {
     expect(container).not.toHaveTextContent('放棄')
   })
 
+  it('says in words that the change leads from the first claim to the current one', () => {
+    show(shifted)
+    expect(screen.getByText('想法轉變').closest('summary')).toHaveTextContent('從起初的主張轉到目前的主張')
+  })
+
   it('shows only the current claim and its reasons when the position never changed', () => {
     show(treeOf(node('claim', '支持使用工具', 1, [node('premise', '節省時間', 1)])))
     expect(screen.getByRole('region', { name: '目前的主張' })).toBeInTheDocument()
