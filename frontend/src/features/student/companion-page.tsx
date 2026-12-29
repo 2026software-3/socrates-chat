@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useContext, useId, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Check, LogOut, Pencil, Plus, Shirt, Store, X } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/page'
@@ -8,6 +8,7 @@ import { Companion } from '@/components/vedute/companion/companion'
 import { partImage } from '@/components/vedute/companion/part-images'
 import { slots, type Outfit, type Slot } from '@/components/vedute/companion/parts-index'
 import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
+import { StudentAvatarContext } from '@/components/vedute/shell/shell-context'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
@@ -82,6 +83,7 @@ function LookTabs({ ref, look, onLook, actions, children }: {
 /** Choosing an outfit is wearing it, so the chosen tab is always the one shown elsewhere. */
 function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] }) {
   const { t, lang } = useI18n()
+  const { reload: reloadAvatar } = useContext(StudentAvatarContext)
   const [look, setLook] = useState(() => activeNumber(outfits))
   const outfit = wearable(outfits.find(({ number }) => number === look) ?? bare, parts)
   const [notification, setNotification] = useState<ToastNotification | null>(null)
@@ -102,6 +104,7 @@ function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] })
         await api.put(`/api/outfits/${number}/active`)
         state.worn = number
       }
+      reloadAvatar()
       setNotification({ id: ++ids.current, kind: 'success', message: t('companion.changed', { number: state.worn }) })
     } catch (error) {
       state.wanted = state.worn
@@ -144,6 +147,7 @@ function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] })
 
 function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; parts: PartView[]; reloadParts: () => void }) {
   const { t, lang } = useI18n()
+  const { reload: reloadAvatar } = useContext(StudentAvatarContext)
   const [params, setParams] = useSearchParams()
   const look = lookFrom(params, activeNumber(outfits))
   /** Changes not saved yet, per outfit, so looking at another one loses nothing. */
@@ -194,6 +198,7 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
     try {
       const answer = await api.put<OutfitView>(`/api/outfits/${look}`, outfit)
       setSaved((current) => ({ ...current, [look]: answer }))
+      reloadAvatar()
       setEffect({ id: ++ids.current, kind: 'saved' })
       setNotification({ id: ++ids.current, kind: 'success', message: t('companion.saved', { number: look }) })
     } catch (error) {

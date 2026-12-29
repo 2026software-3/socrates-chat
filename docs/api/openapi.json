@@ -119,11 +119,21 @@
             "schema": {
               "$ref": "#/components/schemas/ActivityStatus"
             }
+          },
+          {
+            "name": "closes_before",
+            "in": "query",
+            "description": "只列進行中（已發布、已開放、未截止，活動與教室都未封存）且在這個時間之前截止的活動，改依 closes_at ASC, id ASC 排序",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "活動分頁，依 created_at DESC, id ASC",
+            "description": "活動分頁，依 created_at DESC, id ASC；有 closes_before 時依 closes_at ASC, id ASC",
             "content": {
               "application/json": {
                 "schema": {
@@ -133,7 +143,7 @@
             }
           },
           "400": {
-            "description": "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status）",
+            "description": "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status 或 closes_before）",
             "content": {
               "application/json": {
                 "schema": {
