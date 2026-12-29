@@ -632,7 +632,9 @@ textarea.vedute-dialogue-input {
 }
 
 .vedute-info-hint-content {
-  @apply type-note z-50 max-w-xs border border-ink bg-paper px-3 py-2 text-ink;
+  @apply type-note z-50 border border-ink bg-paper px-3 py-2 text-ink;
+  /* 螢幕比 20rem 窄時（例如 320 寬）縮到可用寬度，不超出畫面 */
+  max-width: min(var(--container-xs), var(--radix-tooltip-content-available-width));
 }
 
 /* 純圖示按鈕的名稱提示：外層的上下內距蓋住與按鈕之間的空隙，滑鼠移到提示上時不會中斷。
