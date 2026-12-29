@@ -41,7 +41,7 @@ function serve(all: ListedActivity[], listed = all) {
       if (!before) return pageOf(listed)
       closing.push(query)
       return pageOf(all
-        .filter((a) => a.status === 'published' && a.closes_at && Date.parse(a.closes_at) > Date.now() && a.closes_at < before)
+        .filter((a) => a.status === 'published' && (!a.opens_at || Date.parse(a.opens_at) <= Date.now()) && a.closes_at && Date.parse(a.closes_at) > Date.now() && a.closes_at < before)
         .sort((a, b) => a.closes_at!.localeCompare(b.closes_at!))
         .slice(0, Number(query.get('limit'))))
     }),
@@ -61,6 +61,16 @@ function serve(all: ListedActivity[], listed = all) {
 function setup(lang?: 'en' | 'es', roles?: { admin: true }) {
   mockClassrooms()
   return renderTeacherPage(<ActivitiesPanel classroomId={ROOM_A} detailBase={base} />, lang, roles)
+}
+
+/** 離開再切回分頁會立刻觸發一次定時更新，不必等 30 秒。 */
+function comeBack() {
+  const hidden = vi.spyOn(document, 'hidden', 'get')
+  for (const value of [true, false]) {
+    hidden.mockReturnValue(value)
+    reactAct(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  }
+  hidden.mockRestore()
 }
 
 const card = () => screen.findByRole('region', { name: '待處理' })
@@ -148,14 +158,88 @@ it('drops an activity once its deadline passes and lets the next one in', async 
   setup()
   expect(await cardTitles()).toHaveLength(3)
   vi.setSystemTime(new Date('2026-12-28T10:30:00'))
-  // 回到分頁會立刻更新目前時間，不必等 30 秒
-  const hidden = vi.spyOn(document, 'hidden', 'get')
-  for (const value of [true, false]) {
-    hidden.mockReturnValue(value)
-    reactAct(() => { document.dispatchEvent(new Event('visibilitychange')) })
-  }
-  hidden.mockRestore()
+  comeBack()
   await waitFor(async () => expect(await cardTitles()).toEqual(['合成活動2', '合成活動3', '合成活動4']))
+})
+
+it('shows the card once a scheduled activity opens while the page stays open', async () => {
+  const closing = serve([act('1', '2026-12-29T09:00:00', { opens_at: iso('2026-12-28T10:05:00') })])
+  setup()
+  await screen.findByRole('link', { name: '合成活動1' })
+  await waitFor(() => expect(closing).toHaveLength(1))
+  noCard()
+  vi.setSystemTime(new Date('2026-12-28T10:05:00'))
+  comeBack()
+  expect(await cardTitles()).toEqual(['合成活動1'])
+})
+
+it('adds a newly opened activity by deadline, still at most three', async () => {
+  serve([
+    act('1', '2026-12-28T12:00:00'), act('3', '2026-12-30T09:00:00'), act('4', '2026-12-31T09:00:00'),
+    act('2', '2026-12-29T09:00:00', { opens_at: iso('2026-12-28T10:05:00') }),
+  ])
+  setup()
+  expect(await cardTitles()).toEqual(['合成活動1', '合成活動3', '合成活動4'])
+  vi.setSystemTime(new Date('2026-12-28T10:05:00'))
+  comeBack()
+  await waitFor(async () => expect(await cardTitles()).toEqual(['合成活動1', '合成活動2', '合成活動3']))
+})
+
+it('keeps the card without an error when a background refresh fails, then recovers', async () => {
+  const activities = [act('1', '2026-12-29T09:00:00')]
+  serve(activities)
+  setup()
+  const heading = within(await card()).getByRole('heading', { level: 3 })
+  let failures = 0
+  let failing = true
+  server.use(http.get('/api/activities', ({ request }) => {
+    if (!failing || !new URL(request.url).searchParams.has('closes_before')) return undefined
+    failures += 1
+    return apiError(500, 'internal')
+  }))
+  for (const count of [1, 2]) {
+    // 前一次還沒結束時不會重送，所以重複觸發到下一次失敗為止
+    await waitFor(() => { comeBack(); expect(failures).toBeGreaterThanOrEqual(count) })
+    expect(heading).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  }
+  failing = false
+  activities.push(act('2', '2026-12-30T09:00:00'))
+  await waitFor(async () => { comeBack(); expect(await cardTitles()).toEqual(['合成活動1', '合成活動2']) })
+  expect(heading).toBeInTheDocument()
+})
+
+it('does not overlap background requests and keeps the card while one is pending', async () => {
+  serve([act('1', '2026-12-29T09:00:00')])
+  setup()
+  const heading = within(await card()).getByRole('heading', { level: 3 })
+  let requests = 0
+  let release = () => {}
+  const released = new Promise<void>((resolve) => { release = resolve })
+  server.use(http.get('/api/activities', async ({ request }) => {
+    if (!new URL(request.url).searchParams.has('closes_before')) return undefined
+    requests += 1
+    await released
+    return pageOf([act('2', '2026-12-30T09:00:00')])
+  }))
+  comeBack()
+  await waitFor(() => expect(requests).toBe(1))
+  comeBack()
+  comeBack()
+  expect(heading).toBeVisible()
+  release()
+  await waitFor(async () => expect(await cardTitles()).toEqual(['合成活動2']))
+  expect(requests).toBe(1)
+})
+
+it('asks once with the new range after midnight', async () => {
+  const closing = serve([act('1', '2026-12-30T09:00:00'), act('2', '2027-01-01T09:00:00')])
+  setup()
+  expect(await cardTitles()).toEqual(['合成活動1'])
+  vi.setSystemTime(new Date('2026-12-29T00:00:10'))
+  comeBack()
+  await waitFor(async () => expect(await cardTitles()).toEqual(['合成活動1', '合成活動2']))
+  expect(closing.map((q) => q.get('closes_before'))).toEqual([iso('2027-01-01T00:00:00'), iso('2027-01-02T00:00:00')])
 })
 
 it('lets an administrator extend, but not when the classroom is archived', async () => {
