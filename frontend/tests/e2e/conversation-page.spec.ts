@@ -323,6 +323,15 @@ test('a discussion that can end says what ending does, without covering the conv
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation-suggest-end.png')
+
+  const dismiss = guidance.getByRole('button', { name: '關閉收尾提示' })
+  await dismiss.focus()
+  await page.keyboard.press('Enter')
+  await expect(guidance).toHaveCount(0)
+  await expect(end).toBeFocused()
+  await expect(end).toHaveAttribute('data-vedute-variant', 'primary')
+  await expect(log.locator('[data-role]').last()).toBeInViewport()
+  await expectNoA11yViolations(page)
 })
 
 test('interrupted reply retains text and retries through the existing stream endpoint', async ({ page }) => {

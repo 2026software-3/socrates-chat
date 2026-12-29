@@ -740,6 +740,20 @@ describe('ConversationPage: suggest end', () => {
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
   })
 
+  it('dismisses the guidance while keeping the end action prominent and usable', async () => {
+    mockDetail(makeDetail({ suggest_end: true }))
+    renderPage()
+    const dismiss = await screen.findByRole('button', { name: '關閉收尾提示' })
+    await userEvent.click(dismiss)
+    expect(screen.queryByTestId('suggest-end')).not.toBeInTheDocument()
+    const end = screen.getByRole('button', { name: '結束討論' })
+    expect(end).toHaveAttribute('data-vedute-variant', 'primary')
+    expect(end).not.toHaveAttribute('aria-describedby')
+    expect(end).toHaveFocus()
+    await userEvent.click(end)
+    expect(await screen.findByRole('alertdialog')).toBeVisible()
+  })
+
   it('lets the student end at any time without the guidance', async () => {
     mockDetail(makeDetail({ suggest_end: false }))
     renderPage()

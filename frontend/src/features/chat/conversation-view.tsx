@@ -1,9 +1,9 @@
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { AssistantRuntimeProvider, useAuiState, useLocalRuntime } from '@assistant-ui/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router'
-import { ArrowRight, ChartColumn, Eye, Flag } from 'lucide-react'
+import { ArrowRight, ChartColumn, Eye, Flag, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { useConversationWorkspace } from '@/components/vedute/shell/shell-context'
 import { Alert } from '@/components/vedute/alert'
@@ -42,6 +42,8 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   const [loaded] = useState(detail)
   const [status, setStatus] = useState<ConversationStatus>(detail.status)
   const [suggestEnd, setSuggestEnd] = useState(detail.suggest_end)
+  const [guidanceDismissed, setGuidanceDismissed] = useState(false)
+  const endTrigger = useRef<HTMLButtonElement>(null)
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState<unknown>()
   const [completionOpen, setCompletionOpen] = useState(false)
@@ -232,6 +234,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
   const reportPath = `/complaint?conversation=${encodeURIComponent(detail.id)}`
   // 頁首「結束討論」旁：隱私鎖頭與「更多」（回報此對話的問題），輸入區因此只佔一列（#1025，2026-12-20）
+  const showGuidance = !ended && suggestEnd && !guidanceDismissed
   const endControl = ended ? null : (
     // 鎖頭與更多是 44×44 圖示鈕，觸控區互相重疊 8 讓圖示靠近（留白 20）；結束討論與更多圖示的留白也約 20
     <div className="flex items-center">
@@ -245,7 +248,8 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       <MoreMenu label={t('chat.more')} items={[{ label: t('complaints.report'), icon: Flag, onSelect: () => navigate(reportPath) }]} />
       </div>
       <span className="ms-1">
-        <EndDiscussion ended={ended} suggestEnd={suggestEnd} pending={ending} error={endError}
+        <EndDiscussion ended={ended} suggestEnd={suggestEnd} showGuidance={showGuidance} trigger={endTrigger}
+          pending={ending} error={endError}
           onClearError={() => setEndError(undefined)} onConfirm={endDiscussion} />
       </span>
     </div>
@@ -293,10 +297,20 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           <RoundCount uncounted={uncounted} saved={final?.turn_count} />
           {ended && <span className="type-note text-ink-soft">{t('chat.end.readonlyShort')}</span>}
         </div>
-        {!ended && suggestEnd && (
+        {showGuidance && (
           <Alert className="dialogue-suggest-end" data-testid="suggest-end">
-            <p className="font-medium">{t('chat.suggestEnd.title')}</p>
-            <p id={SUGGEST_END_BODY_ID}>{t('chat.suggestEnd.body')}</p>
+            <div className="flex items-start gap-2">
+              <div className="flex-1">
+                <p className="font-medium">{t('chat.suggestEnd.title')}</p>
+                <p id={SUGGEST_END_BODY_ID}>{t('chat.suggestEnd.body')}</p>
+              </div>
+              <VeduteButton variant="icon" aria-label={t('chat.suggestEnd.dismiss')} onClick={() => {
+                setGuidanceDismissed(true)
+                endTrigger.current?.focus({ preventScroll: true })
+              }}>
+                <X className="size-4" aria-hidden="true" />
+              </VeduteButton>
+            </div>
           </Alert>
         )}
 
@@ -388,17 +402,18 @@ const SUGGEST_END_BODY_ID = 'dialogue-suggest-end-body'
 type EndProps = {
   ended: boolean
   suggestEnd: boolean
+  showGuidance: boolean
+  trigger: RefObject<HTMLButtonElement | null>
   pending: boolean
   error: unknown
   onClearError: () => void
   onConfirm: () => Promise<void>
 }
 
-function EndDiscussion({ ended, suggestEnd, pending, error, onClearError, onConfirm }: EndProps) {
+function EndDiscussion({ ended, suggestEnd, showGuidance, trigger, pending, error, onClearError, onConfirm }: EndProps) {
   const t = useT()
   const running = useAuiState((s) => s.thread.isRunning)
   const [open, setOpen] = useState(false)
-  const trigger = useRef<HTMLButtonElement>(null)
 
   if (ended) return null
 
@@ -406,7 +421,7 @@ function EndDiscussion({ ended, suggestEnd, pending, error, onClearError, onConf
     <VeduteButton
       variant={suggestEnd ? 'primary' : 'quiet'}
       ref={trigger}
-      aria-describedby={suggestEnd ? SUGGEST_END_BODY_ID : undefined}
+      aria-describedby={showGuidance ? SUGGEST_END_BODY_ID : undefined}
       disabled={running || pending}
       onClick={() => {
         onClearError()
