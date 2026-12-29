@@ -55,7 +55,6 @@ describe('AdminKeysPage', () => {
     expect(screen.queryByText(/請求次數|token/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /新增|更換|測試/ })).not.toBeInTheDocument()
-    expect(screen.getByText(/看不到用量與完整 key，也不能新增或更換/)).toBeInTheDocument()
   })
 
   it('shows empty and error states', async () => {

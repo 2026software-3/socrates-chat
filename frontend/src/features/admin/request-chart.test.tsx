@@ -24,6 +24,9 @@ describe('RequestChart', () => {
     expect(screen.getByText(/共 1,250 次請求/)).toBeInTheDocument()
 
     await user.tab()
+    expect(screen.getByRole('button', { name: '請求與延遲趨勢說明' })).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('用左右方向鍵看每一格')
+    await user.tab()
     await user.tab()
     expect(chart()).toHaveFocus()
     await user.keyboard('{ArrowLeft}')

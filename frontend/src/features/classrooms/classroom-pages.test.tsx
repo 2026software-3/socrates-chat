@@ -134,6 +134,21 @@ describe('student summary detail', () => {
       .toEqual([`/teacher/classrooms/${ROOM_A}/conversations/c1`, `/teacher/classrooms/${ROOM_A}/conversations/c2`])
   })
 
+  it.each([
+    ['teacher', `/teacher/classrooms/${ROOM_A}/students/${STUDENT}`, '學習總結說明', '總結由 AI 產生。已結束的活動對話可以打開看原文。'],
+    ['admin', `/admin/classrooms/${ROOM_A}/students/${STUDENT}`, '學習總結說明', '總結由 AI 產生。'],
+    ['teacher', `/teacher/classrooms/${ROOM_A}/activities/act-1`, '學生總結說明', '總結由 AI 產生。已結束的活動對話可以打開看原文。'],
+    ['admin', `/admin/classrooms/${ROOM_A}/activities/act-1`, '學生總結說明', '總結由 AI 產生。'],
+  ])('keeps the AI note behind an icon and never offers the original text to an administrator (%s %s)', async (role, route, name, note) => {
+    mockApi()
+    renderAt(route, { [role]: true })
+    const icon = await screen.findByRole('button', { name })
+    expect(icon).toHaveAttribute('data-vedute-info-hint', 'ai')
+    expect(screen.queryByText(/總結由 AI 產生/)).toBeNull()
+    await userEvent.click(icon)
+    expect((await screen.findByRole('tooltip')).textContent).toBe(note)
+  })
+
   it('restores the filters and page of the summary list without putting them in the URL', async () => {
     mockApi()
     const queries: URLSearchParams[] = []

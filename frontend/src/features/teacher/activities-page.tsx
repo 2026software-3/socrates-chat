@@ -3,7 +3,7 @@ import { Archive, CalendarClock, Eye, ListChecks, Pencil, RotateCcw, Send, Squar
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { NameConfirmDialog } from '@/components/name-confirm-dialog'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
@@ -577,10 +577,9 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
       ) : null}
 
       <Dialog open={creating} onOpenChange={setCreating}>
-        <DialogContent className={activityDialogLayout} showCloseButton={false}>
+        <DialogContent className={activityDialogLayout} showCloseButton={false} aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle className="type-h2 font-bold text-ink">{t('teacher.activities.createHeading')}</DialogTitle>
-            <DialogDescription className="type-note text-ink-soft">{t('teacher.activities.createDescription')}</DialogDescription>
           </DialogHeader>
           {classroomId ? null : (
             <Select
@@ -616,6 +615,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
         <DialogContent
           className={activityDialogLayout}
           showCloseButton={false}
+          aria-describedby={undefined}
           onOpenAutoFocus={(event) => {
             if (!extending) return
             event.preventDefault()
@@ -624,7 +624,6 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
         >
           <DialogHeader>
             <DialogTitle className="type-h2 font-bold text-ink">{t('teacher.activities.editHeading')}</DialogTitle>
-            <DialogDescription className="type-note text-ink-soft">{t('teacher.activities.editDescription')}</DialogDescription>
           </DialogHeader>
           {editing ? (
             <ActivityForm

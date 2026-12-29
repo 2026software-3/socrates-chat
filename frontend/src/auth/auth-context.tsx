@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { api, isApiError } from '@/lib/api'
+import { ANSWER_LIMIT_MS, api, ApiError, isApiError } from '@/lib/api'
 import { useI18n } from '@/i18n'
 import { isLang, type Lang } from '@/i18n/define'
 import { clearChatDrafts } from '@/lib/chat-drafts'
@@ -59,8 +59,10 @@ type AuthState =
   | { status: 'authed'; me: Me; switched?: boolean }
 
 type AuthValue = AuthState & {
-  refresh: (signal?: AbortSignal) => Promise<void>
+  /** 讀不到帳號時不會拋出，而是回傳原因 */
+  refresh: (signal?: AbortSignal) => Promise<unknown>
   update: (me: Me) => void
+  /** 伺服器沒有確認登出時拋出原因，登入狀態不變 */
   logout: () => Promise<void>
 }
 
@@ -98,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     heard.current = null
     try {
       let me = await api.get<Me>('/api/me', signal)
-      if (signal?.aborted) return
+      if (signal?.aborted) return signal.reason
       const pick = takeLoginPick()
       if (pick && pick !== me.language) {
         try {
@@ -106,7 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } catch {
         }
       }
-      if (signal?.aborted) return
+      if (signal?.aborted) return signal.reason
       setLang(me.language)
       rememberLogin()
       announceAccount(me.id)
@@ -114,7 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState({ status: 'authed', me })
       if (heard.current !== null && heard.current !== me.id) void checkAccount(me.id, heard.current)
     } catch (e) {
-      if (signal?.aborted) return
+      if (signal?.aborted) return e
       if (isApiError(e) && e.status === 401) {
         clearStaleLoginPick(started)
         setState({ status: 'anon' })
@@ -122,6 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       else if (isApiError(e) && e.code === 'account_disabled') setState({ status: 'disabled' })
       else if (isApiError(e) && e.code === 'maintenance') setState({ status: 'maintenance' })
       else setState({ status: 'error' })
+      return e
     }
   }, [setLang, checkAccount])
 
@@ -136,10 +139,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (signedInId !== null && (switched || id !== signedInId)) void checkAccount(signedInId, id)
   }), [signedInId, switched, checkAccount])
 
-  const logout = useCallback(async () => {
-    try {
-      await api.post('/api/auth/logout')
-    } finally {
+  const leaving = useRef<Promise<void> | null>(null)
+  const logout = useCallback(() => {
+    leaving.current ??= signOut().finally(() => { leaving.current = null })
+    return leaving.current
+
+    async function signOut() {
+      const limit = AbortSignal.timeout(ANSWER_LIMIT_MS)
+      try {
+        await api.post('/api/auth/logout', undefined, limit)
+      } catch (e) {
+        if (limit.aborted) throw new ApiError(0, 'network', '')
+        if (!isApiError(e) || e.status !== 401) throw e // 401：登入早已失效，等於已登出
+      }
       clearLoginPick()
       clearChatDrafts()
       setState({ status: 'anon' })

@@ -2,6 +2,7 @@ import { ExternalLink } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { searchServices } from './search-services'
@@ -70,8 +71,10 @@ export function SearchKeySection<K extends { provider: string }>({ items, render
   const t = useT()
   return (
     <section aria-labelledby="search-keys-title" className="space-y-4 border-t pt-6">
-      <h2 id="search-keys-title" className="type-h2">{t('keys.search.title')}</h2>
-      <p className="type-body text-ink-soft">{t(system ? 'keys.search.system' : 'keys.search.teacher')}</p>
+      <div className="flex items-center gap-2">
+        <h2 id="search-keys-title" className="type-h2">{t('keys.search.title')}</h2>
+        <InfoHint label={t('common.hint.about', { topic: t('keys.search.title') })}>{t(system ? 'keys.search.system' : 'keys.search.teacher')}</InfoHint>
+      </div>
       {searchServices.map((service) => {
         const keys = items.filter((key) => key.provider === service.id)
         return (

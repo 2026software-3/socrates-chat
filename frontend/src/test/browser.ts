@@ -130,7 +130,7 @@ const e2eHandlers = [
     const role = currentRole()
     if (!role) return apiError(401, 'unauthorized')
     if (block === 'disabled') return apiError(403, 'account_disabled')
-    return HttpResponse.json(me(role))
+    return consumeFailOnce('/api/me') ?? HttpResponse.json(me(role))
   }),
   http.get('/api/announcements', () => {
     const maintenance = accountBlock() === 'maintenance'
@@ -161,6 +161,8 @@ const e2eHandlers = [
     return new HttpResponse(null, { status: 204 })
   }),
   http.post('/api/auth/logout', () => {
+    const failure = consumeFailOnce('/api/auth/logout')
+    if (failure) return failure
     localStorage.removeItem(E2E_SESSION_KEY)
     return new HttpResponse(null, { status: 204 })
   }),

@@ -60,6 +60,26 @@ test('帳號停用：說明原因，可以返回登入', async ({ page, loginAs 
   await expect(page.getByLabel('學號或電子郵件')).toBeVisible()
 })
 
+test('登出沒有成功時留在原頁說明原因，重試後才離開', async ({ page, loginAs }) => {
+  await loginAs('student')
+  await page.evaluate(() => localStorage.setItem('socrates:e2e-fail-once', '/api/auth/logout'))
+  await page.getByRole('banner').getByRole('button', { name: /合成學生/ }).click()
+  await page.getByRole('button', { name: '登出' }).click()
+  await expect(page.getByText('系統發生錯誤，請稍後再試。')).toBeVisible()
+  await expect(home(page)).toBeVisible()
+  expect(await fitsWidth(page)).toBe(true)
+  await expectNoA11yViolations(page)
+
+  await page.reload() // 真的還在登入
+  await expect(home(page)).toBeVisible()
+  await page.evaluate(() => localStorage.setItem('socrates:e2e-fail-once', '/api/auth/logout'))
+  await page.getByRole('banner').getByRole('button', { name: /合成學生/ }).click()
+  await page.getByRole('button', { name: '登出' }).click()
+  await page.getByRole('button', { name: '重試' }).click()
+  await expect(page.getByLabel('學號或電子郵件')).toBeVisible()
+  await expect(page.getByText('系統發生錯誤，請稍後再試。')).toBeHidden()
+})
+
 test('維護中：顯示公告，恢復後重新檢查就離開', async ({ page }) => {
   await block(page, 'maintenance')
   await page.goto('/')
