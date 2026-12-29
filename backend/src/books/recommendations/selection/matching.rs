@@ -67,16 +67,17 @@ pub(super) fn native_language_matches(value: &str, language: &str) -> bool {
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::books::recommendations) struct Proposal {
-    pub(in crate::books::recommendations) title: String,
-    pub(in crate::books::recommendations) author: String,
+#[doc(hidden)]
+pub struct Proposal {
+    pub title: String,
+    pub author: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::books::recommendations) original_title: Option<String>,
+    pub original_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::books::recommendations) original_author: Option<String>,
+    pub original_author: Option<String>,
     // A model cannot opt itself into the server's translation lookup path.
     #[serde(skip)]
-    pub(in crate::books::recommendations) translation_lookup: bool,
+    pub translation_lookup: bool,
 }
 
 // Only matching uses the shortened form. The full source title is always preserved
@@ -184,7 +185,8 @@ pub(in crate::books::recommendations) fn derivative(proposed: &str, actual: &str
 
 // Search metadata is only a hint. Keep partial and reordered titles for
 // authoritative volume lookup. Never use the search language as a veto.
-pub(in crate::books) fn possible_search_title(proposed: &str, actual: &str) -> bool {
+#[doc(hidden)]
+pub fn possible_search_title(proposed: &str, actual: &str) -> bool {
     if derivative(proposed, actual) {
         return false;
     }
@@ -201,7 +203,8 @@ pub(in crate::books) fn possible_search_title(proposed: &str, actual: &str) -> b
     short.chars().filter(|&c| long.contains(c)).count() * 4 >= short.chars().count() * 3
 }
 
-pub(in crate::books::recommendations) fn title_matches(proposed: &str, actual: &str) -> bool {
+#[doc(hidden)]
+pub fn title_matches(proposed: &str, actual: &str) -> bool {
     fn parts(value: &str, from_api: bool) -> (String, Option<String>) {
         let title = edition_title(value, from_api);
         title.split_once([':', '：']).map_or_else(
@@ -256,7 +259,8 @@ pub(super) fn authors(s: &str) -> Vec<String> {
     names
 }
 
-pub(super) fn author_matches(proposed: &str, actual: &str) -> bool {
+#[doc(hidden)]
+pub fn author_matches(proposed: &str, actual: &str) -> bool {
     let expected = authors(proposed);
     let found = authors(actual);
     !expected.is_empty() && expected.iter().all(|name| found.contains(name))
@@ -264,7 +268,8 @@ pub(super) fn author_matches(proposed: &str, actual: &str) -> bool {
 
 // An abbreviated surname is only a hint for the joint identity/relevance review.
 // Never match arbitrary substrings or treat a translator as an author.
-pub(in crate::books::recommendations) fn abbreviated_author(proposed: &str, actual: &str) -> bool {
+#[doc(hidden)]
+pub fn abbreviated_author(proposed: &str, actual: &str) -> bool {
     if proposed.contains([
         ',', '，', ';', '；', '、', '/', '／', '|', '｜', '(', '（', ')', '）',
     ]) {
@@ -403,7 +408,8 @@ pub(in crate::books::recommendations) fn translated_candidate(
 
 // Only send checked public metadata. Keep the original order and deduplicate
 // identical strings (e.g. a title with the same spelling in both scripts).
-pub(super) fn lookup_queries(
+#[doc(hidden)]
+pub fn lookup_queries(
     resolution: &Resolution,
     original: &Proposal,
     google: bool,
@@ -548,7 +554,8 @@ impl Proposal {
         ))
     }
 
-    pub(in crate::books::recommendations) fn matches(&self, book: &BookCandidate) -> bool {
+    #[doc(hidden)]
+    pub fn matches(&self, book: &BookCandidate) -> bool {
         title_matches(&self.title, &book.title)
             && book
                 .authors

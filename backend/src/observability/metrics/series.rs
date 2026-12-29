@@ -12,13 +12,15 @@ use std::{
     time::Duration,
 };
 
-pub(super) const MAX_SERIES: usize = 512;
+#[doc(hidden)]
+pub const MAX_SERIES: usize = 512;
 const OVERFLOW_LABEL: &str = "<overflow>";
 const METRIC_SHARDS: usize = 16;
 const MAX_HIST_BUCKETS: usize = 14;
 const TLS_CACHE_SIZE: usize = 64;
 
-pub(super) const HTTP_DURATION_BUCKETS: &[f64] = &[
+#[doc(hidden)]
+pub const HTTP_DURATION_BUCKETS: &[f64] = &[
     0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0,
 ];
 pub(super) const AI_DURATION_BUCKETS: &[f64] =
@@ -74,12 +76,14 @@ impl ShardedCounter {
     }
 }
 
-pub(crate) struct ShardedGauge {
+#[doc(hidden)]
+pub struct ShardedGauge {
     pub(super) shards: Box<[Padded<AtomicI64>]>,
 }
 
 impl ShardedGauge {
-    pub(super) fn new() -> Self {
+    #[doc(hidden)]
+    pub fn new() -> Self {
         let mut shards = Vec::with_capacity(METRIC_SHARDS);
         for _ in 0..METRIC_SHARDS {
             shards.push(Padded(AtomicI64::new(0)));
@@ -99,8 +103,14 @@ impl ShardedGauge {
         self.shards[metric_shard()].0.fetch_sub(delta, order);
     }
 
+    #[doc(hidden)]
+    pub fn fetch_add_at(&self, shard: usize, delta: i64, order: Ordering) {
+        self.shards[shard].0.fetch_add(delta, order);
+    }
+
     /// 跨分片加總；因不同執行緒分片非原子快照，極端競態下可能短暫出現負和，對外夾限在 >= 0。
-    pub(super) fn load(&self, order: Ordering) -> i64 {
+    #[doc(hidden)]
+    pub fn load(&self, order: Ordering) -> i64 {
         self.shards
             .iter()
             .map(|s| s.0.load(order))
@@ -402,19 +412,22 @@ impl<V> SeriesVec<V> {
     }
 }
 
-pub(super) struct CounterVec {
+#[doc(hidden)]
+pub struct CounterVec {
     pub(super) inner: SeriesVec<ShardedCounter>,
 }
 
 impl CounterVec {
-    pub(super) fn new(label_names: &'static [&'static str]) -> Self {
+    #[doc(hidden)]
+    pub fn new(label_names: &'static [&'static str]) -> Self {
         Self {
             inner: SeriesVec::new(label_names),
         }
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn inc(&self, labels: &[&str]) {
+    pub fn inc(&self, labels: &[&str]) {
         self.inc_by(labels, 1);
     }
 
@@ -428,7 +441,13 @@ impl CounterVec {
             });
     }
 
-    pub(super) fn render(&self, out: &mut String, name: &str, help: &str) {
+    #[doc(hidden)]
+    pub fn series_len(&self) -> usize {
+        read_lock(&self.inner.series).len()
+    }
+
+    #[doc(hidden)]
+    pub fn render(&self, out: &mut String, name: &str, help: &str) {
         self.inner
             .render_each(out, name, "counter", help, |out, names, values, counter| {
                 let v = counter.load(Ordering::Relaxed);
@@ -477,13 +496,15 @@ impl Default for HistogramShard {
 
 /// 單一數值直方圖（Histogram）；每個執行緒只寫入自己的快取行分片，匯出時再跨分片加總並轉為累計分桶。
 /// `le="+Inf"` 與 `_count` 共用同一份桶位總和，確保並行寫入時仍嚴格滿足 Prometheus 直方圖不變量。
-pub(super) struct Histogram {
+#[doc(hidden)]
+pub struct Histogram {
     bounds: &'static [f64],
     shards: Box<[Padded<HistogramShard>]>,
 }
 
 impl Histogram {
-    pub(super) fn new(bounds: &'static [f64]) -> Self {
+    #[doc(hidden)]
+    pub fn new(bounds: &'static [f64]) -> Self {
         assert!(
             bounds.len() < MAX_HIST_BUCKETS,
             "histogram bucket count {} exceeds MAX_HIST_BUCKETS {}",
@@ -500,8 +521,9 @@ impl Histogram {
         }
     }
 
+    #[doc(hidden)]
     #[inline]
-    pub(super) fn observe(&self, duration: Duration) {
+    pub fn observe(&self, duration: Duration) {
         let secs = duration.as_secs_f64();
         let idx = self
             .bounds
@@ -514,7 +536,8 @@ impl Histogram {
         shard.sum_micros.fetch_add(micros, Ordering::Relaxed);
     }
 
-    pub(super) fn render<S: AsRef<str>>(
+    #[doc(hidden)]
+    pub fn render<S: AsRef<str>>(
         &self,
         out: &mut String,
         name: &str,
@@ -568,20 +591,23 @@ impl Histogram {
     }
 }
 
-pub(super) struct HistogramVec {
+#[doc(hidden)]
+pub struct HistogramVec {
     pub(super) inner: SeriesVec<Histogram>,
     bounds: &'static [f64],
 }
 
 impl HistogramVec {
-    pub(super) fn new(label_names: &'static [&'static str], bounds: &'static [f64]) -> Self {
+    #[doc(hidden)]
+    pub fn new(label_names: &'static [&'static str], bounds: &'static [f64]) -> Self {
         Self {
             inner: SeriesVec::new(label_names),
             bounds,
         }
     }
 
-    pub(super) fn observe(&self, labels: &[&str], duration: Duration) {
+    #[doc(hidden)]
+    pub fn observe(&self, labels: &[&str], duration: Duration) {
         let bounds = self.bounds;
         self.inner.with_cached(
             &HIST_CACHE,
@@ -593,7 +619,13 @@ impl HistogramVec {
         );
     }
 
-    pub(super) fn render(&self, out: &mut String, name: &str, help: &str) {
+    #[doc(hidden)]
+    pub fn series_len(&self) -> usize {
+        read_lock(&self.inner.series).len()
+    }
+
+    #[doc(hidden)]
+    pub fn render(&self, out: &mut String, name: &str, help: &str) {
         self.inner
             .render_each(out, name, "histogram", help, |out, names, values, hist| {
                 hist.render(out, name, names, values);

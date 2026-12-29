@@ -142,6 +142,12 @@ pub(super) async fn attempt(
                     got_chunk = true;
                     got_text |= !chunk.is_empty();
                     let mut out = splitter.push(&chunk);
+                    // 判斷在回覆之前就到了：不必等回覆寫完，學生也不會看到
+                    if sent.is_empty() && splitter.off_topic() {
+                        let mut meta = crate::ai::parse_turn_meta(true, "{}", 0);
+                        meta.off_topic = true;
+                        return Ok((String::new(), meta));
+                    }
                     if let Some(filter) = filter.as_mut() {
                         out = filter.push(&out);
                     }

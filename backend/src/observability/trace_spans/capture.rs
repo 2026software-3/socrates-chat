@@ -29,8 +29,9 @@ const MAX_PENDING_WRITES: usize = 8;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 這些路由的請求量大又沒有診斷價值，連隨機取樣與慢請求都不收。
+#[doc(hidden)]
 #[inline]
-pub(crate) fn is_ignored_route(route: &str) -> bool {
+pub fn is_ignored_route(route: &str) -> bool {
     matches!(route, "/health" | "/ready" | "/api/admin/metrics")
 }
 
@@ -95,35 +96,49 @@ fn whole_number(name: &str, raw: Option<&str>, default: u64, max: u64) -> Result
 }
 
 /// 一個請求期間收集到的 span。
+#[doc(hidden)]
 #[derive(Default)]
-pub(crate) struct Collector {
+pub struct Collector {
     pub(super) spans: Mutex<Vec<SpanRecord>>,
     pub(super) truncated: AtomicBool,
     failure: AtomicBool,
 }
 
-pub(super) struct SpanRecord {
-    pub(super) span_id: String,
-    pub(super) parent_span_id: Option<String>,
-    pub(super) component: &'static str,
-    pub(super) operation: &'static str,
-    pub(super) target: Option<String>,
-    pub(super) started_at: DateTime<Utc>,
-    pub(super) duration_ms: i64,
-    pub(super) failure: Option<&'static str>,
+#[doc(hidden)]
+pub struct SpanRecord {
+    pub span_id: String,
+    pub parent_span_id: Option<String>,
+    pub component: &'static str,
+    pub operation: &'static str,
+    pub target: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub duration_ms: i64,
+    pub failure: Option<&'static str>,
 }
 
 impl Collector {
     /// 請求內是否發生過需要保存這條 trace 的失敗（診斷失敗事件或 WARN／ERROR 日誌）。
-    pub(crate) fn failure_seen(&self) -> bool {
+    #[doc(hidden)]
+    pub fn failure_seen(&self) -> bool {
         self.failure.load(Ordering::Relaxed)
+    }
+
+    #[doc(hidden)]
+    pub fn spans_len(&self) -> usize {
+        lock(&self.spans).len()
+    }
+
+    #[doc(hidden)]
+    pub fn is_truncated(&self) -> bool {
+        self.truncated.load(Ordering::Relaxed)
     }
 
     fn is_empty(&self) -> bool {
         lock(&self.spans).is_empty()
     }
 
-    pub(super) fn push(&self, record: SpanRecord) {
+    #[doc(hidden)]
+    pub fn push(&self, record: SpanRecord) {
         let mut spans = lock(&self.spans);
         // 根 span 另外計算，所以子 span 最多 MAX_SPANS_PER_TRACE - 1 個。
         if spans.len() + 1 >= MAX_SPANS_PER_TRACE {
@@ -188,10 +203,8 @@ tokio::task_local! {
 }
 
 /// 讓 `future` 期間建立的 span 都收進 `collector`。
-pub(crate) fn scope<F: Future>(
-    collector: Arc<Collector>,
-    future: F,
-) -> impl Future<Output = F::Output> {
+#[doc(hidden)]
+pub fn scope<F: Future>(collector: Arc<Collector>, future: F) -> impl Future<Output = F::Output> {
     COLLECTOR.scope(collector, future)
 }
 
@@ -310,13 +323,15 @@ fn millis(duration: Duration) -> i64 {
     duration.as_millis().min(i64::MAX as u128) as i64
 }
 
-pub(super) struct HourlyCap {
+#[doc(hidden)]
+pub struct HourlyCap {
     hour: AtomicU64,
     count: AtomicU64,
 }
 
 impl HourlyCap {
-    pub(super) const fn new() -> Self {
+    #[doc(hidden)]
+    pub const fn new() -> Self {
         Self {
             hour: AtomicU64::new(0),
             count: AtomicU64::new(0),
@@ -324,7 +339,8 @@ impl HourlyCap {
     }
 
     /// 取得這個小時的一個保存名額；超過上限回 `false`。
-    pub(super) fn take(&self, hour: u64, cap: u64) -> bool {
+    #[doc(hidden)]
+    pub fn take(&self, hour: u64, cap: u64) -> bool {
         if self.hour.swap(hour, Ordering::Relaxed) != hour {
             self.count.store(0, Ordering::Relaxed);
         }
@@ -332,7 +348,8 @@ impl HourlyCap {
     }
 }
 
-pub(super) fn should_keep(
+#[doc(hidden)]
+pub fn should_keep(
     config: &CaptureConfig,
     status: u16,
     failure: bool,
@@ -399,7 +416,8 @@ pub(crate) fn finish_with_anchor(
     });
 }
 
-pub(super) struct Row {
+#[doc(hidden)]
+pub struct Row {
     span_id: String,
     parent_span_id: Option<String>,
     kind: &'static str,
@@ -413,11 +431,12 @@ pub(super) struct Row {
     failure_class: Option<&'static str>,
     started_at: DateTime<Utc>,
     duration_ms: i64,
-    pub(super) span_count: Option<i32>,
-    pub(super) truncated: bool,
+    pub span_count: Option<i32>,
+    pub truncated: bool,
 }
 
-pub(super) fn rows_for(
+#[doc(hidden)]
+pub fn rows_for(
     collector: &Collector,
     trace: &TraceContext,
     route: &str,

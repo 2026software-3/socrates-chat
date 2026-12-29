@@ -8,7 +8,8 @@ use crate::voice::with_traceparent;
 
 /// 辨識遇到暫時性錯誤（節點逾時、5xx、連不上）時，同一段音訊再試的間隔；用完還失敗才放棄這一句。
 /// 學生說的話不能因為一次網路抖動就丟掉。
-pub(super) const ASR_RETRY_DELAYS: [Duration; 2] =
+#[doc(hidden)]
+pub const ASR_RETRY_DELAYS: [Duration; 2] =
     [Duration::from_millis(300), Duration::from_millis(800)];
 /// 一段音訊從送出辨識到放棄的總時限（含重試）。逾時就放棄這一句，不能讓後面的句子無限期排在它後面。
 const ASR_TOTAL_BUDGET: Duration = Duration::from_secs(45);
@@ -63,7 +64,8 @@ pub trait RealtimeTts: Send + Sync {
 
 /// 辨識一段音訊：暫時性錯誤（`ServerError`、`Unreachable`）依 [`ASR_RETRY_DELAYS`] 重試，
 /// 請求本身被拒（`Failed`）不重試；整體受 [`ASR_TOTAL_BUDGET`] 限制。
-pub(crate) async fn transcribe_with_retry(
+#[doc(hidden)]
+pub async fn transcribe_with_retry(
     asr: &dyn RealtimeAsr,
     wav_16k: Vec<u8>,
     iso_lang: &str,

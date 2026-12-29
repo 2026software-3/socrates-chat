@@ -127,149 +127,6 @@ fn parse_brave(body: &Value) -> Result<Vec<WebBookPage>, BookSearchError> {
         .collect())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{Json, Router, extract::Query, http::HeaderMap, routing::get};
-    use serde_json::json;
-    use std::{
-        collections::HashMap,
-        sync::{Arc, Mutex},
-    };
-
-    #[tokio::test]
-    async fn search_uses_language_and_bounds_results_without_fetching_page_urls() {
-        let queries = Arc::new(Mutex::new(Vec::new()));
-        let recorded = queries.clone();
-        let app=Router::new().route("/",get(move |Query(params):Query<HashMap<String,String>>,headers:HeaderMap| {
-            assert_eq!(headers["x-subscription-token"],"synthetic-key");
-            assert_eq!(params["count"],"5");
-            recorded.lock().unwrap().push(params["search_lang"].clone());
-            async {Json(json!({"web":{"results":[
-                {"title":"Synthetic","url":"https://example.test/book","description":"X".repeat(1300)},
-                {"title":"Invalid","url":"file:///etc/passwd"},
-                {"title":"Invalid","url":"https://user:secret@example.test/"}
-            ]}}))}
-        }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let client = BraveBookSearch::with_url("synthetic-key".into(), url);
-        for language in ["zh-TW", "en", "es"] {
-            let books = client.search("Synthetic Author", language).await.unwrap();
-            assert_eq!(books.len(), 1);
-            assert_eq!(books[0].snippet.chars().count(), 1200);
-        }
-        assert_eq!(*queries.lock().unwrap(), ["zh-hant", "en", "es"]);
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn provider_error_is_distinct_from_normal_zero_results() {
-        for (payload, empty) in [
-            (json!({"query":{"original":"Synthetic"}}), true),
-            (json!({"error":"PRIVATE_PROVIDER_BODY"}), false),
-            (json!({"web":{"results":null}}), false),
-        ] {
-            let app = Router::new().route(
-                "/",
-                get(move || {
-                    let payload = payload.clone();
-                    async { Json(payload) }
-                }),
-            );
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("http://{}/", listener.local_addr().unwrap());
-            let server = tokio::spawn(async move {
-                axum::serve(listener, app).await.unwrap();
-            });
-            let result = BraveBookSearch::with_url("synthetic-key".into(), url)
-                .search("Synthetic", "en")
-                .await;
-            if empty {
-                assert!(result.unwrap().is_empty());
-            } else {
-                assert!(result.is_err());
-            }
-            server.abort();
-        }
-    }
-}
-
-#[cfg(test)]
-mod fallback_tests {
-    use super::*;
-    use axum::{
-        Json, Router,
-        http::{HeaderMap, StatusCode},
-        routing::get,
-    };
-    use serde_json::json;
-    use std::sync::{Arc, Mutex};
-    #[tokio::test]
-    async fn only_exhausted_plan_retries_once_with_distinct_key() {
-        for (status, code, retry) in [
-            (429, "QUOTA_LIMITED", true),
-            (402, "USAGE_LIMIT_EXCEEDED", true),
-            (402, "CREDIT_EXHAUSTED", true),
-            (429, "RATE_LIMITED", false),
-            (401, "INVALID_KEY", false),
-            (500, "QUOTA_LIMITED", false),
-        ] {
-            let calls = Arc::new(Mutex::new(Vec::new()));
-            let log = calls.clone();
-            let app = Router::new().route(
-                "/",
-                get(move |h: HeaderMap| {
-                    let key = h["x-subscription-token"].to_str().unwrap().to_owned();
-                    log.lock().unwrap().push(key.clone());
-                    async move {
-                        if key == "primary" {
-                            (
-                                StatusCode::from_u16(status).unwrap(),
-                                Json(json!({"error":{"code":code}})),
-                            )
-                        } else {
-                            (StatusCode::OK, Json(json!({"query":{}})))
-                        }
-                    }
-                }),
-            );
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("http://{}/", listener.local_addr().unwrap());
-            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            let client =
-                BraveBookSearch::with_url("primary".into(), url).with_backup(Some("second".into()));
-            assert_eq!(client.search("Synthetic", "en").await.is_ok(), retry);
-            let expected = if retry {
-                vec!["primary", "second"]
-            } else {
-                vec!["primary"]
-            };
-            assert_eq!(*calls.lock().unwrap(), expected);
-            server.abort();
-        }
-    }
-    #[test]
-    fn only_accept_completed_search_with_a_single_cited_source() {
-        let mut body = json!({"status":"completed","output":[{"type":"web_search_call","status":"completed","action":{"type":"search","sources":[{"url":"https://example.test/a"}]}},{"type":"message","content":[{"type":"output_text","text":"Synthetic author and title","annotations":[{"type":"url_citation","url":"https://example.test/a","title":"Synthetic"}]}]}]});
-        assert_eq!(cited_pages(&body).len(), 1);
-        body["output"][1]["content"][0]["annotations"][0]["url"] =
-            json!("https://example.test/a?utm_source=openai");
-        assert_eq!(cited_pages(&body).len(), 1);
-        body["output"][1]["content"][0]["annotations"][0]["url"] =
-            json!("https://example.test/a?id=another");
-        assert!(cited_pages(&body).is_empty());
-        body["output"][1]["content"][0]["annotations"][0]["url"] = json!("https://other.test/");
-        assert!(cited_pages(&body).is_empty());
-        body["output"][1]["content"][0]["annotations"][0]["url"] = json!("https://example.test/a");
-        body["output"][0]["status"] = json!("failed");
-        assert!(cited_pages(&body).is_empty());
-    }
-}
-
 #[derive(Clone, Default)]
 pub struct SearchFallback {
     pub(crate) enabled: bool,
@@ -385,7 +242,8 @@ fn source_url(value: &str) -> &str {
         .or_else(|| value.strip_suffix("&utm_source=openai"))
         .unwrap_or(value)
 }
-fn cited_pages(body: &Value) -> Vec<WebBookPage> {
+#[doc(hidden)]
+pub fn cited_pages(body: &Value) -> Vec<WebBookPage> {
     if body["status"] != "completed" {
         return vec![];
     }

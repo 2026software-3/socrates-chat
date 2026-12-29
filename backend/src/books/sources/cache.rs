@@ -24,10 +24,8 @@ tokio::task_local! {
     static GOOGLE: RefCell<GoogleCache>;
 }
 
-pub(in crate::books) async fn with_volume_cache<T>(
-    pool: Option<&PgPool>,
-    work: impl Future<Output = T>,
-) -> T {
+#[doc(hidden)]
+pub async fn with_volume_cache<T>(pool: Option<&PgPool>, work: impl Future<Output = T>) -> T {
     GOOGLE
         .scope(
             GoogleCache {
@@ -40,7 +38,8 @@ pub(in crate::books) async fn with_volume_cache<T>(
         .await
 }
 
-pub(super) fn volume_cell(id: &str) -> Cell<Value> {
+#[doc(hidden)]
+pub fn volume_cell(id: &str) -> Cell<Value> {
     GOOGLE
         .try_with(|cache| {
             cache
@@ -53,7 +52,8 @@ pub(super) fn volume_cell(id: &str) -> Cell<Value> {
         .unwrap_or_default()
 }
 
-pub(super) fn search_cell(query: &str) -> Cell<Vec<String>> {
+#[doc(hidden)]
+pub fn search_cell(query: &str) -> Cell<Vec<String>> {
     GOOGLE
         .try_with(|cache| {
             cache

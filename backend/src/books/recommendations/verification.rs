@@ -21,13 +21,15 @@ pub(super) struct Outcome {
     pub(super) status: crate::books::verifications::Status,
 }
 
-pub(super) struct Resolution {
+#[doc(hidden)]
+pub struct Resolution {
     pub(super) proposal: Proposal,
     isbn: Option<String>,
     pub(super) evidence: Option<serde_json::Value>,
 }
 impl Resolution {
-    pub(super) fn original(proposal: Proposal) -> Self {
+    #[doc(hidden)]
+    pub fn original(proposal: Proposal) -> Self {
         Self {
             proposal,
             isbn: None,
@@ -465,100 +467,4 @@ async fn resolve_with(
 ) -> Result<Vec<Outcome>, &'static str> {
     let pages = fetch_web_pages(source, proposals, search, provider).await?;
     verify(state, source, proposals, indices, pages).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn translated_names_require_review_and_cannot_override_isbn_or_role() {
-        let mut proposal = Proposal {
-            title: "自我隧道：大腦的自我幻覺".into(),
-            author: "托馬斯・梅青格".into(),
-            ..Default::default()
-        };
-        let mut book = BookCandidate {
-            title: "自我隧道: 心灵科学与自我神话".into(),
-            authors: Some("梅辛格".into()),
-            language: Some("zh".into()),
-            source: "Google Books".into(),
-            source_id: "synthetic".into(),
-            isbn: None,
-            description: None,
-            publication_year: None,
-            source_url: None,
-        };
-        let mut check = Resolution::original(proposal.clone());
-        assert!(!check.matches(&book));
-        assert!(check.plausible(&book, &proposal));
-        check.isbn = Some("9780306406157".into());
-        assert!(!check.plausible(&book, &proposal));
-        proposal.title = "論自由".into();
-        proposal.author = "約翰・斯圖亞特・彌爾".into();
-        book.title = "論自由 Lūn tsū-iû（台文版）".into();
-        book.authors = Some("約翰．史都華．彌爾".into());
-        let variant = Resolution::original(proposal.clone());
-        assert!(variant.plausible(&book, &proposal));
-        assert!(!variant.matches(&book));
-        book.title.push_str("有聲書");
-        assert!(!variant.plausible(&book, &proposal));
-        proposal.title = "第一哲學沉思集".into();
-        proposal.author = "笛卡爾".into();
-        book.title = proposal.title.clone();
-        let check = Resolution::original(proposal.clone());
-        book.authors = Some("勒內·笛卡爾".into());
-        assert!(check.plausible(&book, &proposal));
-        assert!(!check.matches(&book));
-        for name in ["譯者：勒內·笛卡爾", "編者：勒內·笛卡爾", "另一位作者"]
-        {
-            book.authors = Some(name.into());
-            assert!(!check.plausible(&book, &proposal));
-        }
-    }
-
-    #[test]
-    fn attested_bilingual_name_only_admits_a_full_author_for_review() {
-        let original = Proposal {
-            title: "分配與責任".into(),
-            author: "合成作者".into(),
-            ..Default::default()
-        };
-        let mut resolution = Resolution::original(Proposal {
-            title: "分配與責任：機會與努力".into(),
-            author: "合成作者（Synthetic Author）".into(),
-            ..Default::default()
-        });
-        let mut book = BookCandidate {
-            title: "分配與責任: 機會與努力".into(),
-            authors: Some("Synthetic Author".into()),
-            language: Some("zh".into()),
-            source: "Google Books".into(),
-            source_id: "fixture".into(),
-            isbn: None,
-            description: None,
-            publication_year: None,
-            source_url: None,
-        };
-        assert!(!resolution.plausible(&book, &original));
-        resolution.evidence = Some(json!({"source_url":"https://publisher.example.test/book"}));
-        assert!(!resolution.matches(&book));
-        assert!(resolution.plausible(&book, &original));
-        for name in [
-            "Author",
-            "Different Author",
-            "譯者：Synthetic Author",
-            "編者：Synthetic Author",
-        ] {
-            book.authors = Some(name.into());
-            assert!(!resolution.plausible(&book, &original));
-        }
-        book.authors = Some("Synthetic Author".into());
-        book.title = "分配與責任：讀書指南".into();
-        assert!(!resolution.plausible(&book, &original));
-        book.title = resolution.proposal.title.clone();
-        book.isbn = Some("9780140449334".into());
-        resolution.isbn = Some("9780306406157".into());
-        assert!(!resolution.plausible(&book, &original));
-    }
 }

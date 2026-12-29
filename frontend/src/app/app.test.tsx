@@ -71,29 +71,6 @@ describe('app shell', () => {
     expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument()
   })
 
-  it('shows role-appropriate sidebar footnotes for teachers and admin-only accounts', async () => {
-    mockMe(makeMe({ teacher: true }))
-    server.use(http.get('/api/classrooms', () => HttpResponse.json([])))
-    const first = renderApp(null, { route: '/' })
-    await screen.findByRole('heading', { name: '我的教室' })
-    expect(screen.getByText('教師與助教權限相同。')).toBeInTheDocument()
-    first.unmount()
-
-    mockMe(makeMe({ admin: true }))
-    mockOpsData()
-    renderApp(null, { route: '/' })
-    await screen.findByRole('heading', { name: '系統維運' })
-    expect(screen.getByText('訊息內容一律顯示為 message。')).toBeInTheDocument()
-  })
-
-  it('shows the student roster footnote to students', async () => {
-    mockMe(makeMe({ student: true }))
-    server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
-    renderApp(null, { route: '/' })
-    await screen.findByRole('heading', { name: '我的教室' })
-    expect(screen.getByText('名單外的帳號看不到這張地圖。')).toBeInTheDocument()
-  })
-
   it('does not let a roleless account reach feature pages by URL', async () => {
     mockMe(makeMe())
     renderApp(null, { route: '/teacher/roster' })

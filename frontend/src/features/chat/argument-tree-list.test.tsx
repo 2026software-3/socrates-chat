@@ -1,8 +1,8 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { ArgumentNode, ArgumentTree } from '@/features/chat/argument-tree'
-import { ArgumentTreeList } from '@/features/chat/argument-tree-list'
+import { ArgumentTreeExplorer } from '@/features/chat/argument-tree-explorer'
 import { I18nProvider } from '@/i18n'
 
 const relations = {
@@ -34,8 +34,12 @@ const shifted = treeOf(
     node('premise', '作品更準', 2, [node('rebuttal', '作品也會抄', 2)]),
   ]),
 )
-const show = (tree: ArgumentTree, labelLang: 'zh-TW' | 'en' = 'zh-TW') =>
-  render(<I18nProvider initial="zh-TW"><ArgumentTreeList tree={tree} labelLang={labelLang} /></I18nProvider>)
+const show = (tree: ArgumentTree, labelLang: 'zh-TW' | 'en' = 'zh-TW') => {
+  const view = render(<I18nProvider initial="zh-TW"><ArgumentTreeExplorer tree={tree} labelLang={labelLang} /></I18nProvider>)
+  const asList = screen.queryByRole('button', { name: '改看清單' })
+  if (asList) fireEvent.click(asList)
+  return view
+}
 /** 某個想法自己的卡片，不含下一層。 */
 const card = (label: string) => screen.getAllByText(label).map((el) => el.closest('summary')).find(Boolean)!
 const lens = (name: string) => userEvent.click(within(screen.getByRole('group', { name: '想看什麼' })).getByRole('button', { name }))

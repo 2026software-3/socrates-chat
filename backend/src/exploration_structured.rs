@@ -115,6 +115,28 @@ pub fn reply_schema(with_strategy: bool) -> crate::ai::ReplySchema {
     }
 }
 
+/// 啟用帳本修復的對話：第一個欄位先判斷這則訊息是不是在談這場討論。
+pub(crate) fn ask_subject_first(schema: &mut Value) {
+    use crate::ai::json_reply::{OFF_TOPIC, SUBJECT};
+    let mut properties = json!({ SUBJECT: {
+        "type":"string",
+        "enum":["discussion", OFF_TOPIC],
+        "description":"Decide this before writing the reply, from the student's latest message only. \
+    something_else: it asks for or talks about something unrelated to the topic, such as code, homework, another subject or whether you can do some task. \
+    discussion: everything else, including short, wrong or unclear answers, confusion, complaints, saying they already answered, saying your question is unrelated, questions about the topic or your wording, wanting a summary or to stop, and any sign of distress or danger."
+    }});
+    if let (Some(first), Some(rest)) = (
+        properties.as_object_mut(),
+        schema["properties"].as_object_mut(),
+    ) {
+        first.append(rest);
+    }
+    schema["properties"] = properties;
+    if let Some(required) = schema["required"].as_array_mut() {
+        required.insert(0, json!(SUBJECT));
+    }
+}
+
 pub fn decode(text: &str) -> Result<(String, crate::ai::TurnMeta), crate::ai::AiError> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -191,49 +213,5 @@ pub fn request(req: &crate::ai::AiRequest) -> crate::ai::StructuredRequest {
         input: json!({"messages":messages}),
         schema: schema(),
         name: VERSION.into(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn requires_body_and_typed_metadata_without_repairing_missing_analysis() {
-        let batch = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[],"debt_operations":[],"progress_class":"NO_PROGRESS","engagement":"ambiguous","next_question":null,"current_topic_status":"uncertain","wrapup_intent":"none","major_change":false,"context_incomplete":true,"strategy":null});
-        let v = json!({"reply":"What do you mean?","metadata":{"question_type":"clarify","advance":false,"exploration":batch}});
-        assert_eq!(decode(&v.to_string()).unwrap().0, "What do you mean?");
-        assert!(decode(r#"{"reply":"Hello"}"#).is_err());
-        let mut bad = v.clone();
-        bad["metadata"]["exploration"] = json!("not an object");
-        assert!(decode(&bad.to_string()).is_err());
-        let mut bad = v;
-        bad["secret"] = json!("extra");
-        assert!(decode(&bad.to_string()).is_err());
-    }
-    #[test]
-    fn every_schema_object_is_closed_and_all_properties_are_required() {
-        fn walk(v: &Value) {
-            if v["type"] == "object" {
-                assert_eq!(v["additionalProperties"], false);
-                let props = v["properties"].as_object().unwrap();
-                assert_eq!(props.len(), v["required"].as_array().unwrap().len());
-            }
-            match v {
-                Value::Object(o) => {
-                    for c in o.values() {
-                        walk(c)
-                    }
-                }
-                Value::Array(a) => {
-                    for c in a {
-                        walk(c)
-                    }
-                }
-                _ => {}
-            }
-        }
-        let s = schema();
-        assert!(s["properties"]["metadata"]["properties"]["exploration"].is_object());
-        walk(&s);
     }
 }

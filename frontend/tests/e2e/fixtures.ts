@@ -68,6 +68,11 @@ async function settleSelectText(page: Page) {
 export async function expectScreenshot(target: Page | Locator, name: string, { fullPage = true }: { fullPage?: boolean } = {}) {
   if ('goto' in target) {
     await settleSelectText(target)
+    // A dialogue portrait can still be loading its renderer when the rest of the page is ready.
+    const portrait = target.locator('.dialogue-portrait')
+    if (await portrait.count()) {
+      await portrait.locator('img').evaluate(img => (img as HTMLImageElement).decode(), undefined, { timeout: 20_000 })
+    }
     await expect(target).toHaveScreenshot(name, { fullPage })
   } else {
     await settleSelectText(target.page())
