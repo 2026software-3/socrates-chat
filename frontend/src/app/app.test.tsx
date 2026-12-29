@@ -46,6 +46,8 @@ describe('app shell', () => {
     renderApp(null, { route: '/' })
     expect(await screen.findByRole('heading', { name: '尚未開通' })).toBeInTheDocument()
     expect(screen.getByText('目前登入的帳號：outsider@example.com')).toBeInTheDocument()
+    expect(within(screen.getByRole('banner')).getByText('蘇格拉底・教室')).toBeInTheDocument()
+    expect(within(screen.getByRole('banner')).getByRole('combobox', { name: '語言' })).toHaveValue('zh-TW')
     expect(screen.queryByRole('navigation', { name: '主導覽' })).not.toBeInTheDocument()
   })
 
@@ -67,29 +69,6 @@ describe('app shell', () => {
     renderApp(null, { route: '/' })
     await userEvent.click(await screen.findByRole('button', { name: '改用其他帳號登入' }))
     expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument()
-  })
-
-  it('shows role-appropriate sidebar footnotes for teachers and admin-only accounts', async () => {
-    mockMe(makeMe({ teacher: true }))
-    server.use(http.get('/api/classrooms', () => HttpResponse.json([])))
-    const first = renderApp(null, { route: '/' })
-    await screen.findByRole('heading', { name: '我的教室' })
-    expect(screen.getByText('教師與助教權限相同。')).toBeInTheDocument()
-    first.unmount()
-
-    mockMe(makeMe({ admin: true }))
-    mockOpsData()
-    renderApp(null, { route: '/' })
-    await screen.findByRole('heading', { name: '系統維運' })
-    expect(screen.getByText('訊息內容一律顯示為 message。')).toBeInTheDocument()
-  })
-
-  it('shows the student roster footnote to students', async () => {
-    mockMe(makeMe({ student: true }))
-    server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
-    renderApp(null, { route: '/' })
-    await screen.findByRole('heading', { name: '我的教室' })
-    expect(screen.getByText('名單外的帳號看不到這張地圖。')).toBeInTheDocument()
   })
 
   it('does not let a roleless account reach feature pages by URL', async () => {
@@ -132,7 +111,7 @@ describe('app shell', () => {
     expect(within(nav).getByRole('link', { name: /個人練習/ })).toHaveAttribute('href', '/practice')
     expect(within(nav).getByRole('link', { name: /我的對話/ })).toHaveAttribute('href', '/conversations')
     expect(within(nav).getByRole('link', { name: /點數與任務/ })).toHaveAttribute('href', '/tasks')
-    expect(within(nav).getByRole('link', { name: /我的蘇格拉底/ })).toHaveAttribute('href', '/parts')
+    expect(within(nav).getByRole('link', { name: /我的蘇格拉底/ })).toHaveAttribute('href', '/companion')
     expect(within(nav).getByRole('link', { name: /個人檔案/ })).toHaveAttribute('href', '/account')
     expect(within(nav).queryByRole('link', { name: /學生帳號/ })).not.toBeInTheDocument()
     expect(within(nav).queryByRole('link', { name: /教師管理/ })).not.toBeInTheDocument()

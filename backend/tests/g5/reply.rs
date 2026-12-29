@@ -62,6 +62,14 @@ async fn stream_events(s: &Setup) -> Vec<(String, Value)> {
     parse_sse(&text_body(res).await)
 }
 
+async fn saved_stage(s: &Setup, pool: &PgPool) -> i16 {
+    sqlx::query_scalar("SELECT stage FROM conversations WHERE id = $1::uuid")
+        .bind(&s.conv)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 async fn detail(s: &Setup) -> Value {
     json_body(
         send(
@@ -97,7 +105,7 @@ async fn streams_reply_saves_it_and_hides_meta(pool: PgPool) {
     let (name, done) = events.last().unwrap();
     assert_eq!(name, "done");
     assert_eq!(done["question_type"], "clarify");
-    assert_eq!(done["stage"], 1);
+    assert!(done.get("stage").is_none(), "{done}");
     assert_eq!(done["suggest_end"], false);
 
     let d = detail(&s).await;
@@ -171,25 +179,27 @@ async fn stage_advances_one_step_at_a_time_and_never_back(pool: PgPool) {
             "問題？<<<META>>>{\"question_type\":\"reason\",\"advance\":false}",
         ])
     };
-    let s = setup(pool, vec![adv(), stay(), adv(), adv()]).await;
+    let s = setup(pool.clone(), vec![adv(), stay(), adv(), adv()]).await;
 
-    assert_eq!(say(&s, "一").await.last().unwrap().1["stage"], 2);
-    assert_eq!(say(&s, "二").await.last().unwrap().1["stage"], 2);
+    say(&s, "一").await;
+    assert_eq!(saved_stage(&s, &pool).await, 2);
+    say(&s, "二").await;
+    assert_eq!(saved_stage(&s, &pool).await, 2);
     let done = say(&s, "三").await.last().unwrap().1.clone();
-    assert_eq!(done["stage"], 3);
+    assert_eq!(saved_stage(&s, &pool).await, 3);
     assert_eq!(done["suggest_end"], false);
     let done = say(&s, "四").await.last().unwrap().1.clone();
-    assert_eq!(done["stage"], 3);
+    assert_eq!(saved_stage(&s, &pool).await, 3);
     assert_eq!(done["suggest_end"], true);
     assert_eq!(detail(&s).await["converge_ready"], true);
 }
 
 #[sqlx::test]
 async fn bad_meta_keeps_stage_and_still_saves_reply(pool: PgPool) {
-    let s = setup(pool, vec![Reply(vec!["只有文字，沒有結構化段落"])]).await;
+    let s = setup(pool.clone(), vec![Reply(vec!["只有文字，沒有結構化段落"])]).await;
     let events = say(&s, "嗨").await;
     assert_eq!(events.last().unwrap().0, "done");
-    assert_eq!(events.last().unwrap().1["stage"], 1);
+    assert_eq!(saved_stage(&s, &pool).await, 1);
     assert_eq!(detail(&s).await["messages"].as_array().unwrap().len(), 2);
 }
 
@@ -702,4 +712,33 @@ async fn detail_never_returns_conversation_state_newer_than_its_messages(pool: P
         .map(|m| m["role"].as_str().unwrap())
         .collect();
     assert_eq!(roles, ["student", "ai"]);
+}
+
+#[test]
+fn a_replaced_reply_finishes_only_itself() {
+    use socrates_chat_backend::chat::reply::{LiveReplies, event};
+    use tokio::sync::mpsc::{self, error::TryRecvError};
+    use uuid::Uuid;
+
+    let replies = LiveReplies::default();
+    let id = Uuid::new_v4();
+    let (old_tx, mut old_rx) = mpsc::unbounded_channel();
+    let (new_tx, mut new_rx) = mpsc::unbounded_channel();
+    let old = replies.start(id, old_tx, None);
+    let new = replies.start(id, new_tx, None);
+
+    replies.finish(old, event("error", json!({"code": "ai_unavailable"})), true);
+    assert!(old_rx.try_recv().is_ok());
+    assert_eq!(old_rx.try_recv().unwrap_err(), TryRecvError::Disconnected);
+    assert!(replies.is_live(id));
+    assert_eq!(new_rx.try_recv().unwrap_err(), TryRecvError::Empty);
+
+    new.delta("嗨");
+    assert!(new_rx.try_recv().is_ok());
+    let mut joined = replies.join(id).expect("the new reply is still joinable");
+    assert!(joined.try_recv().is_ok());
+    replies.finish(new, event("done", json!({})), false);
+    assert!(!replies.is_live(id));
+    assert!(new_rx.try_recv().is_ok());
+    assert!(joined.try_recv().is_ok());
 }

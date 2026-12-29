@@ -1,5 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/logs.rs"]
+mod logs;
 
 mod accounts;
 mod activity_inactive_topic;
@@ -13,6 +15,7 @@ mod complaints;
 mod conversation_points;
 mod display_name;
 mod display_name_single_source;
+mod input_limits;
 mod key_pool;
 mod radar_stance;
 mod ready_log_hygiene;

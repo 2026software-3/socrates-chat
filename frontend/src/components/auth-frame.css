@@ -1,0 +1,34 @@
+/* 標題前的圖示：先像刻版一樣畫出線條，收筆時接著依意思動一下，只播一次。
+   每一筆的 pathLength 都是 1（auth-frame.tsx），長短不同也同時畫完。 */
+.auth-icon > * {
+  stroke-dasharray: 1;
+  animation: auth-icon-draw 750ms cubic-bezier(.35, 0, .25, 1) 250ms both;
+}
+
+.auth-icon[data-gesture="turn"] { animation: auth-icon-turn 900ms cubic-bezier(.45, 0, .15, 1) 850ms both; }
+.auth-icon[data-gesture="rock"] { animation: auth-icon-rock 1000ms ease-in-out 850ms both; }
+
+@keyframes auth-icon-draw {
+  from { stroke-dashoffset: 1; opacity: 0; }
+  20% { opacity: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes auth-icon-turn {
+  to { rotate: 180deg; }
+}
+
+/* 幅度逐次變小，像慢慢停下 */
+@keyframes auth-icon-rock {
+  25% { rotate: -18deg; }
+  55% { rotate: 9deg; }
+  80% { rotate: -3deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-icon,
+  .auth-icon > * {
+    animation: none !important;
+    stroke-dasharray: none;
+  }
+}

@@ -1,15 +1,20 @@
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{StatusCode, header},
-    response::IntoResponse,
+    http::StatusCode,
     routing::{delete, get},
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::{AppState, accounts, auth::RequireAdmin, error::ApiError, student_notifications};
+use crate::{
+    AppState,
+    audit::{self, AuditAction, AuditEntry},
+    auth::RequireAdmin,
+    error::ApiError,
+    student_notifications,
+};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -47,7 +52,7 @@ pub(crate) struct AdminKeyItem {
 pub(crate) async fn list_keys(
     RequireAdmin(_): RequireAdmin,
     State(state): State<AppState>,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Json<Vec<AdminKeyItem>>, ApiError> {
     type Row = (
         Uuid,
         String,
@@ -81,7 +86,7 @@ pub(crate) async fn list_keys(
             },
         )
         .collect();
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(items)))
+    Ok(Json(items))
 }
 
 #[utoipa::path(
@@ -106,18 +111,19 @@ pub(crate) async fn delete_key(
     let key = crate::teacher_keys::store::delete_any(&mut *tx, id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let owner_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+    let owner_email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
         .bind(key.owner_id)
         .fetch_one(&mut *tx)
         .await?;
     student_notifications::record_teacher_key_deleted(&mut tx, key.owner_id).await?;
     // 稽核只記操作者與受影響的教師帳號；不記 key 內容、遮蔽識別或用量
-    accounts::audit(
-        &mut *tx,
-        cu.user.id,
-        "teacher_key_deleted",
-        &owner_email,
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::TeacherKeyDeleted,
+            owner_email.as_deref().unwrap_or(&key.owner_id.to_string()),
+        ),
     )
     .await?;
     tx.commit().await?;

@@ -11,7 +11,7 @@
 | 前端單元測試、MSW 契約檢查 | 畫面邏輯；假後端與 OpenAPI 不一致 | 每個 PR | 是 |
 | 前端 e2e（`frontend/tests/e2e`） | 點擊流程、截圖差異、axe 無障礙 | 每個 PR | 是 |
 | [真後端 e2e](#真後端-e2e)（`frontend/tests/fullstack`） | 前後端接在一起才會壞的流程；真後端與 OpenAPI 不一致 | 每個 PR | 否 |
-| CodeQL（GitHub default setup） | 程式碼中的注入、路徑穿越等資料流弱點 | 每個 PR、每週 | 否 |
+| [CodeQL](#codeql)（`codeql.yml`） | 程式碼中的注入、路徑穿越等資料流弱點 | 每個 PR 掃有改到的語言；`main` 與每週掃全部 | 否 |
 | [相依套件與工作流程](#相依套件與工作流程)（`supply-chain.yml`） | 套件的已知弱點、GitHub Actions 的危險寫法 | 相關 PR、每晚 | 否 |
 | `cargo audit`、映像的 Trivy 掃描 | 後端套件與映像的已知弱點 | 相關 PR | `cargo audit` 是 |
 | [Fuzzing](../../backend/fuzz/README.md)（`fuzz.yml`） | 沒想到的輸入造成 panic、5xx 或內容錯誤 | 每晚、改到 fuzzing 的 PR | 否 |
@@ -49,9 +49,28 @@ GitHub 的 secret scanning（含 push protection）與 Dependabot 警示也已�
 | 請在 `Scene::id`／`Scene::body` 補上 | 填入 A 班的資源或合法本文；題庫、書庫這類全域資源改加進 `SHARED_PREFIXES` |
 | OpenAPI 沒有記載的狀態碼 | 在 `#[utoipa::path]` 補上，並更新契約快照 |
 
+## 稽核決定
+
+[`backend/tests/g2/audit_coverage.rs`](../../backend/tests/g2/audit_coverage.rs) 要求每個寫入端點都決定要不要寫稽核。測試失敗時：
+
+| 訊息 | 處理 |
+| --- | --- |
+| 還沒決定要不要稽核 | 在 `DECISIONS` 填 `Audited`（並補整合測試斷言確實寫入）或 `Exempt` 與理由 |
+| 資料庫不接受這些動作 | 新增 migration 擴充 `audit_logs_action_check` |
+| 請改用 audit::record | 稽核一律經過 `backend/src/audit.rs`，並與業務變更放在同一個交易 |
+
 ## 真後端 e2e
 
 除了流程本身，每個測試都會檢查瀏覽器收到的 API 回應是否符合 OpenAPI；`contract.spec.ts` 另外以三種身分讀取全部 GET 端點。執行方式見 [`frontend/README.md`](../../frontend/README.md)。
+
+## CodeQL
+
+掃描 GitHub Actions、JavaScript／TypeScript、Python 與 Rust，規則是 `security-extended`。
+
+- **PR**：只掃有改到的語言，判斷規則在 [`codeql-scan-needed.sh`](../../.github/scripts/codeql-scan-needed.sh)。沒掃的語言上傳空結果，GitHub 才能比較 PR 與 `main`；所以 PR 上顯示某個語言沒有警示，不代表這次掃過，要看 `Analyze (<語言>)` 的紀錄。
+- **`main` 與每週排程**：四種語言都掃，警示的狀態以這裡為準。
+- repo 設定裡的 CodeQL default setup 必須關閉。兩者不能並存：開著時 GitHub 會拒收這個 workflow 的結果。
+- 新增語言時，同時改 `codeql.yml` 的 `matrix` 與判斷規則。
 
 ## 相依套件與工作流程
 

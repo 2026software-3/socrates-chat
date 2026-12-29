@@ -8,7 +8,7 @@ import {
   type TextMessagePartComponent,
 } from '@assistant-ui/react'
 import { ArrowDown, ArrowUp, RefreshCw, Volume2, VolumeX } from 'lucide-react'
-import { useCallback, useState, type ReactNode, type RefObject } from 'react'
+import { useCallback, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
@@ -16,15 +16,17 @@ import { Button as VeduteButton } from '@/components/vedute/button'
 import { DialogueBubble, DialogueInput } from '@/components/vedute/dialogue'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useReplyPresentation } from './use-reply-presentation'
+import { InRound, type MarkedRound } from './round-mark'
 import { StudentMessage } from './message-edit'
 import './dialogue.css'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
 import { VoiceControls, type ReplayControl } from '@/features/chat/voice/voice-controls'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
+import { LengthNote } from '@/components/vedute/length-note'
 import { errorText, useT } from '@/i18n'
+import { LIMITS, overLimit } from '@/lib/limits'
 import { ApiError } from '@/lib/api'
 
-const MAX_LENGTH = 4000
 
 export function ChatThread({
   opening,
@@ -38,6 +40,7 @@ export function ChatThread({
   footer,
   viewport,
   onRealtimeLiveChange,
+  round,
 }: {
   /** 蘇格拉底的開場白：只顯示、不存成訊息，也不算回合（S-04.8） */
   opening: string
@@ -53,6 +56,8 @@ export function ChatThread({
   viewport: RefObject<HTMLDivElement | null>
   /** 即時語音開始與結束：頁首的隱私鎖頭據此多顯示語音那一段。 */
   onRealtimeLiveChange?: (live: boolean) => void
+  /** 從邏輯樹跳回來時要標出的回合。 */
+  round?: MarkedRound
 }) {
   const t = useT()
   const latest = useAuiState((s) => s.thread.messages.at(-1))
@@ -78,6 +83,8 @@ export function ChatThread({
         </div>
       <ThreadPrimitive.Viewport
         ref={viewport}
+        // 停在標出的回合，之後版面改變也不捲到底
+        autoScroll={round ? false : undefined}
         scrollToBottomOnRunStart={!showComposer}
         scrollToBottomOnInitialize={showComposer}
         onScroll={(event) => {
@@ -93,13 +100,13 @@ export function ChatThread({
           ? 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 pb-3 lg:px-6 lg:py-5'
           : 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 py-3 lg:px-6 lg:py-5'}
       >
-        <div className="dialogue-thread-messages flex flex-col gap-2">
+        <div className="dialogue-thread-messages flex flex-col gap-4">
           <div data-testid="opening" className="flex flex-col items-start">
-            <DialogueBubble speaker="socrates" label={t('chat.thread.ai')}>
+            <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} guide="opening">
               <p className="whitespace-pre-wrap">{opening}</p>
             </DialogueBubble>
           </div>
-          <ThreadPrimitive.Messages>{() => <ChatMessage active={showComposer} replyId={reply?.id} replay={showComposer ? replay : undefined} replayLocked={busy}
+          <ThreadPrimitive.Messages>{() => <ChatMessage round={round} active={showComposer} replyId={reply?.id} replay={showComposer ? replay : undefined} replayLocked={busy}
             editLocked={busy || voiceActive || composerDisabled || replay?.playing !== undefined} presentation={presentation} animateInk={animateInk} showUnanswered={showUnanswered} />}</ThreadPrimitive.Messages>
         </div>
       </ThreadPrimitive.Viewport>
@@ -127,14 +134,14 @@ const PlainText: TextMessagePartComponent = ({ text }) => <p className="break-wo
 
 type ReplyPresentation = ReturnType<typeof useReplyPresentation>
 
-function ChatMessage({ active, replyId, replay, replayLocked, editLocked, presentation, animateInk, showUnanswered }: {
-  active: boolean; replyId?: string; replay?: ReplayControl; replayLocked: boolean; editLocked: boolean; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
+function ChatMessage({ round, active, replyId, replay, replayLocked, editLocked, presentation, animateInk, showUnanswered }: {
+  round?: MarkedRound; active: boolean; replyId?: string; replay?: ReplayControl; replayLocked: boolean; editLocked: boolean; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
 }) {
   const role = useAuiState((s) => s.message.role)
   const id = useAuiState((s) => s.message.id)
-  return role === 'user' ? <StudentMessage locked={editLocked} /> : (
+  return <InRound round={round} id={id}>{role === 'user' ? <StudentMessage locked={editLocked} /> : (
     <AiMessage id={id} active={active} replay={replay} replayLocked={replayLocked} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} showUnanswered={showUnanswered} />
-  )
+  )}</InRound>
 }
 
 function useStatusErrorText(): string | undefined {
@@ -169,7 +176,7 @@ function AiMessage({ id, active, replay, replayLocked, presentation, animateInk,
       className="flex flex-col items-start gap-1"
     >
       {/* 重播比照學生訊息的編輯鈕放在氣泡側邊，一直顯示，切換語音模式時版面不位移（2026-12-20） */}
-      <div className="flex max-w-full items-center gap-1">
+      <div className="flex w-full items-center gap-1">
         {hasText || (active && running) ? (
           <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} currentLabel={current
             ? t(active ? 'chat.design.awaitingAnswer' : 'chat.end.unanswered') : undefined}>
@@ -182,12 +189,12 @@ function AiMessage({ id, active, replay, replayLocked, presentation, animateInk,
         {replay && hasText && !running && status === 'complete' ? (
           replay.playing === id ? (
             // 正在重播這則：同一個位置換成停止鈕，文字模式也停得掉（#1025）
-            <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.stopSpeaking')} onClick={replay.stop}>
+            <VeduteButton variant="icon" className="vedute-dialogue-edit mt-6 shrink-0" aria-label={t('voice.stopSpeaking')} onClick={replay.stop}>
               <VolumeX aria-hidden />
             </VeduteButton>
           ) : (
             // 有回覆在串流、或語音對話正在進行時停用，舊訊息的重播不會打斷新回覆
-            <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.replay')}
+            <VeduteButton variant="icon" className="vedute-dialogue-edit mt-6 shrink-0" aria-label={t('voice.replay')}
               disabled={replayLocked || replay.locked} onClick={() => replay.play(id, fullText)}>
               <Volume2 aria-hidden />
             </VeduteButton>
@@ -234,7 +241,7 @@ function PendingReply() {
   return (
     <Alert role="status">
       <AlertTitle>{t('chat.pending.title')}</AlertTitle>
-      <Button variant="outline" size="sm" className="mt-2" onClick={() => aui.thread().startRun({ parentId: lastUserId })}>
+      <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => aui.thread().startRun({ parentId: lastUserId })}>
         <RefreshCw aria-hidden />
         {t('chat.thread.retry')}
       </Button>
@@ -267,18 +274,30 @@ function ChatComposer({
     return last?.role === 'assistant' && last.status?.type === 'incomplete' && last.status.reason === 'error'
   })
   const disabled = externalDisabled || lastFailed
+  const draft = useAuiState((s) => s.composer.text)
+  const tooLong = overLimit(draft, LIMITS.message)
+  const sendLocked = disabled || running || tooLong
   const inputProps = {
     'aria-label': t('chat.thread.inputLabel'),
     placeholder: t(running ? 'chat.design.replyPlaceholder' : 'chat.thread.placeholder'),
-    maxLength: MAX_LENGTH, rows: 1, disabled: disabled || running,
+    // 過長時 Enter 也不送出；內容保留給學生縮短
+    submitMode: tooLong ? 'none' as const : undefined, 'aria-invalid': tooLong || undefined, rows: 1, disabled,
+    // 回覆中可以先打下一則；Esc 不能因此中斷回覆
+    cancelOnEscape: false,
+    onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      // 回覆中按 Enter 不送出也不換行；Shift+Enter 與輸入法選字照常
+      const composing = event.nativeEvent.isComposing || event.keyCode === 229
+      if (running && event.key === 'Enter' && !event.shiftKey && !composing) event.preventDefault()
+    },
   }
   return (
-    <ComposerPrimitive.Root className="flex flex-col gap-2">
+    <ComposerPrimitive.Root data-guide="composer" className="flex flex-col gap-2">
       {lastFailed ? (
         <p role="status" className="text-muted-foreground w-full text-sm">
           {t('chat.thread.retryFirst')}
         </p>
       ) : null}
+      <LengthNote value={draft} limit={LIMITS.message} />
       <VoiceControls
         language={language}
         onSource={onVoiceSource}
@@ -290,8 +309,8 @@ function ChatComposer({
         textComposer={{
           input: <DialogueInput><ComposerPrimitive.Input {...inputProps} /></DialogueInput>,
           sendButton: <ComposerPrimitive.Send asChild>
-            <VeduteButton variant="icon" type="submit" className="vedute-dialogue-send" aria-label={t('chat.thread.send')} data-locked={disabled || running ? '' : undefined}
-              {...(disabled || running ? { disabled: true } : {})}><ArrowUp aria-hidden /></VeduteButton>
+            <VeduteButton variant="icon" type="submit" className="vedute-dialogue-send" aria-label={t('chat.thread.send')} data-locked={sendLocked ? '' : undefined}
+              {...(sendLocked ? { disabled: true } : {})}><ArrowUp aria-hidden /></VeduteButton>
           </ComposerPrimitive.Send>,
         }}
       />

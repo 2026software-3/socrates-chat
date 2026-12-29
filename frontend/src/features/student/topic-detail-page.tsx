@@ -179,7 +179,7 @@ export function TopicDetailPage() {
         {/* R02 活動 Meta 資訊列：教室名稱、發布人、發布時間、截止時間 */}
         {activity && (
           <div className="type-note flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-ink-faint pb-4 text-ink-soft">
-            <span>{activity.classroom_name}</span>
+            <span className="min-w-0 wrap-anywhere">{activity.classroom_name}</span>
             {publisherLabel && (
               <span className="inline-flex items-center gap-1.5">
                 <User className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
@@ -333,6 +333,7 @@ export function TopicDetailPage() {
           {existing ? (
             <Button
               variant={existing.ended || isActivityClosed ? 'quiet' : 'primary'}
+              data-guide={existing.ended || isActivityClosed ? undefined : 'topic'}
               className="w-full md:w-auto"
               onClick={() => navigate(`/conversations/${existing.conversation_id}`)}
               aria-label={t(
@@ -357,7 +358,7 @@ export function TopicDetailPage() {
               {t(activityStatus === 'upcoming' ? 'student.activities.upcoming' : 'student.classrooms.unavailable')}
             </Button>
           ) : !isActivityClosed ? (
-            <Button className="w-full md:w-auto" onClick={startDiscussion} disabled={starting}>
+            <Button data-guide={starting || startError ? undefined : 'topic'} className="w-full md:w-auto" onClick={startDiscussion} disabled={starting}>
               {t(starting ? 'student.available.starting' : fromPractice ? 'student.available.startPractice' : 'student.available.start')}
               <Play aria-hidden="true" />
             </Button>

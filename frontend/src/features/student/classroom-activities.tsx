@@ -9,7 +9,6 @@ import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/director
 import { Field } from '@/components/vedute/field'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
-import { StageScale } from '@/components/vedute/stage-scale'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
@@ -39,7 +38,7 @@ export function ClassroomActivities({
   )
   const classroom = activities[0]
   const hasConversations = activities.some((activity) => activity.topics.some((topic) => topic.conversation_id))
-  // 只用本人對話的第一頁補足確實配對到的階段。缺資料的題目仍以 Catalog 進度呈現。
+  // 只用本人對話的第一頁補足確實配對到的回合數。缺資料的題目仍以 Catalog 進度呈現。
   const { data: progress } = useFetch<Page<Conversation>>(hasConversations ? `/api/conversations?language=${lang}` : null)
   useEffect(() => {
     if (startError) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
@@ -75,7 +74,10 @@ export function ClassroomActivities({
       ) : null}
       {classroom ? (
         <>
-          <ClassroomActivityList activities={activities} conversations={progress?.items} {...commands} />
+          <ClassroomActivityList
+            activities={activities} conversations={progress?.items} {...commands}
+            guide={!catalog.error && !startError && !commands.startingKey ? { practice: (catalog.data?.topics.length ?? 0) > 0 } : undefined}
+          />
         </>
       ) : catalog.data ? <p className="type-body border border-ink-faint p-6">{t('student.classrooms.unavailable')}</p> : null}
     </div>
@@ -83,8 +85,14 @@ export function ClassroomActivities({
 }
 
 export function ClassroomActivityList({
-  activities, conversations = [], archived = false, ...commands
-}: ActivityCommands & { activities: StudentActivity[]; conversations?: Conversation[]; archived?: boolean }) {
+  activities, conversations = [], archived = false, guide, ...commands
+}: ActivityCommands & {
+  activities: StudentActivity[]
+  conversations?: Conversation[]
+  archived?: boolean
+  /** 標出首次使用指引的目標；`practice` 表示個人練習有題目可以帶去。 */
+  guide?: { practice: boolean }
+}) {
   const t = useT()
   const { lang } = useI18n()
   const [now, setNow] = useState(Date.now)
@@ -112,15 +120,18 @@ export function ClassroomActivityList({
     }))
     .filter(({ topic }) => topic !== undefined)
     .sort((a, b) => Date.parse(a.activity.closes_at!) - Date.parse(b.activity.closes_at!) || a.activity.id.localeCompare(b.activity.id))[0]
+  // 指引指「下一步」大卡；沒有大卡時指第一個可以開始或接著聊的題目，都沒有就說明原因並帶去個人練習
+  const guideRow = guide && !next?.topic
+    ? rows.filter(({ status }) => status === 'open')
+      .flatMap(({ activity }) => activity.topics.map((topic) => ({ topic, key: activityKey(activity, topic) })))
+      .find(({ topic }) => !topic.conversation_id || topic.conversation_status === 'active')?.key
+    : undefined
+  const guideNone = guide?.practice && !next?.topic && !guideRow ? 'no-topic' : undefined
   const byConversation = new Map(conversations.map((conversation) => [conversation.id, conversation]))
 
   function progressFor(activity: StudentActivity, topic: TopicProgress) {
     const progress = topic.conversation_id ? byConversation.get(topic.conversation_id) : undefined
     return progress?.activity_id === activity.id && progress.topic_id === topic.topic_id ? progress : undefined
-  }
-
-  function stageScale(progress: Conversation) {
-    return <StageScale stage={progress.stage} labels={[t('chat.stage.1'), t('chat.stage.2'), t('chat.stage.3')]} ariaLabel={t('chat.stage.label')} />
   }
 
   function dateLabel(status: StudentActivityStatus, date: string) {
@@ -138,10 +149,10 @@ export function ClassroomActivityList({
     return days <= 0 ? t('student.activities.nextDueToday') : t('student.activities.nextDue', { days })
   }
 
-  function renderRows(items: typeof rows) {
-    if (!items.length) return <p role="status" className="type-note text-ink-soft">{t(needle ? 'student.available.noMatch' : 'student.available.noActivities')}</p>
+  function renderRows(items: typeof rows, guideName?: string) {
+    if (!items.length) return <p role="status" data-guide={guideName} className="type-note text-ink-soft">{t(needle ? 'student.available.noMatch' : 'student.available.noActivities')}</p>
     return (
-      <ul role="list" className="flex flex-col gap-3">
+      <ul role="list" data-guide={guideName} className="flex flex-col gap-3">
         {items.map(({ activity, numeral, status }) => {
           const active = !archived && status === 'open'
           const upcoming = !archived && status === 'upcoming'
@@ -151,10 +162,10 @@ export function ClassroomActivityList({
           const progress = mainTopic ? progressFor(activity, mainTopic) : undefined
           const mode: TopicActionMode = archived ? 'readonly' : status
           return (
-            <li key={activity.id}>
+            <li key={activity.id} data-guide={mainTopic && guideRow === activityKey(activity, mainTopic) ? 'topic' : undefined}>
               <DirectoryRow
                 tone={active ? 'active' : 'ended'}
-                stamp={<Stamp prefix="ACTVM" numeral={numeral} tone={active ? 'aerugo' : 'paper'} />}
+                stamp={<Stamp prefix="ΠΡΑΞ." numeral={numeral} tone={active ? 'aerugo' : 'paper'} />}
                 title={
                   <h2 className="wrap-anywhere">
                     {mainTopic && mode !== 'readonly' && !upcoming ? <TopicTitleLink activity={activity} topic={mainTopic}>{activity.title}</TopicTitleLink> : activity.title}
@@ -171,7 +182,6 @@ export function ClassroomActivityList({
                     {progress && <Meta variant="bibliographic" icon={MessageSquare} value={t('student.activities.round', { count: progress.turn_count })} />}
                   </>
                 }
-                trailing={progress && active ? stageScale(progress) : null}
                 actions={mainTopic ? (
                   <TopicButton activity={activity} topic={mainTopic} mode={mode} {...commands} />
                 ) : upcoming ? <Button variant="quiet" disabled><Lock aria-hidden />{label}</Button> : null}
@@ -181,7 +191,7 @@ export function ClassroomActivityList({
                   {activity.topics.map((topic) => {
                     const topicProgress = progressFor(activity, topic)
                     return (
-                    <li key={topic.topic_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-faint pb-2">
+                    <li key={topic.topic_id} data-guide={guideRow === activityKey(activity, topic) ? 'topic' : undefined} className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-faint pb-2">
                       <div className="min-w-0">
                         <h3 className="type-body-strong wrap-anywhere">
                           {mode !== 'readonly' && !upcoming ? <TopicTitleLink activity={activity} topic={topic}>{topic.title}</TopicTitleLink> : topic.title}
@@ -189,7 +199,6 @@ export function ClassroomActivityList({
                         {topic.title_pending && <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>}
                         {topicProgress && <Meta variant="bibliographic" icon={MessageSquare} value={t('student.activities.round', { count: topicProgress.turn_count })} />}
                       </div>
-                      {active && topicProgress ? stageScale(topicProgress) : null}
                       {!upcoming && <TopicButton activity={activity} topic={topic} mode={mode} {...commands} />}
                     </li>
                     )
@@ -211,7 +220,7 @@ export function ClassroomActivityList({
         </Alert>
       )}
       {next?.topic && (
-        <section aria-label={t('student.activities.next')} className="flex flex-col gap-3 border border-ochra bg-ochra-wash p-4 text-ink md:p-6">
+        <section aria-label={t('student.activities.next')} data-guide={guide ? 'topic' : undefined} className="flex flex-col gap-3 border border-ochra bg-ochra-wash p-4 text-ink md:p-6">
           <Meta variant="bibliographic" icon={Timer} value={nextDueLabel(next.activity.closes_at!)} />
           <h2 className="type-h2 wrap-anywhere">{next.topic.title}</h2>
           {next.activity.title !== next.topic.title && <p className="type-note wrap-anywhere text-ink-soft">{next.activity.title}</p>}
@@ -247,7 +256,7 @@ export function ClassroomActivityList({
             </TabsList>
             <InfoHint kind="warn" label={t('common.hint.warn')}>{t('student.activities.incompleteHistory')}</InfoHint>
           </div>
-          <TabsContent value="open">{renderRows(open)}</TabsContent>
+          <TabsContent value="open">{renderRows(open, guideNone)}</TabsContent>
           <TabsContent value="ended">{renderRows(ended)}</TabsContent>
         </Tabs>
       )}

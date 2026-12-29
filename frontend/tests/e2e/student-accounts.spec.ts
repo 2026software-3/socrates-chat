@@ -7,7 +7,7 @@ import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtur
 
 const list = (page: Page) => page.getByRole('list', { name: '學生帳號管理' })
 const more = (page: Page, name = ACCOUNT_NAME) => page.getByRole('button', { name: `${name}的更多操作` })
-const search = (page: Page) => page.getByRole('searchbox', { name: '搜尋電子郵件或姓名' })
+const search = (page: Page) => page.getByRole('searchbox', { name: '搜尋姓名、學號或電子郵件' })
 const picker = (page: Page) => page.getByRole('combobox', { name: '教室' })
 const rosterPath = (id: string) => `/api/classrooms/${id}/students`
 const alertDialog = (page: Page) => page.getByRole('alertdialog')
@@ -206,8 +206,9 @@ test('switching classrooms by keyboard keeps focus on the picker', async ({ page
   await loginAs('teacher')
   await open(page, 'teacher')
   await picker(page).press('Enter')
-  await expect(page.getByRole('listbox')).toBeVisible()
+  await expect(page.getByRole('option', { name: '合成開放教室' })).toBeFocused()
   await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('option', { name: '合成封存教室' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('listbox')).toHaveCount(0)
   await expect(picker(page)).toContainText('合成封存教室')
@@ -220,6 +221,34 @@ test('the no-classroom management link has a full touch target', async ({ page, 
   const link = page.getByRole('link', { name: '前往教室管理' })
   await expect44(link)
   await expect(link).toHaveAttribute('href', '/teacher/classrooms')
+})
+
+test('one Escape closes the dialog even while a name tooltip is open, and none appears when focus returns', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, 'teacher')
+  const add = page.getByRole('button', { name: '新增學生' })
+  await add.press('Enter')
+  const dialog = page.getByRole('dialog', { name: '匯入學生名單' })
+  const close = dialog.getByRole('button', { name: '關閉匯入學生名單' })
+  const tooltip = page.locator('[data-vedute-icon-tooltip]')
+  // 焦點在對話框內循環：離開關閉鈕再回來
+  await expect(close).toBeFocused()
+  await expect(tooltip).toHaveCount(0)
+  await page.keyboard.press('Tab')
+  await expect(close).not.toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(close).toBeFocused()
+  await expect(tooltip).toHaveText('關閉匯入學生名單')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(tooltip).toHaveCount(0)
+
+  // 選單用鍵盤關閉，焦點回到按鈕時也不出現
+  await more(page).press('Enter')
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(more(page)).toBeFocused()
+  await expect(tooltip).toHaveCount(0)
 })
 
 test('mobile teacher checks import, removal and permanent deletion confirmation', async ({ page, loginAs, context }, info) => {

@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState, achievements,
+    audit::{self, AuditAction, AuditEntry},
     auth::{RequireAdmin, RequireStudent},
     error::ApiError,
     points::{self, Entry, Source},
@@ -82,9 +83,17 @@ pub(crate) struct Claim {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TaskUpdate {
+    /// 1–100；每週對話天數最多 7
+    #[schema(minimum = 1, maximum = 100)]
     goal: i32,
+    #[schema(minimum = 1, maximum = 10000)]
     reward: i32,
 }
+
+const MAX_GOAL: i32 = 100;
+/// 一週只有 7 天，天數目標再高就永遠完成不了。
+const MAX_ACTIVE_DAYS_GOAL: i32 = 7;
+const MAX_REWARD: i32 = 10_000;
 
 async fn period_start(conn: &mut PgConnection, period: &str) -> Result<NaiveDate, sqlx::Error> {
     sqlx::query_scalar("SELECT CASE WHEN $1 = 'weekly' THEN date_trunc('week', clock_timestamp() AT TIME ZONE 'Asia/Taipei')::date ELSE (clock_timestamp() AT TIME ZONE 'Asia/Taipei')::date END")
@@ -237,12 +246,6 @@ pub(crate) async fn update(
     Path(id): Path<String>,
     Json(body): Json<TaskUpdate>,
 ) -> Result<Json<Task>, ApiError> {
-    if body.goal <= 0 || body.reward <= 0 {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "任務目標及獎勵必須大於零",
-        ));
-    }
     let mut tx = state.pool.begin().await?;
     let old: Task = sqlx::query_as(
         "SELECT id, period, condition, goal, reward FROM tasks WHERE id=$1 FOR UPDATE",
@@ -251,6 +254,24 @@ pub(crate) async fn update(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(ApiError::not_found)?;
+    let max_goal = if matches!(old.condition, TaskCondition::ActiveDays) {
+        MAX_ACTIVE_DAYS_GOAL
+    } else {
+        MAX_GOAL
+    };
+    // 沒改動的欄位不檢查：上限訂定之前的設定仍能只改另一欄（S-22）
+    if body.goal != old.goal && !(1..=max_goal).contains(&body.goal) {
+        return Err(ApiError::bad_request(
+            "invalid_task_goal",
+            "任務目標必須介於 1 到 100，對話天數最多 7",
+        ));
+    }
+    if body.reward != old.reward && !(1..=MAX_REWARD).contains(&body.reward) {
+        return Err(ApiError::bad_request(
+            "invalid_task_reward",
+            "任務獎勵必須介於 1 到 10,000",
+        ));
+    }
     let new: Task = sqlx::query_as(
         "UPDATE tasks SET goal=$2, reward=$3 WHERE id=$1 RETURNING id, period, condition, goal, reward",
     )
@@ -259,8 +280,11 @@ pub(crate) async fn update(
     .bind(body.reward)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO audit_logs (actor_id, action, target_email, old_value, new_value) VALUES ($1, 'task_updated', $2, $3, $4)")
-        .bind(cu.user.id).bind(&id).bind(sqlx::types::Json(&old)).bind(sqlx::types::Json(&new)).execute(&mut *tx).await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(cu.user.id, AuditAction::TaskUpdated, &id).values(Some(&old), &new),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(new))
 }

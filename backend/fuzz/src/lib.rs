@@ -22,7 +22,7 @@ use tower::ServiceExt;
 #[path = "../../tests/common/mod.rs"]
 mod common;
 
-/// 一律失敗的 AI：不連外，也不像測試用的 FakeAi 那樣累積每次請求。
+/// 一律失敗的 AI：不連外。
 struct NoAi;
 
 #[async_trait::async_trait]
@@ -187,8 +187,8 @@ async fn seed(app: &Router, actors: &common::Actors, pool: &PgPool) -> Vec<(&'st
             .await
             .unwrap();
     sqlx::query(
-        "INSERT INTO store_parts (id, name_zh_tw, name_en, name_es, price, enabled)
-         VALUES ('synthetic_part', '測試部件', 'Test part', 'Pieza de prueba', 0, true)",
+        "INSERT INTO store_parts (id, category, sort_order, name_zh_tw, name_en, name_es, price, enabled)
+         VALUES ('synthetic_part', 'hat', 101, '測試部件', 'Test part', 'Pieza de prueba', 0, true)",
     )
     .execute(pool)
     .await

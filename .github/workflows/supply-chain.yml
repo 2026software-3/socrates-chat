@@ -1,6 +1,6 @@
 name: Supply chain
 
-# 相依套件與 GitHub Actions 本身的安全檢查。程式碼的靜態分析由 GitHub 的 CodeQL default setup 負責，不在這裡重複。
+# 相依套件與 GitHub Actions 本身的安全檢查。程式碼的靜態分析由 codeql.yml 負責。
 # 不在 CI Gate；說明見 docs/ops/verification.md。
 on:
   schedule:
@@ -77,7 +77,7 @@ jobs:
           report "npm audit（scripts/demo）" npm audit --prefix scripts/demo --package-lock-only --audit-level=high
           if [ -f findings.md ]; then cat findings.md >> "$GITHUB_STEP_SUMMARY"; fi
           exit "$status"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: advisories
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: advisories

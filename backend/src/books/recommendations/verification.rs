@@ -1,15 +1,14 @@
 //! Public-book evidence resolution; never send dialogue or summaries to search/extraction.
 use super::{
-    selection::{AI_FAILED, INVALID_OUTPUT, Proposal, SOURCE_FAILED, normalized},
+    selection::{INVALID_OUTPUT, Proposal, SOURCE_FAILED, normalized},
     store::Source,
     trace,
 };
 use crate::{
     AppState,
-    ai::{AiError, StructuredRequest},
+    ai::StructuredRequest,
     books::sources::{BookCandidate, isbn13},
-    books::web_search::WebBookPage,
-    observability::diagnostics::AiActivity,
+    books::web_search::{BookWebSearch, WebBookPage},
 };
 use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::Deserialize;
@@ -22,13 +21,15 @@ pub(super) struct Outcome {
     pub(super) status: crate::books::verifications::Status,
 }
 
-pub(super) struct Resolution {
+#[doc(hidden)]
+pub struct Resolution {
     pub(super) proposal: Proposal,
     isbn: Option<String>,
     pub(super) evidence: Option<serde_json::Value>,
 }
 impl Resolution {
-    pub(super) fn original(proposal: Proposal) -> Self {
+    #[doc(hidden)]
+    pub fn original(proposal: Proposal) -> Self {
         Self {
             proposal,
             isbn: None,
@@ -53,6 +54,7 @@ impl Resolution {
             proposal: Proposal {
                 title: name.title.clone(),
                 author: name.author.clone(),
+                ..Default::default()
             },
             isbn: name.isbn.clone(),
             evidence: name.source_url.as_ref().map(|url| {
@@ -85,14 +87,18 @@ impl Resolution {
         let Some(names) = book.authors.as_deref() else {
             return false;
         };
-        super::selection::title_matches(&self.proposal.title, &book.title)
-            && (super::selection::abbreviated_author(&self.proposal.author, names)
-                || (self.evidence.is_some()
-                    && super::knowledge::attested_latin_author(&self.proposal.author, names))
-                || (self.evidence.is_some()
-                    && super::selection::title_matches(&original.title, &book.title)
-                    && (original.matches(book)
-                        || super::selection::abbreviated_author(&original.author, names))))
+        original
+            .original_work()
+            .is_some_and(|work| work.matches(book))
+            || super::selection::translated_candidate(&self.proposal, book)
+            || super::selection::title_matches(&self.proposal.title, &book.title)
+                && (super::selection::abbreviated_author(&self.proposal.author, names)
+                    || (self.evidence.is_some()
+                        && super::knowledge::attested_latin_author(&self.proposal.author, names))
+                    || (self.evidence.is_some()
+                        && super::selection::title_matches(&original.title, &book.title)
+                        && (original.matches(book)
+                            || super::selection::abbreviated_author(&original.author, names))))
     }
 
     pub(super) fn matches(&self, book: &BookCandidate) -> bool {
@@ -164,7 +170,11 @@ fn supported(
         .ok_or("source_index_out_of_range")?;
     let title = choice.title.ok_or("title_missing")?;
     let author = choice.author.ok_or("author_missing")?;
-    let proposal = Proposal { title, author };
+    let proposal = Proposal {
+        title,
+        author,
+        ..Default::default()
+    };
     proposal.query().map_err(|_| "unsafe_query_fields")?;
     if !field_supported(&proposal.title, page) {
         return Err("title_not_supported");
@@ -193,13 +203,47 @@ fn supported(
     ))
 }
 
+pub(super) type Pages = Result<Vec<WebBookPage>, &'static str>;
+
+pub(super) async fn search_one(
+    search: &dyn BookWebSearch,
+    source: &Source,
+    proposal: &Proposal,
+    provider: &'static str,
+) -> Pages {
+    let query = proposal.query()?;
+    let mut terms = format!("{} {}", proposal.title, proposal.author);
+    if proposal.translation_lookup {
+        terms.push_str(if source.language == "es" {
+            " edición en español"
+        } else {
+            " 繁體中文版"
+        });
+    }
+    trace::record("web_query", json!({"provider":provider,"query":query}));
+    // Unquoted public metadata allows the search engine to correct spelling.
+    let results = tokio::time::timeout(
+        std::time::Duration::from_secs(if provider == "Brave" { 10 } else { 26 }),
+        search.search(&terms, &source.language),
+    )
+    .await
+    .map_err(|_| SOURCE_FAILED)?
+    .map_err(|_| SOURCE_FAILED)?;
+    trace::record(
+        "web_results",
+        json!({"provider":provider,"count":results.len()}),
+    );
+    Ok(results)
+}
+
 pub(super) async fn resolve(
     state: &AppState,
     source: &Source,
     proposals: &[Proposal],
     indices: &[usize],
+    pages: Vec<Pages>,
 ) -> Result<Vec<Outcome>, &'static str> {
-    let Some(search) = &state.book_web_search else {
+    if state.book_web_search.is_none() {
         return Ok(proposals
             .iter()
             .cloned()
@@ -208,11 +252,14 @@ pub(super) async fn resolve(
                 resolution: Some(Resolution::original(proposal)),
             })
             .collect());
-    };
+    }
     if proposals.is_empty() {
         return Ok(Vec::new());
     }
-    let first = resolve_with(state, source, proposals, indices, search.as_ref(), "Brave").await;
+    let first = match pages.into_iter().collect::<Result<Vec<_>, _>>() {
+        Ok(pages) => verify(state, source, proposals, indices, pages).await,
+        Err(code) => Err(code),
+    };
     let Some(fallback) = &state.book_web_fallback else {
         return first;
     };
@@ -251,66 +298,39 @@ pub(super) async fn resolve(
     }
     Ok(outcomes)
 }
-async fn resolve_with(
-    state: &AppState,
+async fn fetch_web_pages(
     source: &Source,
     proposals: &[Proposal],
-    indices: &[usize],
-    search: &dyn crate::books::web_search::BookWebSearch,
-    provider: &str,
-) -> Result<Vec<Outcome>, &'static str> {
+    search: &dyn BookWebSearch,
+    provider: &'static str,
+) -> Result<Vec<Vec<WebBookPage>>, &'static str> {
     let mut jobs = Vec::new();
     for proposal in proposals {
-        jobs.push(async move {
-            let query = proposal.query()?;
-            trace::record("web_query", json!({"provider":provider,"query":query}));
-            // Unquoted public metadata allows the search engine to correct spelling.
-            let results = tokio::time::timeout(
-                std::time::Duration::from_secs(if provider == "Brave" { 10 } else { 26 }),
-                search.search(
-                    &format!("{} {}", proposal.title, proposal.author),
-                    &source.language,
-                ),
-            )
-            .await
-            .map_err(|_| SOURCE_FAILED)?
-            .map_err(|_| SOURCE_FAILED)?;
-            trace::record(
-                "web_results",
-                json!({"provider":provider,"count":results.len()}),
-            );
-            Ok::<_, &'static str>(results)
-        });
+        jobs.push(search_one(search, source, proposal, provider));
     }
-    let pages = stream::iter(jobs)
+    stream::iter(jobs)
         .buffered(super::selection::SEARCH_CONCURRENCY)
         .try_collect::<Vec<_>>()
-        .await?;
-    if pages.iter().all(Vec::is_empty) {
-        for &index in indices {
-            trace::record(
-                "web_verification",
-                json!({"proposal_index":index,"accepted":false,"model_status":null,
-                    "source_count":0,"source_index":null,
-                    "rejection_reason":"no_search_results","isbn":null,"title":null}),
-            );
-        }
-        return Ok((0..proposals.len())
-            .map(|_| Outcome {
-                resolution: None,
-                status: crate::books::verifications::Status::Unconfirmed,
-            })
-            .collect());
-    }
+        .await
+}
+
+fn verification_request(
+    source: &Source,
+    proposals: &[Proposal],
+    pages: &[Vec<WebBookPage>],
+) -> Result<StructuredRequest, &'static str> {
     let cases: Vec<_> = proposals
         .iter()
-        .zip(&pages)
+        .zip(pages)
         .enumerate()
         .map(|(id, (proposal, sources))| {
             json!({
                 "id": id,
                 "title": proposal.title,
                 "author": proposal.author,
+                "translation_target": proposal.translation_lookup.then_some(&source.language),
+                "original_title": proposal.original_title,
+                "original_author": proposal.original_author,
                 "sources": sources,
             })
         })
@@ -320,7 +340,7 @@ async fn resolve_with(
         return Err(INVALID_OUTPUT);
     }
     let nullable = json!({"type":["string","null"]});
-    let req = StructuredRequest {
+    Ok(StructuredRequest {
         name: "book_verification".into(),
         system: PROMPT.into(),
         input,
@@ -347,43 +367,20 @@ async fn resolve_with(
             },
             "required": ["books"]
         }),
-    };
-    let activity = AiActivity::new(
-        "book_verification",
-        Some(source.user_id),
-        source.classroom_id,
-    )
-    .statuses(202, 202);
-    let route = state
-        .ai_for_conversation(source.classroom_id, Some(source.id))
-        .await
-        .map_err(|error| {
-            activity.record_unreached(state, &error);
-            AI_FAILED
-        })?;
-    let answer: Answer = activity
-        .run(state, Some(&route.model), 0, async {
-            let completion =
-                tokio::time::timeout(state.config.ai_total_timeout, route.ai.complete_json(req))
-                    .await
-                    .map_err(|_| {
-                        AiError::classified(crate::observability::diagnostics::Failure::Timeout)
-                    })??;
-            serde_json::from_str(&completion.content).map_err(|_| AiError::invalid_output())
-        })
-        .await
-        .map_err(|error| {
-            if error.class == crate::observability::diagnostics::Failure::InvalidOutput {
-                INVALID_OUTPUT
-            } else {
-                AI_FAILED
-            }
-        })?;
-    if answer.books.len() != proposals.len() {
+    })
+}
+
+fn reconcile_choices(
+    answer: Answer,
+    proposal_count: usize,
+    pages: &[Vec<WebBookPage>],
+    indices: &[usize],
+) -> Result<Vec<Outcome>, &'static str> {
+    if answer.books.len() != proposal_count {
         return Err(INVALID_OUTPUT);
     }
     let mut seen = std::collections::HashSet::new();
-    let mut resolved: Vec<Outcome> = (0..proposals.len())
+    let mut resolved: Vec<Outcome> = (0..proposal_count)
         .map(|_| Outcome {
             resolution: None,
             status: crate::books::verifications::Status::Unconfirmed,
@@ -429,50 +426,45 @@ async fn resolve_with(
     Ok(resolved)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn attested_bilingual_name_only_admits_a_full_author_for_review() {
-        let original = Proposal {
-            title: "分配與責任".into(),
-            author: "合成作者".into(),
-        };
-        let mut resolution = Resolution::original(Proposal {
-            title: "分配與責任：機會與努力".into(),
-            author: "合成作者（Synthetic Author）".into(),
-        });
-        let mut book = BookCandidate {
-            title: "分配與責任: 機會與努力".into(),
-            authors: Some("Synthetic Author".into()),
-            language: Some("zh".into()),
-            source: "Google Books".into(),
-            source_id: "fixture".into(),
-            isbn: None,
-            description: None,
-            publication_year: None,
-            source_url: None,
-        };
-        assert!(!resolution.plausible(&book, &original));
-        resolution.evidence = Some(json!({"source_url":"https://publisher.example.test/book"}));
-        assert!(!resolution.matches(&book));
-        assert!(resolution.plausible(&book, &original));
-        for name in [
-            "Author",
-            "Different Author",
-            "譯者：Synthetic Author",
-            "編者：Synthetic Author",
-        ] {
-            book.authors = Some(name.into());
-            assert!(!resolution.plausible(&book, &original));
+async fn verify(
+    state: &AppState,
+    source: &Source,
+    proposals: &[Proposal],
+    indices: &[usize],
+    pages: Vec<Vec<WebBookPage>>,
+) -> Result<Vec<Outcome>, &'static str> {
+    debug_assert_eq!(pages.len(), proposals.len());
+    if pages.iter().all(Vec::is_empty) {
+        for &index in indices {
+            trace::record(
+                "web_verification",
+                json!({"proposal_index":index,"accepted":false,"model_status":null,
+                    "source_count":0,"source_index":null,
+                    "rejection_reason":"no_search_results","isbn":null,"title":null}),
+            );
         }
-        book.authors = Some("Synthetic Author".into());
-        book.title = "分配與責任：讀書指南".into();
-        assert!(!resolution.plausible(&book, &original));
-        book.title = resolution.proposal.title.clone();
-        book.isbn = Some("9780140449334".into());
-        resolution.isbn = Some("9780306406157".into());
-        assert!(!resolution.plausible(&book, &original));
+        return Ok((0..proposals.len())
+            .map(|_| Outcome {
+                resolution: None,
+                status: crate::books::verifications::Status::Unconfirmed,
+            })
+            .collect());
     }
+    let req = verification_request(source, proposals, &pages)?;
+    let _verify = trace::stage("ai_verification");
+    let answer: Answer =
+        super::complete_structured(state, source, "book_verification", req, false).await?;
+    reconcile_choices(answer, proposals.len(), &pages, indices)
+}
+
+async fn resolve_with(
+    state: &AppState,
+    source: &Source,
+    proposals: &[Proposal],
+    indices: &[usize],
+    search: &dyn BookWebSearch,
+    provider: &'static str,
+) -> Result<Vec<Outcome>, &'static str> {
+    let pages = fetch_web_pages(source, proposals, search, provider).await?;
+    verify(state, source, proposals, indices, pages).await
 }

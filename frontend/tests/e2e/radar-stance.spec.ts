@@ -17,15 +17,15 @@ for (const scenario of ['complete', 'partial', 'unknown'] as const) {
       const desktop = width === 1440
       const column = desktop ? 376 : width === 768 ? 720 : 343
       await expect(summary).toHaveCSS('width', desktop ? '600px' : `${column}px`)
-      for (const item of [radar, recommendations, back]) {
-        await expect(item).toHaveCSS('width', `${column}px`)
-      }
+      await expect(radar).toHaveCSS('width', `${column}px`)
+      await expect(recommendations).toHaveCSS('width', desktop ? '1000px' : `${column}px`)
+      if (!desktop) await expect(back).toHaveCSS('width', `${column}px`)
       const left = (await summary.boundingBox())!
       const right = (await radar.boundingBox())!
       expect(right.x).toBe(desktop ? left.x + left.width + 24 : left.x)
       if (desktop) expect(right.y).toBe(left.y)
       else expect(right.y).toBeGreaterThanOrEqual(left.y + left.height)
-      expect((await recommendations.boundingBox())!.y).toBeGreaterThan(right.y)
+      expect((await recommendations.boundingBox())!.y).toBeGreaterThanOrEqual(right.y + right.height)
     }
     const missing = scenario === 'unknown' ? 6 : scenario === 'partial' ? 2 : 0
     await expect(page.getByText('證據不足', { exact: true })).toHaveCount(missing)

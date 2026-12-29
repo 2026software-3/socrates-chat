@@ -18,7 +18,8 @@ use crate::{
     observability::diagnostics::{AiActivity, Failure},
 };
 
-pub(crate) mod decisions;
+#[doc(hidden)]
+pub mod decisions;
 
 /// 固定提示訊息的 `rules_version`，用來認出哪些 AI 訊息是提示。
 macro_rules! warning_version {
@@ -234,8 +235,9 @@ impl Detection {
     }
 }
 
+#[doc(hidden)]
 #[derive(Clone)]
-pub(crate) struct Input {
+pub struct Input {
     pub topic: String,
     pub question: String,
     pub answer: String,
@@ -333,14 +335,14 @@ pub(crate) async fn check_at_turn_limit(
     let Some(settings) = &state.config.off_topic else {
         return Ok(None);
     };
-    // 已有回覆進行中時這次送出會被拒絕，不必先花一次 AI 呼叫
+    // 已有回覆進行中時這次送出會被拒絕
     let at_limit: bool = sqlx::query_scalar(concat!(
         "SELECT EXISTS (
              SELECT 1 FROM conversations c
              WHERE c.id = $1 AND c.user_id = $3 AND c.status = 'active'
                AND c.turn_count + 1 >= $4 AND NOT c.dimension_rules
                AND NOT EXISTS (SELECT 1 FROM exploration_states x
-                               WHERE x.conversation_id = c.id AND x.mode = 'local_active')
+                               WHERE x.conversation_id = c.id AND x.mode = 'dynamic')
                AND ",
         generation_unclaimed!(),
         ")",
@@ -358,7 +360,7 @@ pub(crate) async fn check_at_turn_limit(
         let mut conn = state.pool.acquire().await?;
         crate::classrooms::writable_conversation(&mut conn, user, id).await?
     };
-    // 額度用完的人不能靠這條路徑一直觸發 AI 呼叫；沒有額度就不檢查，照原規則結束對話
+    // 沒有額度就不檢查，照原規則結束對話
     let Ok(slot) = state.charge_ai(user) else {
         return Ok(None);
     };
@@ -496,6 +498,19 @@ fn valid(probability: f64) -> Option<f64> {
     (0.0..=1.0).contains(&probability).then_some(probability)
 }
 
+/// 模型在回覆前判斷離題時的固定回覆：一句話，再問回原本的問題（需求方 2026-12-28：不做、也不讓學生選）。
+pub(crate) fn back_to(language: &str, question: Option<&str>) -> String {
+    let Some(question) = question else {
+        return warning(language).to_owned();
+    };
+    let line = match language {
+        "en" => "I can't help with that here. Let's get back to our discussion.",
+        "es" => "Aquí no puedo ayudarte con eso. Volvamos a nuestra conversación.",
+        _ => "這個我在這裡幫不上忙，我們回到剛才的討論。",
+    };
+    format!("{line}\n\n{question}")
+}
+
 pub(crate) fn warning(language: &str) -> &'static str {
     match language {
         "en" => {
@@ -505,109 +520,5 @@ pub(crate) fn warning(language: &str) -> &'static str {
             "Tu respuesta parece desviarse del tema. Por favor, vuelve a la pregunta original e inténtalo de nuevo."
         }
         _ => "你的回答似乎偏離了目前的討論主題，請回到原本的問題並重新回答。",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_probability_between_zero_and_one_is_accepted() {
-        assert_eq!(parse(r#"{"off_topic_probability":0.5}"#), Some(0.5));
-        assert_eq!(parse(r#"{"off_topic_probability":1}"#), Some(1.0));
-        for bad in [
-            r#"{"off_topic_probability":1.01}"#,
-            r#"{"off_topic_probability":-0.1}"#,
-            r#"{"off_topic_probability":null}"#,
-            "{}",
-            "not json",
-        ] {
-            assert_eq!(parse(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_threshold_is_inclusive_and_a_failed_check_never_blocks() {
-        let detection = |probability| Detection {
-            probability,
-            threshold: 0.5,
-            model: None,
-        };
-        assert_eq!(detection(Some(0.5)).status(), "off_topic");
-        assert_eq!(detection(Some(0.49)).status(), "on_topic");
-        assert_eq!(detection(None).status(), "unavailable");
-        assert!(!detection(None).blocks());
-    }
-
-    #[test]
-    fn classrooms_only_get_models_of_providers_their_teacher_chose() {
-        use Method::{Decisions, Json};
-        let model = |provider: &str, model: &str, method| ModelChoice {
-            provider: provider.into(),
-            model: model.into(),
-            method,
-        };
-        let teacher = |provider: &str| ModelRef {
-            provider: provider.into(),
-            model: format!("teacher-{provider}"),
-        };
-        let settings = Settings {
-            threshold: 0.5,
-            timeout: Settings::DEFAULT_TIMEOUT,
-            gemini_decisions_model: Some("default".into()),
-            openai_decisions_model: None,
-        };
-        let choices = |chosen: &[ModelChoice], primary: &str, fallbacks: &[&str]| {
-            let fallbacks = fallbacks.iter().map(|p| teacher(p)).collect();
-            classroom_choices(chosen.to_vec(), teacher(primary), fallbacks, &settings)
-        };
-        let openai = model("openai", "o", Json);
-        let g1 = model("gemini", "g1", Decisions);
-        let g2 = model("gemini", "g2", Json);
-        let chosen = [openai.clone(), g1.clone(), g2.clone()];
-        // 沒選的供應商不用；教師的主模型供應商先試，備援供應商在後
-        assert_eq!(choices(&chosen, "gemini", &[]), [g1.clone(), g2.clone()]);
-        assert_eq!(
-            choices(&chosen, "gemini", &["openai"]),
-            [g1.clone(), g2.clone(), openai.clone()]
-        );
-        // 管理者沒有列到的供應商用預設或教師設的模型
-        assert_eq!(
-            choices(
-                std::slice::from_ref(&openai),
-                "deepseek",
-                &["gemini", "openai"]
-            ),
-            [
-                model("deepseek", "teacher-deepseek", Json),
-                openai.clone(),
-                model("gemini", "default", Decisions),
-            ]
-        );
-        // 最多四個
-        let many = [g1.clone(), g2.clone(), g1, g2];
-        assert_eq!(choices(&many, "gemini", &["openai"]), many);
-    }
-
-    #[test]
-    fn settings_outside_the_allowed_range_are_rejected() {
-        let settings = |threshold, ms| Settings {
-            threshold,
-            timeout: Duration::from_millis(ms),
-            gemini_decisions_model: None,
-            openai_decisions_model: None,
-        };
-        assert!(settings(0.5, 3000).validate().is_ok());
-        assert!(settings(1.0, 10_000).validate().is_ok());
-        for (threshold, ms) in [
-            (0.0, 3000),
-            (1.1, 3000),
-            (f64::NAN, 3000),
-            (0.5, 0),
-            (0.5, 10_001),
-        ] {
-            assert!(settings(threshold, ms).validate().is_err());
-        }
     }
 }

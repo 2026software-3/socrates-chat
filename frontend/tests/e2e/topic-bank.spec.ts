@@ -48,7 +48,7 @@ for (const role of ['teacher', 'admin'] as const) {
     await expect(rows.first().getByText('啟用', { exact: true })).toBeVisible()
     await expect(rows.nth(1).getByText('已停用', { exact: true })).toBeVisible()
     const stamp = rows.first().locator('[data-vedute-stamp]')
-    await expect(stamp).toContainText('QVAEST.')
+    await expect(stamp).toContainText('ΖΗΤ.')
     await expect(stamp).toHaveCSS('width', '64px')
     await expect(stamp).toHaveCSS('height', '64px')
 

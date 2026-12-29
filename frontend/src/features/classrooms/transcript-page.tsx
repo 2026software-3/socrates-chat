@@ -1,7 +1,8 @@
-import { CircleCheck, Clock, LockKeyhole } from 'lucide-react'
+import { CircleCheck, Clock, FileText, Flag, ListChecks, LockKeyhole, MessageSquare, type LucideIcon } from 'lucide-react'
 import { Link, useParams } from 'react-router'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
+import { DialogueBubble } from '@/components/vedute/dialogue'
 import { Meta } from '@/components/vedute/meta'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { useFocusHeader } from '@/components/vedute/shell'
@@ -13,27 +14,88 @@ import type { Message, Transcript } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { cn } from '@/lib/utils'
 
-/** Figma E23：每則訊息上方一行「序號／來源」（發話者已寫在訊息框內，不重複），AI 滿寬龐貝藍薄染＋左線，學生靠右、右側墨線。 */
-function Entry({ message, index, studentName }: { message: Message; index: number; studentName: string }) {
+type TeacherInsights = {
+  conversation_id: string
+  status: 'missing' | 'pending' | 'failed' | 'ready'
+  stance: string | null
+  claim: string | null
+  reasons: string | null
+}
+
+function SummaryField({ icon: Icon, label, text }: { icon: LucideIcon; label: string; text: string }) {
+  return (
+    <div className="flex items-start gap-3">
+      <span className="flex size-8 shrink-0 items-center justify-center bg-paper-deep text-ink" aria-hidden="true">
+        <Icon size={18} strokeWidth={1.5} />
+      </span>
+      <div className="min-w-0 space-y-1">
+        <h3 className="type-body-strong text-ink">{label}</h3>
+        <p className="type-body whitespace-pre-wrap text-ink">{text}</p>
+      </div>
+    </div>
+  )
+}
+
+/** 摘要獨立讀取，失敗或重試時仍可閱讀原文。 */
+function TranscriptInsights({ conversationId }: { conversationId: string }) {
+  const t = useT()
+  const { data, error, loading, reload } = useFetch<TeacherInsights>(
+    `/api/summaries/${encodeURIComponent(conversationId)}/insights`,
+  )
+  const ready = data?.status === 'ready'
+  const claim = ready ? data.claim?.trim() : null
+
+  return (
+    <div className="space-y-4">
+      <section aria-labelledby="insights-heading" className="space-y-4 border border-ink bg-surface p-3 sm:p-4">
+        <h2 id="insights-heading" className="type-h2 text-ink">{t('teacher.transcript.summary')}</h2>
+        {loading ? (
+          <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-3">
+            <Skeleton className="h-6 w-2/5" />
+            <Skeleton className="h-12 w-full" />
+          </SkeletonRegion>
+        ) : error ? (
+          <Alert kind="error">
+            <p>{errorText(t, error)}</p>
+            {error.requestId ? <p>{t('common.requestId', { id: error.requestId })}</p> : null}
+            <Button variant="quiet" className="mt-2 focus-visible:outline-solid" onClick={reload}>
+              {t('common.retry')}
+            </Button>
+          </Alert>
+        ) : ready ? (
+          <>
+            {data.stance?.trim() && <SummaryField icon={FileText} label={t('teacher.summaries.stance')} text={data.stance} />}
+            {claim && <SummaryField icon={Flag} label={t('teacher.transcript.claim')} text={claim} />}
+            <p className="type-note text-ink-soft">{t('teacher.transcript.notice')}</p>
+          </>
+        ) : (
+          <p role="status" className="type-body text-ink-soft">
+            {data?.status === 'pending' ? t('chat.summary.pending')
+              : data?.status === 'failed' ? t('chat.summary.failed') : t('teacher.transcript.missing')}
+          </p>
+        )}
+      </section>
+      {!loading && !error && ready && data.reasons?.trim() ? (
+        <section aria-labelledby="reasoning-heading" className="space-y-4 border border-ink bg-surface p-3 sm:p-4">
+          <h2 id="reasoning-heading" className="type-h2 text-ink">{t('teacher.transcript.reasoning')}</h2>
+          <SummaryField icon={ListChecks} label={t('teacher.summaries.reasons')} text={data.reasons} />
+        </section>
+      ) : null}
+    </div>
+  )
+}
+
+function Entry({ message, studentName }: { message: Message; studentName: string }) {
   const t = useT()
   const fromStudent = message.role === 'student'
-  const source = t(message.source === 'text' ? 'teacher.transcript.text' : 'teacher.transcript.voice')
   return (
-    <li className={cn('flex min-w-0 flex-col gap-1', fromStudent ? 'items-end' : 'items-stretch')}>
-      <p className="type-note text-ink-soft">
-        {index} ／ {source}
-      </p>
-      <div className={cn(
-        'min-w-0 space-y-1 px-4 py-3 wrap-anywhere',
-        fromStudent ? 'max-w-5/6 border-r border-ink text-right' : 'border-l-3 border-caeruleum bg-caeruleum-wash/50',
-      )}>
-        <p className={cn('type-note flex flex-wrap items-baseline gap-x-2', fromStudent ? 'justify-end text-ink-soft' : 'text-caeruleum')}>
-          {fromStudent ? <span aria-hidden="true" className="type-latin-small">DISC.</span> : null}
-          <span className="min-w-0">{fromStudent ? studentName : t('teacher.transcript.ai')}</span>
-          {fromStudent ? null : <span aria-hidden="true" className="type-latin-small">INTER.</span>}
-        </p>
-        <p className={cn('whitespace-pre-wrap text-ink', fromStudent ? 'type-body' : 'type-body-strong')}>{message.content}</p>
-      </div>
+    <li className={cn('flex min-w-0 flex-col', fromStudent ? 'items-end' : 'items-stretch')}>
+      <DialogueBubble
+        speaker={fromStudent ? 'student' : 'socrates'}
+        label={fromStudent ? studentName : t('teacher.transcript.ai')}
+      >
+        <p className="whitespace-pre-wrap">{message.content}</p>
+      </DialogueBubble>
     </li>
   )
 }
@@ -88,6 +150,7 @@ export function TranscriptPage() {
           </h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <Meta variant="bibliographic" icon={CircleCheck} value={t('teacher.transcript.endedActivity')} />
+            <Meta variant="bibliographic" icon={MessageSquare} value={t('chat.round', { count: data.turn_count })} />
             <Meta variant="bibliographic" icon={Clock} value={t('teacher.transcript.endedAt', { date: formatDate(data.ended_at, lang) })} />
           </div>
         </header>
@@ -99,8 +162,8 @@ export function TranscriptPage() {
           <h2 id="transcript-heading" className="type-h2 text-ink">{t('teacher.transcript.list')}</h2>
           {data.messages.length > 0 ? (
             <ol aria-label={t('teacher.transcript.list')} className="space-y-4">
-              {data.messages.map((message, index) => (
-                <Entry key={message.id} message={message} index={index + 1} studentName={studentName} />
+              {data.messages.map((message) => (
+                <Entry key={message.id} message={message} studentName={studentName} />
               ))}
             </ol>
           ) : (
@@ -109,6 +172,7 @@ export function TranscriptPage() {
             </p>
           )}
         </section>
+        <TranscriptInsights key={data.conversation_id} conversationId={data.conversation_id} />
       </section>
     </div>
   )

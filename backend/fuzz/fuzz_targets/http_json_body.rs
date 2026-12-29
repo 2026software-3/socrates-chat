@@ -16,7 +16,7 @@ static ENV: LazyLock<Env> = LazyLock::new(|| Env::new("http_json_body"));
 
 type Route = (&'static str, &'static str, &'static str, &'static str);
 
-const ROUTES: [Route; 51] = [
+const ROUTES: [Route; 52] = [
     ("classroom-create", "teacher", "POST", "/api/classrooms"),
     (
         "classroom-update",
@@ -150,6 +150,7 @@ const ROUTES: [Route; 51] = [
         "POST",
         "/api/parts/{part}/purchase",
     ),
+    ("outfit-save", "student", "PUT", "/api/outfits/1"),
     (
         "task-claim",
         "student",
@@ -247,17 +248,13 @@ const ROUTES: [Route; 51] = [
 
 /// 帶 JSON 本文但不測的端點。
 const EXCLUDED: [&str; 9] = [
-    // 由 http_auth 負責，或會讓測試用的 session 失效
     "POST /api/auth/login",
     "POST /api/auth/change-password",
     "PUT /api/admin/users/{id}/status",
-    // 開啟後其他請求都回 503
     "PUT /api/admin/maintenance",
-    // 合法的本文會呼叫外部服務
     "PUT /api/admin/system-ai/model",
     "PUT /api/admin/system-ai/off-topic-model",
     "PUT /api/classrooms/{id}/ai-settings",
-    // 沒有設定語音服務時固定回 503
     "POST /api/voice/speech",
     "POST /api/voice/transcribe",
 ];

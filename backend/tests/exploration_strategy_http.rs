@@ -23,7 +23,7 @@ fn reply(v: Value) -> Script {
 #[sqlx::test]
 async fn structured_transport_uses_one_completion_per_turn_and_only_displays_reply(pool: PgPool) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters.validated_evidence_updates = true;
     c.exploration_strategy = Some(Policy {
@@ -77,7 +77,7 @@ async fn structured_transport_uses_one_completion_per_turn_and_only_displays_rep
 #[sqlx::test]
 async fn semantic_strategy_streams_structured_reply(pool: PgPool) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters.validated_evidence_updates = true;
     c.exploration_strategy = Some(Policy::default());
@@ -144,7 +144,7 @@ async fn semantic_strategy_streams_structured_reply(pool: PgPool) {
 #[sqlx::test]
 async fn invalid_structured_output_never_leaks_partial_body_or_commits_scores(pool: PgPool) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_strategy = Some(Policy {
         structured_output: true,
@@ -193,7 +193,7 @@ async fn delivered_question_survives_missing_metadata_and_bad_strategy_does_not_
     pool: PgPool,
 ) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters.validated_evidence_updates = true;
     c.exploration_strategy = Some(Policy::default());
@@ -254,7 +254,7 @@ async fn delivered_question_survives_missing_metadata_and_bad_strategy_does_not_
 #[sqlx::test]
 async fn phase_a_saves_strategy_feedback_without_extra_calls_and_keeps_it_owner_only(pool: PgPool) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters = Parameters {
         theta_p: 1.,
@@ -323,7 +323,7 @@ async fn phase_a_saves_strategy_feedback_without_extra_calls_and_keeps_it_owner_
 #[sqlx::test]
 async fn outgoing_question_mismatch_preserves_verified_incoming_reason(pool: PgPool) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters.validated_evidence_updates = true;
     c.exploration_strategy = Some(Policy::default());
@@ -363,4 +363,81 @@ async fn outgoing_question_mismatch_preserves_verified_incoming_reason(pool: PgP
             < 1e-12
     );
     assert_eq!(ai.request_count(), 2);
+}
+
+/// 編輯後帳本回到所選訊息之前，語意策略的設定要留著，否則這場對話之後都無法回覆。
+#[sqlx::test]
+async fn editing_keeps_the_strategy_with_and_without_a_snapshot(pool: PgPool) {
+    let mut c = test_config();
+    c.exploration_dynamic_experiment = true;
+    c.exploration_view_enabled = true;
+    c.exploration_parameters.validated_evidence_updates = true;
+    c.exploration_strategy = Some(Policy::default());
+    let ai = FakeAi::with(vec![
+        reply(batch(true)),
+        reply(batch(false)),
+        reply(batch(false)),
+        reply(batch(true)),
+        reply(batch(false)),
+    ]);
+    let app = test_app_with_config(pool.clone(), ai, c);
+    let a = seed_actors(&test_app(pool.clone())).await;
+    let id = start_conversation(&app, &a).await;
+    for text in ["I prefer pulling", "Because fairness matters"] {
+        student_says_events(&app, &a, &id, text).await.1.unwrap();
+    }
+    for (snapshots, turn, text) in [
+        (true, 1_i64, "Only fairness matters"),
+        (false, 0, "I still prefer pulling"),
+    ] {
+        if !snapshots {
+            sqlx::query("UPDATE exploration_evaluations SET state_after = NULL")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let ids: Vec<(uuid::Uuid, String)> =
+            sqlx::query_as("SELECT id, role FROM messages ORDER BY seq")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let students: Vec<_> = ids.iter().filter(|m| m.1 == "student").collect();
+        let res = send(
+            &app,
+            json_req(
+                "POST",
+                &format!(
+                    "/api/conversations/{id}/messages/{}/edit",
+                    students[turn as usize].0
+                ),
+                Some(&a.student),
+                Some(json!({"content": text, "last_message_id": ids.last().unwrap().0})),
+            ),
+        )
+        .await;
+        let events = parse_sse(&text_body(res).await);
+        assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+        let report = json_body(
+            send(
+                &app,
+                get(
+                    &format!("/api/conversations/{id}/exploration/debug"),
+                    Some(&a.student),
+                ),
+            )
+            .await,
+        )
+        .await;
+        let ledger = &report["snapshot"];
+        assert_eq!(
+            ledger["events"].as_array().unwrap().len(),
+            turn as usize + 1
+        );
+        assert_eq!(ledger["rejected_turns"], 0);
+        assert!(ledger["strategy"]["policy"].is_object());
+    }
+    student_says_events(&app, &a, &id, "Because fairness matters")
+        .await
+        .1
+        .unwrap();
 }

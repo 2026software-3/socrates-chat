@@ -34,7 +34,7 @@ describe('classroom AI provider', () => {
 
   it('shows the classroom provider name and opens the privacy explanation from InfoHint', async () => {
     server.use(http.get('/api/classrooms/room/ai-provider', () => HttpResponse.json({
-      provider: { id: 'openai', name: 'OpenAI' },
+      provider: { id: 'openai', name: 'OpenAI', gateway: false },
     })))
     setup([activity('合成活動')])
 
@@ -46,6 +46,14 @@ describe('classroom AI provider', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(privacy)
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('says that a gateway passes conversations on to other companies', async () => {
+    server.use(http.get('/api/classrooms/room/ai-provider', () => HttpResponse.json({
+      provider: { id: 'openrouter', name: 'OpenRouter', gateway: true },
+    })))
+    setup([activity('合成活動')])
+    expect(await screen.findByText('本教室的 AI 由 OpenRouter 提供；對話會再轉給實際執行模型的其他公司。')).toBeInTheDocument()
   })
 
   it('keeps the general privacy explanation when no provider is configured', async () => {
@@ -331,16 +339,16 @@ it.each([
   expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
 })
 
-it('uses only matching conversation stages and supports local IME search', async () => {
+it('shows matching rounds without stages and supports local IME search', async () => {
   const item = activity('勇氣是什麼？')
   item.topics[0]!.conversation_id = 'c1'
   item.topics[0]!.conversation_status = 'active'
   server.use(http.get('/api/conversations', () => HttpResponse.json({
-    items: [makeConversation({ id: 'c1', activity_id: item.id, topic_id: item.topics[0]!.topic_id, stage: 2 })], next_cursor: null,
+    items: [makeConversation({ id: 'c1', activity_id: item.id, topic_id: item.topics[0]!.topic_id })], next_cursor: null,
   })))
   setup([item, activity('自由是什麼？')])
-  const stage = await screen.findByRole('list', { name: '追問階段' })
-  expect(within(stage).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step')
+  await screen.findByText(/^第 \d+ 回合$/)
+  expect(screen.queryByRole('list', { name: '追問階段' })).not.toBeInTheDocument()
   const input = screen.getByRole('searchbox')
   input.focus()
   fireEvent.compositionStart(input)

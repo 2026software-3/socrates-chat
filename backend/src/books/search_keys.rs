@@ -25,8 +25,10 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(crate) const GOOGLE: &str = "google_books";
-pub(crate) const BRAVE: &str = "brave_search";
+#[doc(hidden)]
+pub const GOOGLE: &str = "google_books";
+#[doc(hidden)]
+pub const BRAVE: &str = "brave_search";
 
 pub(crate) fn name(id: &str) -> Option<&'static str> {
     match id {
@@ -39,7 +41,8 @@ pub(crate) fn name(id: &str) -> Option<&'static str> {
 type WebSearch = (Arc<dyn BookWebSearch>, Option<Arc<dyn BookWebSearch>>);
 type Rotation = HashMap<(Option<Uuid>, &'static str), Arc<AtomicUsize>>;
 #[derive(Default)]
-pub(crate) struct Rotations(Mutex<Rotation>);
+#[doc(hidden)]
+pub struct Rotations(Mutex<Rotation>);
 
 struct Slot {
     key: UsableKey,
@@ -51,7 +54,8 @@ struct Group {
     cursor: Arc<AtomicUsize>,
 }
 #[derive(Default)]
-pub(super) struct Plan {
+#[doc(hidden)]
+pub struct Plan {
     groups: HashMap<&'static str, Vec<Group>>,
     /// Services with stored keys, including keys that are cooling down.
     configured: HashSet<&'static str>,
@@ -79,7 +83,8 @@ impl Plan {
         .await
     }
 
-    pub(super) async fn resolve(
+    #[doc(hidden)]
+    pub async fn resolve(
         pool: &PgPool,
         cipher: &crate::teacher_keys::crypto::KeyCipher,
         rotations: &Rotations,
@@ -139,10 +144,7 @@ impl Plan {
                 if slots.is_empty() {
                     continue;
                 }
-                let cursor = rotations
-                    .0
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
+                let cursor = crate::mutex::lock(&rotations.0)
                     .entry((owner, service))
                     .or_default()
                     .clone();
@@ -156,7 +158,8 @@ impl Plan {
         plan
     }
 
-    pub(super) fn has(&self, service: &str) -> bool {
+    #[doc(hidden)]
+    pub fn has(&self, service: &str) -> bool {
         self.groups.get(service).is_some_and(|groups| {
             groups
                 .iter()
@@ -174,16 +177,31 @@ impl Plan {
             config.openai(),
         ))
     }
-    pub(super) async fn run<F: Future>(self, f: F) -> F::Output {
+    #[doc(hidden)]
+    pub fn web_search_with_fallback(
+        &self,
+        enabled: bool,
+        openai: Option<(String, String)>,
+    ) -> Option<WebSearch> {
+        self.web_search(&SearchFallback {
+            enabled,
+            backup: None,
+            openai,
+        })
+    }
+    #[doc(hidden)]
+    pub async fn run<F: Future>(self, f: F) -> F::Output {
         SEARCH.scope(self, f).await
     }
 }
 
-pub(super) fn available(service: &str) -> bool {
+#[doc(hidden)]
+pub fn available(service: &str) -> bool {
     SEARCH.try_with(|plan| plan.has(service)).unwrap_or(false)
 }
 
-struct Attempt {
+#[doc(hidden)]
+pub struct Attempt {
     slot: Arc<Slot>,
     teacher: bool,
     pool: PgPool,
@@ -191,10 +209,17 @@ struct Attempt {
     service: &'static str,
 }
 impl Attempt {
-    fn secret(&self) -> &str {
+    #[doc(hidden)]
+    pub fn secret(&self) -> &str {
         self.slot.key.secret()
     }
-    async fn finish(&self, operation: &str, status: Option<KeyStatus>, retry: Option<Duration>) {
+    #[doc(hidden)]
+    pub async fn finish(
+        &self,
+        operation: &str,
+        status: Option<KeyStatus>,
+        retry: Option<Duration>,
+    ) {
         if status.is_some_and(|s| s != KeyStatus::Ok) {
             self.slot.failed.store(true, Ordering::Relaxed);
         }
@@ -212,7 +237,8 @@ impl Attempt {
 }
 
 // Only advance a tier's cursor when that tier is actually reached.
-fn attempts(service: &'static str, teacher: bool) -> Vec<Attempt> {
+#[doc(hidden)]
+pub fn attempts(service: &'static str, teacher: bool) -> Vec<Attempt> {
     SEARCH
         .try_with(|plan| {
             let pool = plan.pool.as_ref()?;
@@ -323,7 +349,7 @@ async fn send(
     } else {
         "X-Subscription-Token"
     };
-    let mut response = match builder.header(header, key).send().await {
+    let response = match builder.header(header, key).send().await {
         Ok(res) => res,
         Err(e) => return (Err(transport(e)), None),
     };
@@ -334,21 +360,12 @@ async fn send(
         .and_then(|r| r.to_str().ok())
         .and_then(|s| s.parse().ok())
         .map(Duration::from_secs);
-    let mut bytes = Vec::new();
-    loop {
-        match response.chunk().await {
-            Ok(Some(part)) if bytes.len() + part.len() <= 1_000_000 => {
-                bytes.extend_from_slice(&part)
-            }
-            Ok(None) => break,
-            _ if !status.is_success() => break,
-            Err(e) => return (Err(transport(e)), None),
-            _ => return (Err((None, Failure::InvalidOutput)), None),
-        }
-    }
     let result = if status.is_success() {
-        serde_json::from_slice(&bytes).map_err(|_| (None, Failure::InvalidOutput))
+        super::http::read_json(response)
+            .await
+            .map_err(|err| (None, err.into_failure()))
     } else {
+        let bytes = super::http::read_error_bytes(response).await;
         Err((
             Some(status.as_u16()),
             classify(service, status.as_u16(), &bytes),
@@ -367,17 +384,31 @@ fn key_status(result: &ResultBody) -> Option<KeyStatus> {
     }
 }
 
-pub(super) async fn lookup(
+async fn timed_send(
+    request: &reqwest::RequestBuilder,
+    service: &'static str,
+    operation: &'static str,
+    key: &str,
+) -> (ResultBody, Option<Duration>) {
+    let timer = super::recommendations::trace::Timer::request(service, operation);
+    let result = send(request, service, key).await;
+    timer.finish(result.0.is_ok());
+    result
+}
+
+#[doc(hidden)]
+pub async fn lookup(
     request: reqwest::RequestBuilder,
     service: &'static str,
-    operation: &str,
+    operation: &'static str,
     env: Option<&str>,
     backup: Option<&str>,
 ) -> ResultBody {
     let mut last = Err((None, Failure::InvalidKey));
     for teacher in [true, false] {
         for attempt in attempts(service, teacher) {
-            let (response, retry) = send(&request, service, attempt.secret()).await;
+            let (response, retry) =
+                timed_send(&request, service, operation, attempt.secret()).await;
             let status = key_status(&response);
             attempt.finish(operation, status, retry).await;
             if response.is_ok() || status.is_none() {
@@ -389,12 +420,12 @@ pub(super) async fn lookup(
     let Some(key) = env.filter(|k| !k.trim().is_empty()) else {
         return last;
     };
-    let (response, _) = send(&request, service, key).await;
+    let (response, _) = timed_send(&request, service, operation, key).await;
     if service == BRAVE
         && matches!(response, Err((_, Failure::QuotaExceeded)))
         && let Some(second) = backup
     {
-        return send(&request, service, second).await.0;
+        return timed_send(&request, service, operation, second).await.0;
     }
     response
 }
@@ -451,6 +482,3 @@ pub(crate) async fn check(
         KeyCheck::ConnectionFailed
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -14,7 +14,7 @@ async fn seed_local_actors(pool: &PgPool) -> Actors {
 
 fn config() -> socrates_chat_backend::config::Config {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters = Parameters {
         theta_p: 0.,
@@ -418,6 +418,7 @@ fn local_prompt_exposes_typed_debt_requirements_without_changing_scores() {
         student_id: Uuid::new_v4(),
         student_text: "prefer".into(),
         previous_question_heard: true,
+        prompts: socrates_chat_backend::exploration_socratic::prompts::Prompts::built_in(),
     };
     // 新版提示：帳本是一份 JSON，未答問題附上能結清它的事件種類，事件也在同一份裡供參照與語意比對
     let prompt = exploration_store::local_prompt(&context, "Synthetic topic", "en");
@@ -800,6 +801,7 @@ fn the_current_local_prompt_points_a_stopping_student_to_the_end_button() {
         student_id: Uuid::new_v4(),
         student_text: "我想結束了".into(),
         previous_question_heard: true,
+        prompts: socrates_chat_backend::exploration_socratic::prompts::Prompts::built_in(),
     };
     for (language, label) in [
         ("zh-TW", "「結束討論」"),

@@ -47,7 +47,14 @@ fn without_test_modules(src: &str) -> String {
     while let Some(at) = rest.find("#[cfg(test)]") {
         out.push_str(&rest[..at]);
         let block = &rest[at..];
-        rest = &block[matching_brace_end(block)..];
+        let brace = block.find('{');
+        let semi = block.find(';');
+        let end = match (semi, brace) {
+            (Some(s), Some(b)) if s < b => s + 1,
+            (Some(s), None) => s + 1,
+            _ => matching_brace_end(block),
+        };
+        rest = &block[end..];
     }
     out.push_str(rest);
     out
@@ -106,6 +113,9 @@ fn routes_in_source() -> BTreeSet<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut out = BTreeSet::new();
     for path in crate::common::rust_files(&dir) {
+        if path.file_name().is_some_and(|n| n == "tests.rs") {
+            continue;
+        }
         let src = without_test_modules(&fs::read_to_string(&path).unwrap());
         for (i, _) in src.match_indices(".route(") {
             let args = balanced(&src, i + ".route".len());

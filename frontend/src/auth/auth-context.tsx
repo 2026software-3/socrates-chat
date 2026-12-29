@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { api, isApiError } from '@/lib/api'
 import { useI18n } from '@/i18n'
 import { isLang, type Lang } from '@/i18n/define'
+import { clearChatDrafts } from '@/lib/chat-drafts'
+import { rememberLogin } from '@/lib/returning'
 import type { Me, Roles } from '@/lib/types'
 
 const LOGIN_PICK_KEY = 'lang-picked-before-login'
@@ -85,6 +87,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       if (signal?.aborted) return
       setLang(me.language)
+      rememberLogin()
+      clearChatDrafts(me.id)
       setState({ status: 'authed', me })
     } catch (e) {
       if (signal?.aborted) return
@@ -107,6 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await api.post('/api/auth/logout')
     } finally {
       clearLoginPick()
+      clearChatDrafts()
       setState({ status: 'anon' })
     }
   }, [])

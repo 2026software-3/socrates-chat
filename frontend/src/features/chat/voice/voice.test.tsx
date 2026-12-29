@@ -525,7 +525,7 @@ const sse = (...frames: string[]) =>
     { headers: { 'Content-Type': 'text/event-stream' } },
   )
 const delta = (text: string) => `event: delta\ndata: ${JSON.stringify({ text })}\n\n`
-const done = `event: done\ndata: ${JSON.stringify({ message_id: 'ai-1', question_type: null, stage: 1, suggest_end: false })}\n\n`
+const done = `event: done\ndata: ${JSON.stringify({ message_id: 'ai-1', question_type: null, suggest_end: false })}\n\n`
 
 type Posted = { content: string; source: string }
 
@@ -606,6 +606,28 @@ describe('voice input (S-05.1: confirm before sending)', () => {
     await userEvent.click(mic)
     expect(screen.getByRole('button', { name: '語音輸入', pressed: false })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBe(textarea)
+  })
+
+  it.each(['button', 'Enter'])('keeps dictation on without carrying sent speech into the next turn (%s)', async (method) => {
+    installRecognition()
+    const posted = mockChat()
+    renderChat()
+    const textarea = await input()
+    await userEvent.type(textarea, '我認為')
+    await userEvent.click(screen.getByRole('button', { name: '語音輸入' }))
+    const first = FakeRecognition.last!
+    act(() => first.say('應該拉桿'))
+    expect(textarea).toHaveValue('我認為 應該拉桿')
+    if (method === 'button') await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    else await userEvent.type(textarea, '{Enter}')
+    await screen.findByText('AI 的追問')
+    expect(screen.getByRole('button', { name: '結束錄音', pressed: true })).toBeInTheDocument()
+    act(() => first.say('應該拉桿。'))
+    expect(textarea).toHaveValue('')
+    act(() => FakeRecognition.last!.say('因為可以救人'))
+    expect(textarea).toHaveValue('因為可以救人')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    await waitFor(() => expect(posted.map((m) => m.content)).toEqual(['我認為 應該拉桿', '因為可以救人']))
   })
 
   it('fills the input with the recognized text, lets the student edit it, and records the browser-speech source', async () => {

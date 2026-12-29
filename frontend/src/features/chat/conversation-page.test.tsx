@@ -4,6 +4,8 @@ import { http, HttpResponse } from 'msw'
 import { Link, Route, Routes } from 'react-router'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ConversationPage } from '@/features/chat/conversation-page'
+import * as renderer from '@/components/vedute/companion/load-view'
+import { defaultOutfit } from '@/components/vedute/companion/parts-index'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
 import { makeDetail, makeMessage, makeRadar, makeRadarState, makeSummary } from '@/features/chat/test-data'
 import { recommendationReady } from '@/test/recommendations-data'
@@ -27,7 +29,7 @@ function sse(...frames: string[]) {
 }
 const delta = (text: string) => `event: delta\ndata: ${JSON.stringify({ text })}\n\n`
 const doneFrame = (over: Partial<StreamDone> = {}) =>
-  `event: done\ndata: ${JSON.stringify({ message_id: 'ai-new', question_type: 'secret_type', stage: 1, suggest_end: false, ...over })}\n\n`
+  `event: done\ndata: ${JSON.stringify({ message_id: 'ai-new', question_type: 'secret_type', suggest_end: false, ...over })}\n\n`
 const errorFrame = (code: string) => `event: error\ndata: ${JSON.stringify({ code })}\n\n`
 
 const sentMessage = (auto_ended = false) => ({
@@ -60,7 +62,7 @@ function SwitchToEnglish() {
   return <button type="button" onClick={() => setLang('en')}>switch-en</button>
 }
 
-function renderPage(opts: { lang?: Lang } = {}) {
+function renderPage(opts: { lang?: Lang; route?: string } = {}) {
   mockMe(makeMe({ student: true }, { language: opts.lang ?? 'zh-TW' }))
   return renderApp(
     <>
@@ -69,7 +71,7 @@ function renderPage(opts: { lang?: Lang } = {}) {
         <Route path="/conversations/:id" element={<ConversationPage pollMs={5} maxPollMs={400} />} />
       </Routes>
     </>,
-    { route: '/conversations/c1', lang: opts.lang },
+    { route: opts.route ?? '/conversations/c1', lang: opts.lang },
   )
 }
 
@@ -78,6 +80,72 @@ async function send(text: string) {
   await userEvent.type(input, text)
   await userEvent.click(screen.getByRole('button', { name: '送出' }))
 }
+
+describe('desktop dialogue portrait', () => {
+  function openDesktop() {
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+      matches: query === '(min-width: 1024px)', media: query, onchange: null,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    }))
+    onTestFinished(() => media.mockRestore())
+    mockDetail(makeDetail())
+    renderPage()
+  }
+
+  it('draws the active outfit once and releases the renderer after capturing the still', async () => {
+    const view = { equip: vi.fn(), draw: vi.fn(), dispose: vi.fn() }
+    const load = vi.spyOn(renderer, 'loadView').mockResolvedValue({ createView: () => view })
+    const capture = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA==')
+    onTestFinished(() => { load.mockRestore(); capture.mockRestore() })
+    const selected = { ...defaultOutfit, hat: 'mortarboard' }
+    server.use(http.get('/api/outfits', () => HttpResponse.json([
+      { ...defaultOutfit, number: 1, active: false },
+      { ...selected, number: 2, active: true },
+      { ...defaultOutfit, number: 3, active: false },
+    ])))
+    openDesktop()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', 'data:image/png;base64,AA=='))
+    expect(view.equip).toHaveBeenCalledWith(expect.objectContaining(selected))
+    expect(view.draw).toHaveBeenCalledTimes(1)
+    expect(view.dispose).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('.dialogue-portrait canvas')).toBeNull()
+  })
+
+  it('shows only a skeleton while the outfit loads and leaves the input usable', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    onTestFinished(finish)
+    server.use(http.get('/api/outfits', async () => {
+      await pending
+      return apiError(500, 'internal')
+    }))
+    openDesktop()
+    expect(await screen.findByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
+    expect(document.querySelector('.dialogue-portrait .vedute-skeleton')).toBeVisible()
+    expect(document.querySelector('.dialogue-portrait img')).toBeNull()
+    finish()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', expect.stringContaining('companion-default-dialogue')))
+  })
+
+  it('keeps the conversation usable when the active outfit cannot be read', async () => {
+    const load = vi.spyOn(renderer, 'loadView')
+    onTestFinished(() => load.mockRestore())
+    server.use(http.get('/api/outfits', () => apiError(500, 'internal')))
+    openDesktop()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', expect.stringContaining('companion-default-dialogue')))
+    expect(load).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
+  })
+
+  it('releases the renderer and uses the default picture if drawing fails', async () => {
+    const view = { equip: vi.fn(), draw: vi.fn(() => { throw new Error('context lost') }), dispose: vi.fn() }
+    const load = vi.spyOn(renderer, 'loadView').mockResolvedValue({ createView: () => view })
+    onTestFinished(() => load.mockRestore())
+    openDesktop()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', expect.stringContaining('companion-default-dialogue')))
+    expect(view.dispose).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe('ConversationPage: opening line', () => {
   const questions = ['問題一：你的前提是什麼？', '問題二：有沒有反例？', '問題三：誰該負責？']
@@ -143,6 +211,18 @@ describe('pickGuidingQuestion', () => {
     expect(picked.size).toBeGreaterThan(1)
     expect(pickGuidingQuestion('conv-1', [])).toBeNull()
   })
+
+  // 後端 backend/src/chat/opening.rs 要告訴 AI 畫面上問的是哪一題，兩邊的測試用同一組對照值
+  it.each([
+    ['00000000-0000-0000-0000-000000000000', 'Q3', 'Q1'],
+    ['0b8f5c1e-3a52-4d0b-9c57-6f1de2a4b7c3', 'Q3', 'Q3'],
+    ['7d9a2f64-51be-4c0e-8f3a-c21b90e6d458', 'Q1', 'Q3'],
+    ['f47ac10b-58cc-4372-a567-0e02b2c3d479', 'Q3', 'Q2'],
+  ])('picks the same question as the backend for %s', (id, ofFive, ofThree) => {
+    const qs = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']
+    expect(pickGuidingQuestion(id, qs)).toBe(ofFive)
+    expect(pickGuidingQuestion(id, qs.slice(0, 3))).toBe(ofThree)
+  })
 })
 
 describe('ConversationPage: loading', () => {
@@ -162,7 +242,8 @@ describe('ConversationPage: loading', () => {
     expect(busy?.querySelector('.vedute-skeleton')).toHaveAttribute('aria-hidden', 'true')
     finishLoading()
     expect(await screen.findByRole('heading', { name: '合成題目：電車難題' })).toBeInTheDocument()
-    expect(container.querySelector('.vedute-skeleton')).not.toBeInTheDocument()
+    expect(busy).not.toBeInTheDocument()
+    await waitFor(() => expect(container.querySelector('.vedute-skeleton')).not.toBeInTheDocument())
   })
 
   it('keeps the empty-state guidance inside the conversation log and the input available', async () => {
@@ -174,12 +255,13 @@ describe('ConversationPage: loading', () => {
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
   })
 
-  it('provides full and compact Vedute scales for the same saved stage', async () => {
-    mockDetail(makeDetail({ stage: 2, turn_count: 1 }))
+  it('shows the round without any stage indicator', async () => {
+    mockDetail(makeDetail({ turn_count: 1 }))
     const { container } = renderPage()
     await screen.findByRole('heading', { name: '合成題目：電車難題' })
-    const scales = container.querySelectorAll('[data-vedute-stage-scale][data-stage="2"]')
-    expect(Array.from(scales, (scale) => scale.getAttribute('data-variant'))).toEqual(['compact', 'full'])
+    expect(screen.getByText('回合：1')).toBeVisible()
+    expect(container.querySelector('[data-vedute-stage-scale]')).toBeNull()
+    expect(screen.queryByText(/^(釐清|論證|挑戰)$/)).not.toBeInTheDocument()
   })
 
   it('shows the saved last AI message in full at once, without replaying or re-announcing it', async () => {
@@ -216,15 +298,12 @@ describe('ConversationPage: loading', () => {
     expect(within(log).getByText('待回答').closest('[data-role="ai"]')).toHaveTextContent('你還有其他理由嗎？')
   })
 
-  it('shows the topic, stage, status and the loaded history', async () => {
-    mockDetail(makeDetail({ stage: 2 }))
+  it('shows the topic, status and the loaded history', async () => {
+    mockDetail(makeDetail())
     renderPage()
     expect(await screen.findByRole('heading', { name: '合成題目：電車難題' })).toBeInTheDocument()
     expect(screen.queryByText('合成描述：該不該扳動拉桿？')).not.toBeInTheDocument()
     expect(screen.getByText('進行中')).toBeInTheDocument()
-    const stage = screen.getByTestId('stage-indicator')
-    expect(within(stage).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step')
-    expect(within(stage).getByText('釐清').closest('li')).not.toHaveAttribute('aria-current')
     expect(screen.getByText('我認為應該扳動拉桿。')).toBeInTheDocument()
     expect(screen.getByText('你說的「應該」是依據什麼原則呢？')).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBeInTheDocument()
@@ -316,29 +395,29 @@ describe('ConversationPage: loading', () => {
   })
 
   it('renders the chat labels in Spanish', async () => {
-    mockDetail(makeDetail({ stage: 1 }))
+    mockDetail(makeDetail())
     renderPage({ lang: 'es' })
     expect(await screen.findByRole('textbox', { name: 'Escribir mensaje' })).toBeInTheDocument()
-    expect(within(screen.getByTestId('stage-indicator')).getByText('Aclarar').closest('li')).toHaveAttribute('aria-current', 'step')
+    expect(screen.queryByText('Aclarar')).not.toBeInTheDocument()
   })
 
   it('translates the labels to the active language', async () => {
-    mockDetail(makeDetail({ stage: 3 }))
+    mockDetail(makeDetail())
     renderPage({ lang: 'en' })
     expect(await screen.findByText('In progress')).toBeInTheDocument()
-    expect(within(screen.getByTestId('stage-indicator')).getByText('Challenge').closest('li')).toHaveAttribute('aria-current', 'step')
+    expect(screen.queryByText('Challenge')).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Message input' })).toBeInTheDocument()
   })
 })
 
 describe('ConversationPage: sending', () => {
-  it('POSTs the message then renders the streamed reply and updates the stage', async () => {
+  it('POSTs the message then renders the streamed reply', async () => {
     mockDetail(makeDetail())
     const posts: unknown[] = []
     server.use(
       http.post('/api/conversations/c1/messages', async ({ request }) => {
         posts.push(await request.json())
-        return postSse(delta('那你'), delta('為什麼這樣想？'), doneFrame({ stage: 2 }))
+        return postSse(delta('那你'), delta('為什麼這樣想？'), doneFrame())
       }),
     )
     renderPage()
@@ -346,14 +425,27 @@ describe('ConversationPage: sending', () => {
     expect(await screen.findByText('那你為什麼這樣想？')).toBeInTheDocument()
     expect(screen.getByText('新的想法')).toBeInTheDocument()
     expect(posts).toEqual([{ content: '新的想法', source: 'text', language: 'zh-TW' }])
-    await waitFor(() =>
-      expect(within(screen.getByTestId('stage-indicator')).getByText('論證').closest('li')).toHaveAttribute(
-        'aria-current',
-        'step',
-      ),
-    )
+    expect(screen.queryByRole('list', { name: '追問階段' })).not.toBeInTheDocument()
     expect(screen.queryByText('secret_type')).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toHaveValue('')
+  })
+
+  it('keeps a message over 4000 characters and does not send it, by button or Enter', async () => {
+    mockDetail(makeDetail())
+    const posts: unknown[] = []
+    server.use(http.post('/api/conversations/c1/messages', async ({ request }) => {
+      posts.push(await request.json())
+      return postSse(delta('為什麼？'), doneFrame())
+    }))
+    renderPage()
+    const input = await screen.findByRole('textbox', { name: '訊息輸入' })
+    await userEvent.click(input)
+    await userEvent.paste('字'.repeat(4001))
+    expect(await screen.findByText('目前 4001 字，最多 4000 字，請縮短後再送出。')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '送出' })).toBeDisabled()
+    await userEvent.keyboard('{Enter}')
+    expect(posts).toEqual([])
+    expect((input as HTMLTextAreaElement).value.trim()).toBe('字'.repeat(4001))
   })
 
   it('does not send an empty message', async () => {
@@ -398,7 +490,7 @@ describe('ConversationPage: sending', () => {
     mockDetail(makeDetail())
     server.use(
       http.post('/api/conversations/c1/messages', () =>
-        postSse(delta('謝謝你的討論。'), doneFrame({ stage: 2, ended: true })),
+        postSse(delta('謝謝你的討論。'), doneFrame({ ended: true })),
       ),
     )
     mockSummaries(makeSummary())
@@ -406,8 +498,7 @@ describe('ConversationPage: sending', () => {
     await send('我的想法')
     expect(await screen.findByText('合成立場：支持扳動拉桿')).toBeInTheDocument()
     const summary = screen.getByRole('region', { name: 'AI 學習總結' })
-    const scale = within(summary).getByRole('list', { name: '追問階段' })
-    expect(within(scale).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step')
+    expect(within(summary).queryByRole('list', { name: '追問階段' })).not.toBeInTheDocument()
     expect(screen.getByText('這場對話已結束，只能閱讀。')).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: '訊息輸入' })).not.toBeInTheDocument()
   })
@@ -466,8 +557,8 @@ describe('ConversationPage: sending', () => {
     expect(screen.queryByText('回覆中斷')).not.toBeInTheDocument()
   })
 
-  it('ignores a malformed done frame: the reply stays complete and the stage is unchanged', async () => {
-    mockDetail(makeDetail({ stage: 2 }))
+  it('ignores a malformed done frame: the reply stays complete', async () => {
+    mockDetail(makeDetail())
     server.use(
       http.post('/api/conversations/c1/messages', () => postSse(delta('完整回覆'), 'event: done\ndata: oops\n\n')),
     )
@@ -475,10 +566,6 @@ describe('ConversationPage: sending', () => {
     await send('新的想法')
     expect(await screen.findByText('完整回覆')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '重試' })).not.toBeInTheDocument()
-    expect(within(screen.getByTestId('stage-indicator')).getByText('論證').closest('li')).toHaveAttribute(
-      'aria-current',
-      'step',
-    )
   })
 
   it('keeps the transcript navigable without a second live announcement channel', async () => {
@@ -611,16 +698,25 @@ describe('ConversationPage: F-41.15 reply presentation', () => {
     await waitFor(() => expect(reply()).toHaveTextContent('正在想下一個問題'))
   })
 
-  it('keeps the input disabled while the reply streams and enables it after completion', async () => {
-    const { emit, reply } = await startReply()
+  it('lets the student type the next message while the reply streams, but not send it', async () => {
+    const { emit, log, reply } = await startReply()
     const input = screen.getByRole('textbox', { name: '訊息輸入' })
-    const disabledBeforeDelta = input.matches(':disabled')
+    await waitFor(() => expect(reply()).toHaveTextContent('正在想下一個問題'))
+    expect(input).toBeEnabled()
+    await userEvent.type(input, '下一個想法')
     await emit(delta(first))
     await waitFor(() => expect(reply()).toHaveTextContent(first))
-    expect(input).toBeDisabled()
-    expect(disabledBeforeDelta).toBe(true)
+    // Enter 不送出、不換行；Esc 不會中斷蘇格拉底的回覆
+    await userEvent.type(input, '{Enter}{Escape}')
+    expect(input).toHaveValue('下一個想法')
+    expect(screen.getByRole('button', { name: '送出' })).toBeDisabled()
+    await userEvent.type(input, '{Shift>}{Enter}{/Shift}第二行')
+    await emit(delta('？為什麼'))
     await emit(doneFrame(), { final: true })
-    await waitFor(() => expect(input).toBeEnabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: '送出' })).toBeEnabled())
+    expect(reply()).toHaveTextContent('你怎麼判斷？為什麼')
+    expect(input).toHaveValue('下一個想法\n第二行')
+    expect(log.querySelectorAll('[data-role="student"]')).toHaveLength(1)
   })
 
   it('updates the same busy AI message from thinking through successive deltas', async () => {
@@ -673,15 +769,13 @@ describe('ConversationPage: coming back mid-reply', () => {
     server.use(
       http.get('/api/conversations/c1/stream', () => {
         streams += 1
-        return sse(delta('已產生的部分，'), delta('接著的部分'), doneFrame({ stage: 2 }))
+        return sse(delta('已產生的部分，'), delta('接著的部分'), doneFrame())
       }),
     )
     renderPage()
     expect(await screen.findByText('已產生的部分，接著的部分')).toBeInTheDocument()
     expect(streams).toBe(1)
     expect(screen.queryByText('蘇格拉底還沒有回覆你的最後一則訊息。')).not.toBeInTheDocument()
-    const stage = screen.getByTestId('stage-indicator')
-    await waitFor(() => expect(within(stage).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step'))
   })
 
   it('shows the saved reply when it finished just before re-attaching', async () => {
@@ -692,7 +786,7 @@ describe('ConversationPage: coming back mid-reply', () => {
         return HttpResponse.json(
           details === 1
             ? makeDetail({ generating: true }, unanswered)
-            : makeDetail({ stage: 2 }, [...unanswered, makeMessage({ id: 'm2', role: 'ai', content: '剛存好的回覆' })]),
+            : makeDetail({}, [...unanswered, makeMessage({ id: 'm2', role: 'ai', content: '剛存好的回覆' })]),
         )
       }),
       http.get('/api/conversations/c1/stream', () => apiError(409, 'nothing_to_reply')),
@@ -701,8 +795,6 @@ describe('ConversationPage: coming back mid-reply', () => {
     expect(await screen.findByText('剛存好的回覆')).toBeInTheDocument()
     // 語音提示的 Toast 會預先放一個空的 alert 區塊給螢幕閱讀器；這裡只確認沒有任何錯誤內容
     expect(screen.queryAllByRole('alert').filter((alert) => alert.textContent)).toEqual([])
-    const stage = screen.getByTestId('stage-indicator')
-    await waitFor(() => expect(within(stage).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step'))
   })
 
   it('does not open a stream by itself when no reply is generating', async () => {
@@ -760,12 +852,12 @@ describe('ConversationPage: ending', () => {
     let left = failures
     server.use(
       http.get('/api/conversations/c1', () => {
-        if (!refused) return HttpResponse.json(makeDetail({ turn_count: 1, stage: 1 }, [
+        if (!refused) return HttpResponse.json(makeDetail({ turn_count: 1 }, [
           makeMessage({ id: 'm1', content: '共同的想法' }),
           makeMessage({ id: 'm2', role: 'ai', content: '共同的追問' }),
         ]))
         if (left-- > 0) return apiError(500, 'internal')
-        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 2, stage: 3, ended_at: endedAt }, [
+        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 2, ended_at: endedAt }, [
           makeMessage({ id: 'm1', content: '共同的想法' }),
           makeMessage({ id: 'm2', role: 'ai', content: '共同的追問' }),
           makeMessage({ id: 'm3', content: '另一個分頁的最後想法' }),
@@ -792,8 +884,7 @@ describe('ConversationPage: ending', () => {
     expect(screen.getAllByRole('alert').map((el) => el.textContent)).toContain('對話已在其他地方結束，這則訊息沒有送出。')
     // 頁首與摘要卡用同一份最終資料
     await waitFor(() => expect(screen.getAllByText('回合：2')).toHaveLength(2))
-    const scales = [...container.querySelectorAll('[data-vedute-stage-scale]')]
-    expect(new Set(scales.map((el) => el.getAttribute('data-stage')))).toEqual(new Set(['3']))
+    expect(container.querySelector('[data-vedute-stage-scale]')).toBeNull()
   })
 
   it('drops the refused message even when the final refresh fails, then corrects the rest on retry', async () => {
@@ -853,7 +944,7 @@ describe('ConversationPage: ending', () => {
       http.get('/api/conversations/c1', () => {
         if (!ended) return HttpResponse.json(makeDetail({ turn_count: 3 }))
         if (++refreshes === 1) return apiError(500, 'internal')
-        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 4, ended_at: endedAt, stage: 2 }))
+        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 4, ended_at: endedAt }))
       }),
       http.post('/api/conversations/c1/messages', () => {
         ended = true
@@ -878,16 +969,13 @@ describe('ConversationPage: ending', () => {
     expect(summaries.count).toBe(1)
   })
 
-  it.each([1, 2, 3] as const)('renders the saved stage %i in the reopened summary', async (stage) => {
-    mockDetail(makeDetail({ status: 'ended', stage }))
+  it('shows no stage indicator in the reopened summary', async () => {
+    mockDetail(makeDetail({ status: 'ended' }))
     mockSummaries(makeSummary())
     renderPage()
     const summary = await screen.findByRole('region', { name: 'AI 學習總結' })
-    const scale = within(summary).getByRole('list', { name: '追問階段' })
-    expect(scale.querySelectorAll('[data-state="done"]')).toHaveLength(stage - 1)
-    expect(scale.querySelectorAll('[data-state="upcoming"]')).toHaveLength(3 - stage)
-    expect(scale.querySelector('[aria-current="step"]')).toHaveTextContent(['釐清', '論證', '挑戰'][stage - 1]!)
-    expect(summary.querySelector('[data-variant="compact"]')).toHaveAttribute('data-stage', String(stage))
+    expect(within(summary).queryByRole('list', { name: '追問階段' })).not.toBeInTheDocument()
+    expect(within(summary).queryByText(/^(釐清|論證|挑戰)$/)).not.toBeInTheDocument()
   })
 
   it('shows the reopened activity header with the end date independent of summary completion', async () => {
@@ -1111,8 +1199,21 @@ describe('ConversationPage: ending', () => {
     expect(radar).toAppearBefore(books)
     expect(summaries.count).toBe(1)
     expect(requests).toEqual({ radar: 1, books: 1, tree: 0 })
-    await userEvent.click(within(results).getByRole('button', { name: '查看邏輯樹' }))
-    await waitFor(() => expect(requests.tree).toBe(1))
+    expect(within(results).getByRole('link', { name: '查看邏輯樹' })).toHaveAttribute('href', '/conversations/c1/argument-tree')
+  })
+
+  it('lands on the learning summary when the student comes back from the argument tree', async () => {
+    mockDetail(makeDetail({ status: 'ended' }))
+    mockSummaries(makeSummary())
+    renderPage({ route: '/conversations/c1#summary' })
+    await waitFor(() => expect(screen.getByRole('region', { name: '查看摘要' })).toHaveFocus())
+  })
+
+  it('does not offer the argument tree during an active conversation', async () => {
+    mockDetail(makeDetail())
+    renderPage()
+    await screen.findByRole('textbox', { name: '訊息輸入' })
+    expect(screen.queryByRole('link', { name: '查看邏輯樹' })).not.toBeInTheDocument()
   })
 
   it.each([
@@ -1175,6 +1276,23 @@ describe('ConversationPage: summary states', () => {
     expect(await screen.findByText(translation.stance)).toBeInTheDocument()
     expect(screen.getByText(translation.reasons)).toBeInTheDocument()
     expect(screen.queryByText('Translation pending. Showing the original summary.')).not.toBeInTheDocument()
+  })
+
+  it('switches summary labels without translating original questions or changing the stamp', async () => {
+    mockDetail(makeDetail({ status: 'ended', conversation_number: 49 }))
+    mockSummaries(makeSummary({
+      starting_point: '先考慮人數',
+      key_question: '你說的「應該」是依據什麼原則呢？',
+      claim: '減少傷害',
+      take_away_question: '責任會改變嗎？',
+    }))
+    renderPage()
+    await screen.findByRole('heading', { name: '帶走一個問題' })
+    await userEvent.click(screen.getByRole('button', { name: 'switch-en' }))
+    const journey = await screen.findByRole('list', { name: 'Your thinking journey' })
+    expect(within(journey).getByText('你說的「應該」是依據什麼原則呢？')).toBeVisible()
+    expect(screen.getByText('責任會改變嗎？')).toBeVisible()
+    expect(screen.getByRole('img', { name: 'ΠΙΝ. 49' })).toHaveTextContent('49')
   })
 
   it('shows the saved stance and reasons in the student account language', async () => {
