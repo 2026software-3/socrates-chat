@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw'
 import type { SetupWorker } from 'msw/browser'
-import type { ActivityDistribution, ClassDashboard, TopicDistribution } from '@/lib/types'
+import type { ActivityDistribution, AdminClassDashboard, TeacherClassDashboard, TopicDistribution } from '@/lib/types'
 import type { ActiveJob } from '@/features/jobs/active-jobs'
 import { ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM } from './e2e-classroom-activities-data'
 import { mockClassroomActivities } from './e2e-classroom-activities'
@@ -53,8 +53,18 @@ export function mockClassroomDistribution(worker: SetupWorker, scenario: string,
         }
         if (sessionStorage.getItem('e2e-distribution-read') !== 'retry') return error(500, 'internal')
       }
-      const dashboard: ClassDashboard = { masked: admin, students_total: 18, students_participating: 0, completed: 0, activities: [] }
-      if (admin || scenario === 'read-error') return HttpResponse.json(dashboard)
+      if (admin) {
+        const participation: AdminClassDashboard = {
+          masked: true, students_total: 18, students_participating: 14,
+          activities: activities.map(({ activity_id, title, topics }) => ({
+            activity_id, title,
+            topics: topics.map(({ topic_id, title, students_participating }) => ({ topic_id, title, students_participating })),
+          })),
+        }
+        return HttpResponse.json(participation)
+      }
+      const dashboard: TeacherClassDashboard = { masked: false, students_total: 18, students_participating: 0, completed: 0, activities: [] }
+      if (scenario === 'read-error') return HttpResponse.json(dashboard)
       if (room === ARCHIVED_ACTIVITY_ROOM) {
         return HttpResponse.json({ ...dashboard, completed: 14, students_participating: 14, activities: [
           { activity_id: ARCHIVED_ROOM_ACTIVITY, title: ACTIVITY_TITLES.draft, completed: 14, topics: [firstTopic] },

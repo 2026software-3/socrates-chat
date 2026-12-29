@@ -23,7 +23,7 @@ const summary: TeacherSummary = {
 }
 
 export function mockTranscript(worker: SetupWorker, scenario: string, admin: boolean) {
-  mockClassroomRoster(worker, 'roster')
+  mockClassroomRoster(worker, 'roster', admin)
   const { conversation_id, classroom_id, title, language, ended_at, student_user_id, student_name } = summary
   const messages = scenario === 'alignment'
     ? ['你同意嗎？', '我同意。', '為什麼？', '我同意。\n但理由不同。\n\nhttps://example.org/' + 'reason'.repeat(35)]
