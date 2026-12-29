@@ -91,7 +91,9 @@ export function faceMask(part: Group) {
   maskSheet(part, false)
   maskSheet(part, true)
   const across = [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1]
-  for (const v of [0, 1]) cord(part, 'gauze', 0.024, across.map((u) => maskPoint(u, v)))
+  cord(part, 'gauze', 0.024, across.map((u) => maskPoint(u, 0)))
+  // The lower edge is an even curve and needs fewer points.
+  cord(part, 'gauze', 0.024, [-1, -0.5, 0, 0.5, 1].map((u) => maskPoint(u, 1)))
   for (const v of [0.34, 0.54, 0.74]) {
     stroke(part, 'softInk', 0.008, across.map((u): Triple => {
       const [x, y, z] = maskPoint(u * 0.94, v)
@@ -101,8 +103,8 @@ export function faceMask(part: Group) {
   for (const s of sides) {
     cord(part, 'gauze', 0.024, [0, 0.5, 1].map((v) => maskPoint(s, v)))
     cord(part, 'gauze', 0.018, [
-      maskPoint(s, 0.04), [0.95 * s, -0.08, 0.5], [1.06 * s, 0.03, 0.28], [1.12 * s, 0.09, 0.02],
-      [1.1 * s, -0.14, -0.02], [1.03 * s, -0.36, 0.28], [0.95 * s, -0.56, 0.48], maskPoint(s, 0.96),
+      maskPoint(s, 0.04), [1.02 * s, -0.01, 0.38], [1.12 * s, 0.09, 0.02],
+      [1.1 * s, -0.14, -0.02], [0.99 * s, -0.46, 0.38], maskPoint(s, 0.96),
     ])
   }
 }
