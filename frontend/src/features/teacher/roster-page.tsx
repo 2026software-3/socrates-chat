@@ -30,6 +30,7 @@ import { useAuth } from '@/auth/auth-context'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { ResetPasswordDialog, type ResetTarget } from '@/features/admin/reset-password-dialog'
 import { CorrectStudentNumberDialog } from './correct-student-number-dialog'
+import { GrantPointsDialog } from './grant-points-dialog'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { errorText, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
@@ -349,6 +350,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
   const isAdmin = auth.status === 'authed' && auth.me.roles.admin
   const [toReset, setToReset] = useState<ResetTarget>()
   const [toCorrect, setToCorrect] = useState<StudentRow>()
+  const [toGrant, setToGrant] = useState<StudentRow>()
   const [action, setAction] = useState<AccountAction | null>(null)
   const [reason, setReason] = useState('')
   const [confirmText, setConfirmText] = useState('')
@@ -451,6 +453,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
         label={t('common.moreActions', { name: s.display_name ?? who })}
         items={[
           reset && { label: t('admin.reset.resetConfirm'), icon: KeyRound, onSelect: () => setToReset(reset) },
+          isAdmin && s.has_account && !!s.id && { label: t('teacher.points.title'), icon: Plus, onSelect: () => setToGrant(s) },
           isAdmin && s.has_account && (s.disabled
             ? { label: t('teacher.roster.enable'), icon: CircleCheck, disabled: pending, onSelect: () => void enable(s.id!) }
             : { label: t('teacher.roster.disable'), icon: Ban, onSelect: () => open({ kind: 'disable', email: who, id: s.id! }) }),
@@ -684,6 +687,10 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
         confirmLabel={t('teacher.roster.credsCloseConfirm')}
         onConfirm={discardCredentials}
       />
+      {toGrant ? <GrantPointsDialog key={toGrant.id} student={toGrant} onClose={() => {
+        setToGrant(undefined)
+        if (!classroomDetail) window.requestAnimationFrame(() => restoreAccountFocus())
+      }} /> : null}
       <ResetPasswordDialog target={toReset} onClose={() => {
         setToReset(undefined)
         if (!classroomDetail) window.requestAnimationFrame(() => restoreAccountFocus())
