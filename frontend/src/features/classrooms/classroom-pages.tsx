@@ -180,7 +180,7 @@ function ClassroomBody({ classroom }: { classroom: Classroom }) {
                 />
                 <ParticipationStatCard
                   icon={CircleCheck}
-                  label={t('dashboard.class.participatingTotal')}
+                  label={t('dashboard.class.participating')}
                   value={stats.data.students_participating}
                 />
               </div>
@@ -329,7 +329,7 @@ function AdminTopicParticipationRow({
           showLegend={false}
           ariaLabel={t('classrooms.participationBarLabel', { title })}
           segments={[
-            { label: t('dashboard.class.participatingTotal'), value: participating, tone: 'caeruleum' },
+            { label: t('dashboard.class.participating'), value: participating, tone: 'caeruleum' },
             { label: t('dashboard.class.students'), value: remaining, tone: 'track' },
           ]}
           className="min-w-0 md:flex-1"

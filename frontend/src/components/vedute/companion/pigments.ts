@@ -35,6 +35,7 @@ export const pigments = definePigments({
   linenGoldHem: { wash: 'companion-linen', hatch: 0.75, rim: 0.95, hem: 'color-ochra-graphic' },
   shirt: { wash: 'companion-eye', hatch: 0.6, rim: 0.75 },
   lapel: { wash: 'companion-lapel', hatch: 0.7, rim: 0.75 },
+  gauze: { wash: 'color-caeruleum-wash', hatch: 0.6, rim: 0.85 },
   sage: { wash: 'companion-sage', hatch: 0.9, rim: 1 },
   cinnabar: { wash: 'companion-cinnabar', hatch: 0.8, rim: 1 },
   cinnabarHem: { wash: 'companion-cinnabar', hatch: 0.8, rim: 1, hem: 'color-ochra-graphic' },

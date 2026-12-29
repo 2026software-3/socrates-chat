@@ -1,5 +1,4 @@
 operation	outsider	student	teacher	admin
-POST /api/admin/students/{id}/points	-	-	-	yes
 GET /api/achievements	-	yes	-	-
 GET /api/activities	-	-	yes	yes
 POST /api/activities	-	-	yes	yes
@@ -39,6 +38,7 @@ PATCH /api/admin/parts/{id}	-	-	-	yes
 GET /api/admin/services	-	-	-	yes
 POST /api/admin/services/check	-	-	-	yes
 GET /api/admin/status	-	-	-	yes
+POST /api/admin/students/{id}/points	-	-	-	yes
 GET /api/admin/system-ai	-	-	-	yes
 POST /api/admin/system-ai/keys	-	-	-	yes
 PUT /api/admin/system-ai/keys/{id}	-	-	-	yes
@@ -125,7 +125,7 @@ POST /api/conversations/{id}/radar/retry	-	yes	-	-
 GET /api/conversations/{id}/recommendations	-	yes	-	-
 POST /api/conversations/{id}/recommendations	-	yes	-	-
 POST /api/conversations/{id}/recommendations/retry	-	yes	-	-
-GET /api/conversations/{id}/stream	-	yes	-	-
+POST /api/conversations/{id}/stream	-	yes	-	-
 GET /api/conversations/{id}/summary	-	yes	-	-
 POST /api/conversations/{id}/summary/retry	-	yes	-	-
 POST /api/conversations/{id}/unarchive	-	yes	-	-

@@ -249,8 +249,8 @@ async fn spoken_turn_through_the_node(
     config.voice_direct.node_url = Some(format!("http://127.0.0.1:{node_port}"));
     config.voice_direct.node_token = backend_token.map(|t| NodeToken::new(t.to_string()));
     let ai = FakeAi::with(vec![Reply(vec![
-        "你為什麼這樣認為？",
-        "請舉一個例子。<<<META>>>{\"question_type\":\"clarify\"}",
+        "你為什麼這樣認為？&#1",
+        "0;請舉一個例子。<<<META>>>{\"question_type\":\"clarify\"}",
     ])]);
     let app = test_app_with_config(pool.clone(), ai, config);
 
@@ -309,7 +309,7 @@ async fn spoken_turn_through_the_node(
         .filter_map(|e| e["delta"].as_str())
         .collect();
     assert!(
-        streamed.contains("你為什麼這樣認為？"),
+        streamed.contains("你為什麼這樣認為？\n請舉一個例子。"),
         "the AI text reaches the browser: {streamed}"
     );
     let done = events.last().unwrap();
@@ -335,7 +335,7 @@ async fn spoken_turn_through_the_node(
         .filter_map(|e| e["delta"].as_str())
         .collect();
     assert!(
-        node_text.contains("你為什麼這樣認為？"),
+        node_text.contains("你為什麼這樣認為？\n請舉一個例子。"),
         "the node gets the reply text the AI produced: {node_text}"
     );
 }
