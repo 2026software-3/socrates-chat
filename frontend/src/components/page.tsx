@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { PageHeader as VedutePageHeader, useShellHeaderBridge } from '@/components/vedute/shell'
 import { errorText, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
@@ -15,14 +16,18 @@ export type Crumb = { label: string; to?: string }
 export function PageHeader({
   title,
   description,
+  hint,
   actions,
   crumbs,
 }: {
   title: string
   description?: ReactNode
+  /** 背景說明，收在標題旁的說明圖示。 */
+  hint?: string
   actions?: ReactNode
   crumbs?: Crumb[]
 }) {
+  const t = useT()
   const workspace = useContext(WorkspaceContext)
   const shell = useShellHeaderBridge(title)
 
@@ -34,6 +39,7 @@ export function PageHeader({
           <VedutePageHeader
             title={title}
             subtitle={description}
+            hint={hint}
             crumbs={crumbs}
             area={shell.area}
           />,
@@ -66,7 +72,10 @@ export function PageHeader({
         ) : workspace ? (
           <p className="text-muted-foreground text-xs">{`${workspace}／${title}`}</p>
         ) : null}
-        <h1 className={workspace ? 'text-3xl leading-9 font-bold' : 'text-2xl leading-8 font-medium'}>{title}</h1>
+        <div className="flex items-center gap-2">
+          <h1 className={workspace ? 'text-3xl leading-9 font-bold' : 'text-2xl leading-8 font-medium'}>{title}</h1>
+          {hint ? <InfoHint label={t('common.hint.about', { topic: title })}>{hint}</InfoHint> : null}
+        </div>
         {description ? <p className="text-muted-foreground text-xs">{description}</p> : null}
       </div>
       {actions}
@@ -77,19 +86,22 @@ export function PageHeader({
 export function Page({
   title,
   description,
+  hint,
   actions,
   crumbs,
   children,
 }: {
   title: string
   description?: ReactNode
+  /** 背景說明，收在標題旁的說明圖示。 */
+  hint?: string
   actions?: ReactNode
   crumbs?: Crumb[]
   children: ReactNode
 }) {
   return (
     <section className="space-y-6">
-      <PageHeader title={title} description={description} actions={actions} crumbs={crumbs} />
+      <PageHeader title={title} description={description} hint={hint} actions={actions} crumbs={crumbs} />
       {children}
     </section>
   )

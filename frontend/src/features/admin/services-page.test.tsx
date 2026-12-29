@@ -261,7 +261,10 @@ describe('services page', () => {
     mockMe(makeMe({ admin: true }))
     mockServices(() => view([DATABASE]))
     renderApp(<ServicesPage />)
-    expect(await screen.findByText(/MONITORED_SERVICES/)).toBeInTheDocument()
+    expect(await screen.findByText('還沒有加入其他服務，目前只監控資料庫。')).toBeInTheDocument()
+    expect(screen.queryByText(/MONITORED_SERVICES/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '如何加入服務' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/MONITORED_SERVICES/)
     expect(screen.getByText('PostgreSQL')).toBeInTheDocument()
   })
 
@@ -413,7 +416,7 @@ describe('voice service nodes on the services page', () => {
     const dialog = await screen.findByRole('dialog')
 
     await userEvent.type(within(dialog).getByLabelText('名稱'), 'laptop-node')
-    await userEvent.click(within(dialog).getByRole('button', { name: '獨立語音節點（S-21）' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '獨立語音節點' }))
     expect(within(dialog).getByText(/只寫主機與埠/)).toBeInTheDocument()
     expect(within(dialog).getByText(/其他位址需用 https/)).toBeInTheDocument()
     await userEvent.type(within(dialog).getByLabelText('網址'), 'http://100.64.0.2:8300')
@@ -421,7 +424,7 @@ describe('voice service nodes on the services page', () => {
 
     await waitFor(() => expect(posted).toEqual({ name: 'laptop-node', kind: 'session', url: 'http://100.64.0.2:8300' }))
     await screen.findByText('laptop-node')
-    expect(inCard('laptop-node').getByText('獨立語音節點（S-21）')).toBeInTheDocument()
+    expect(inCard('laptop-node').getByText('獨立語音節點')).toBeInTheDocument()
   })
 
   it('sets the node token when adding a session node and never shows it again', async () => {
@@ -441,7 +444,7 @@ describe('voice service nodes on the services page', () => {
     const dialog = await screen.findByRole('dialog')
 
     await userEvent.type(within(dialog).getByLabelText('名稱'), 'laptop-node')
-    await userEvent.click(within(dialog).getByRole('button', { name: '獨立語音節點（S-21）' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '獨立語音節點' }))
     await userEvent.type(within(dialog).getByLabelText('網址'), 'http://100.64.0.2:8300')
     await userEvent.type(within(dialog).getByLabelText('連線密鑰（選填）'), 'laptop-secret')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增' }))

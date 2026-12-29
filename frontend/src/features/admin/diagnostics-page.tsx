@@ -109,11 +109,9 @@ export function DiagnosticsPage() {
     <div className="space-y-6">
       <PageHeader
         title={t('admin.diag.title')}
-        description={t('admin.diag.intro')}
+        hint={t('admin.diag.intro')}
         actions={<AutoRefreshControl loading={list.loading} onRefresh={list.reload} />}
       />
-
-      <p className="type-note border-l border-caeruleum py-1 pl-3 text-ink-soft">{t('admin.diag.lookup')}</p>
 
       <nav aria-label={t('admin.diag.related')} className="flex flex-wrap gap-2">
         <Button asChild variant="quiet">

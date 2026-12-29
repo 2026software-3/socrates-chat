@@ -117,7 +117,8 @@ describe('ClassroomAiSettingsPage', () => {
     expect(model).not.toHaveAttribute('list')
 
     await userEvent.selectOptions(screen.getByLabelText('供應商'), 'openai')
-    expect(await screen.findByText(/可從供應商目前列出的模型中選擇/)).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: '模型 ID說明' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('可從供應商目前列出的模型中選擇')
     expect(asked).toEqual(['openai'])
     const listId = model.getAttribute('list') ?? ''
     const options = Array.from(document.querySelectorAll(`datalist#${listId} option`)).map((o) => o.getAttribute('value'))

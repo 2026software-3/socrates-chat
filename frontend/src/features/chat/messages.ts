@@ -71,7 +71,6 @@ export const chatMessages = defineMessages({
     'chat.treePage.emptyBody': '這場對話結束時，還沒有你的發言，所以沒有邏輯樹。',
     'chat.treePage.review': '回顧對話',
 
-    'chat.list.subtitle': '進行中的對話可隨時回到原處繼續。',
     'chat.list.col.title': '題目',
     'chat.list.col.source': '來源',
     'chat.list.col.turns': '回合',
@@ -286,7 +285,6 @@ export const chatMessages = defineMessages({
     'chat.treePage.emptyBody': 'This conversation ended before you wrote anything, so there is no tree.',
     'chat.treePage.review': 'Review conversation',
 
-    'chat.list.subtitle': 'Pick up an ongoing conversation right where you left off.',
     'chat.list.col.title': 'Topic',
     'chat.list.col.source': 'Source',
     'chat.list.col.turns': 'Turns',
@@ -501,7 +499,6 @@ export const chatMessages = defineMessages({
     'chat.treePage.emptyBody': 'La conversación terminó antes de que escribieras, así que no hay árbol.',
     'chat.treePage.review': 'Revisar la conversación',
 
-    'chat.list.subtitle': 'Retoma una conversación en curso donde la dejaste.',
     'chat.list.col.title': 'Tema',
     'chat.list.col.source': 'Origen',
     'chat.list.col.turns': 'Turnos',
