@@ -254,6 +254,10 @@ textarea.vedute-input {
   @apply field-sizing-fixed resize-y;
 }
 
+textarea.vedute-input[data-auto-grow] {
+  @apply field-sizing-content;
+}
+
 /* Dialogue widths and side rules follow the Dialogue specification; the speaker line sits outside the tint. */
 .vedute-dialogue-bubble {
   max-width: min(84%, --spacing(140));

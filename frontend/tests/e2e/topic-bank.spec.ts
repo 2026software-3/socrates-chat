@@ -162,7 +162,7 @@ async function expectScrollableForm(page: Page, dialog: Locator) {
 
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.wheel(0, 10_000)
-  const last = dialog.getByRole('textbox', { name: `es — ${LONG_FORM_QUESTIONS.at(-1)}` })
+  const last = dialog.getByRole('textbox', { name: `Español — ${LONG_FORM_QUESTIONS.at(-1)}` })
   await expect(last).toBeInViewport({ ratio: 1 })
   const lastBox = (await last.boundingBox())!
   expect(lastBox.y + lastBox.height).toBeLessThanOrEqual((await actions[0]!.boundingBox())!.y)
@@ -175,6 +175,10 @@ test('a long topic form scrolls to its end and keeps save and cancel reachable',
   const { dialog, opener } = await openLongForm(page)
   await expectScrollableForm(page, dialog)
   for (const button of await dialog.getByRole('button').all()) await expect44(button)
+  // 多行欄位跟著內容長高，文字不會被截掉
+  for (const box of await dialog.locator('textarea').all()) {
+    expect(await box.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0)
+  }
   await expectNoA11yViolations(page)
 
   if (info.project.name === 'desktop') {
@@ -211,7 +215,7 @@ test('tabbing through the topic form never lands behind the fixed actions', asyn
   const { dialog } = await openLongForm(page)
   const cancel = dialog.getByRole('button', { name: '取消' })
   const footerTop = (await cancel.boundingBox())!.y
-  const last = dialog.getByRole('textbox', { name: `es — ${LONG_FORM_QUESTIONS.at(-1)}` })
+  const last = dialog.getByRole('textbox', { name: `Español — ${LONG_FORM_QUESTIONS.at(-1)}` })
   await expect(dialog.getByRole('textbox', { name: '題目名稱' })).toBeFocused()
   // 只用 Tab：focus() 會把整個欄位捲進來，瀏覽器對 Tab 停到的多行欄位只保證游標看得到
   for (let stops = 0; stops < 60; stops += 1) {
@@ -232,7 +236,7 @@ test('the topic form stays above an open phone keyboard', async ({ page, loginAs
   test.skip(info.project.name !== 'mobile', 'Only phones open an on-screen keyboard')
   await loginAs('teacher')
   const { dialog } = await openLongForm(page)
-  const last = dialog.getByRole('textbox', { name: `es — ${LONG_FORM_QUESTIONS.at(-1)}` })
+  const last = dialog.getByRole('textbox', { name: `Español — ${LONG_FORM_QUESTIONS.at(-1)}` })
   await last.focus()
   // 手機鍵盤只縮小 visual viewport，版面高度不變；桌機瀏覽器沒有鍵盤，直接模擬這個變化。
   const setKeyboard = (visible: number | null) => page.evaluate((height) => {
@@ -270,6 +274,52 @@ test('a new topic with five guiding questions can be created', async ({ page, lo
   await submit.click()
   await expect(dialog).toHaveCount(0)
   await expect(page.locator('.vedute-toast')).toContainText('合成題目')
+})
+
+async function openDimensions(page: Page, scenario: 'dimensions' | 'dimensions-locked') {
+  await open(page, 'teacher', scenario)
+  await more(row(page, TOPIC_TITLES[0]!)).click()
+  await page.getByRole('menuitem', { name: '雷達維度' }).click()
+  const dialog = page.getByRole('dialog', { name: /雷達維度/ })
+  await expect(dialog.getByRole('group', { name: /^維度 \d$/ })).toHaveCount(6)
+  return dialog
+}
+
+test('radar dimensions can be edited per language in the shared dialog', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  const dialog = await openDimensions(page, 'dimensions')
+  const save = dialog.getByRole('button', { name: '儲存' })
+  await expectReachable(page, save)
+  await expectReachable(page, dialog.getByRole('button', { name: '關閉' }))
+  expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  for (const control of [...await dialog.getByRole('button').all(), dialog.locator('summary').first()]) await expect44(control)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'topic-dimensions-dialog.png')
+
+  await dialog.getByRole('textbox', { name: '維度名稱' }).first().fill('修訂後的維度')
+  await dialog.locator('summary').first().press('Enter')
+  await dialog.getByRole('textbox', { name: '-2 分' }).first().fill('修訂後的準則')
+  await save.click()
+  await expect(dialog.getByText('已儲存維度。')).toBeVisible()
+  await expect(dialog.getByRole('textbox', { name: '維度名稱' }).first()).toHaveValue('修訂後的維度')
+
+  await dialog.getByRole('combobox', { name: '編輯語言' }).press('Enter')
+  await page.getByRole('option', { name: 'Español' }).press('Enter')
+  await expect(dialog.getByText('此語言的翻譯尚待完成，目前顯示原文。')).toBeVisible()
+  await dialog.getByRole('button', { name: '重新翻譯' }).click()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+
+  await dialog.getByRole('button', { name: '關閉' }).click()
+  await expect(dialog).toHaveCount(0)
+})
+
+test('locked radar dimensions keep the scoring criteria read-only', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  const dialog = await openDimensions(page, 'dimensions-locked')
+  await expect(dialog.getByText('已有對話，評分準則已鎖定。')).toBeVisible()
+  await dialog.locator('summary').first().press('Enter')
+  await expect(dialog.getByRole('textbox', { name: '-2 分' }).first()).not.toBeEditable()
+  await expect(dialog.getByRole('textbox', { name: '維度名稱' }).first()).toBeEditable()
 })
 
 test.describe('topic bank behavior', () => {

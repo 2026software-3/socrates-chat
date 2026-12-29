@@ -42,7 +42,7 @@ export function BookDialog({
   children,
 }: {
   title: string
-  description: string
+  description?: string
   close: () => void
   children: ReactNode
 }) {
@@ -59,6 +59,7 @@ export function BookDialog({
         <Dialog.Overlay className="fixed inset-0 z-50 bg-ink/48" />
         <Dialog.Content
           ref={contentRef}
+          {...(description ? {} : { 'aria-describedby': undefined })}
           // scroll-pb：留出固定按鈕列；多行欄位按 Tab 時瀏覽器只把游標那一行捲進來，要再留欄位剩下的高度
           className="fixed inset-x-3 top-1/2 z-50 mx-auto flex max-h-svh max-w-3xl scroll-pb-24 has-[textarea]:scroll-pb-36 -translate-y-1/2 flex-col gap-4 overflow-auto rounded-sm border border-ink bg-surface p-4 text-ink wrap-anywhere outline-none md:inset-x-6 md:p-7"
           onOpenAutoFocus={() => {
@@ -72,7 +73,7 @@ export function BookDialog({
           }}
         >
           <Dialog.Title className="type-h2">{title}</Dialog.Title>
-          <Dialog.Description className="type-note text-ink-soft">{description}</Dialog.Description>
+          {description ? <Dialog.Description className="type-note text-ink-soft">{description}</Dialog.Description> : null}
           {children}
         </Dialog.Content>
       </Dialog.Portal>

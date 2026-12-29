@@ -1,13 +1,16 @@
-import { useState, type FormEvent } from 'react'
+import { ChevronRight, Lock } from 'lucide-react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { useWatchedJob } from '@/features/jobs/use-watched-job'
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
-import { ErrorBlock, LoadingBlock } from '@/components/page'
-import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
+import { Alert } from '@/components/vedute/alert'
+import { BookDialog, BookDialogActions } from '@/components/vedute/book-dialog'
+import { Button } from '@/components/vedute/button'
+import { Field } from '@/components/vedute/field'
+import { FormSection } from '@/components/vedute/form-section'
+import { InfoHint } from '@/components/vedute/info-hint'
+import { Select } from '@/components/vedute/select'
+import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
+import { Textarea } from '@/components/vedute/textarea'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import type { Topic } from '@/lib/types'
@@ -62,90 +65,114 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
     }
   }
 
+  const failure = actionError ? <Alert kind="error">{errorText(t, actionError)}</Alert> : null
+  const closeButton = (
+    <Button variant="quiet" className="flex-1 md:flex-none" disabled={pending} onClick={close}>{t('admin.dimensions.close')}</Button>
+  )
+  const busy = pending || generating
+
   return (
-    <Dialog open onOpenChange={(open) => !open && !pending && close()}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl" showCloseButton={!pending}>
-        <DialogHeader>
-          <DialogTitle>{t('admin.dimensions.title', { title: topic.title })}</DialogTitle>
-          <DialogDescription>{t('admin.dimensions.intro')}</DialogDescription>
-        </DialogHeader>
-        {loading && !view ? <LoadingBlock /> : null}
-        {error ? <ErrorBlock error={error} onRetry={reload} /> : null}
-        {view && !view.dimensions ? (
-          <div className="space-y-3">
-            <p role="status">{t('admin.dimensions.pending')}</p>
-            <Button type="button" disabled={pending || generating} onClick={() => void retry()}>
-              {t(pending || generating ? 'admin.dimensions.generating' : 'admin.dimensions.retry')}
-            </Button>
-          </div>
-        ) : null}
-        {view?.dimensions ? (
-          <>
-            <div className="flex items-center gap-2">
-              <Label htmlFor="dimension-language">{t('admin.dimensions.language')}</Label>
-              <select
-                id="dimension-language"
-                className="border-input bg-background rounded-lg border px-2 py-1"
+    <BookDialog title={t('admin.dimensions.title', { title: topic.title })} close={() => { if (!pending) close() }}>
+      {loading && !view ? (
+        <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-4">
+          {[1, 2, 3].map((row) => <Skeleton key={row} className="h-40 w-full" />)}
+        </SkeletonRegion>
+      ) : null}
+      {error ? (
+        <Alert kind="error">
+          <p>{errorText(t, error)}</p>
+          <Button variant="quiet" className="mt-2" onClick={reload}>{t('common.retry')}</Button>
+        </Alert>
+      ) : null}
+      {view?.dimensions ? (
+        <>
+          <div className="flex flex-wrap items-end gap-x-2 gap-y-3">
+            <div className="w-40">
+              <Select
+                label={t('admin.dimensions.language')}
+                options={languages.map((choice) => ({ value: choice, label: labels[choice] }))}
                 value={language}
                 disabled={pending}
-                onChange={(event) => setLanguage(event.target.value as Language)}
-              >
-                {languages.map((choice) => <option key={choice} value={choice}>{labels[choice]}</option>)}
-              </select>
+                onValueChange={(value) => setLanguage(value as Language)}
+              />
             </div>
-            {view.locked ? <p className="text-sm">{t('admin.dimensions.locked')}</p> : null}
-            {view.pending_languages.includes(language) ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm">{t('admin.dimensions.translationPending')}</p>
-                {/* 產生時翻譯失敗的語言要能補翻；重試同一個端點，後端只補待完成語言的名稱與說明 */}
-                <Button type="button" size="sm" variant="outline" disabled={pending || generating} onClick={() => void retry()}>
-                  {t(pending || generating ? 'admin.dimensions.translating' : 'admin.dimensions.retryTranslation')}
-                </Button>
-              </div>
-            ) : null}
-            <DimensionsEditor
-              key={language}
-              language={language}
-              scoreStart={view.scale === "stance" ? -2 : 1}
-              dimensions={view.dimensions}
-              rubricEditable={!view.locked && view.rubric_language === language}
-              pending={pending}
-              onSave={async (dimensions) => {
-                setPending(true)
-                setActionError(undefined)
-                try {
-                  setLatest(await api.patch<Dimensions>(path, { language, dimensions }))
-                  return true
-                } catch (err) {
-                  setActionError(err)
-                  if (isApiError(err) && err.code === 'dimensions_locked') {
-                    // 不清空目前內容，編輯區才不會卸載而丟掉還沒存的名稱與說明
-                    api.get<Dimensions>(path).then(setLatest, setActionError)
-                  }
-                  return false
-                } finally {
-                  setPending(false)
+            <InfoHint standalone kind="ai" label={t('common.hint.about', { topic: t('admin.dimensions.open') })}>
+              {t('admin.dimensions.aiHint')}
+            </InfoHint>
+          </div>
+          {view.locked ? (
+            <p className="type-note flex items-center gap-2 text-ink-soft">
+              <Lock aria-hidden="true" className="size-4 shrink-0" />
+              <span>{t('admin.dimensions.locked')}</span>
+            </p>
+          ) : null}
+          {view.pending_languages.includes(language) ? (
+            <Alert kind="info">
+              <p>{t('admin.dimensions.translationPending')}</p>
+              {/* 產生時翻譯失敗的語言要能補翻；重試同一個端點，後端只補待完成語言的名稱與說明 */}
+              <Button variant="quiet" className="mt-2" disabled={busy} onClick={() => void retry()}>
+                {t(busy ? 'admin.dimensions.translating' : 'admin.dimensions.retryTranslation')}
+              </Button>
+            </Alert>
+          ) : null}
+          <DimensionsEditor
+            key={language}
+            language={language}
+            scoreStart={view.scale === "stance" ? -2 : 1}
+            dimensions={view.dimensions}
+            rubricEditable={!view.locked && view.rubric_language === language}
+            locked={view.locked}
+            pending={pending}
+            failure={failure}
+            closeButton={closeButton}
+            onSave={async (dimensions) => {
+              setPending(true)
+              setActionError(undefined)
+              try {
+                setLatest(await api.patch<Dimensions>(path, { language, dimensions }))
+                return true
+              } catch (err) {
+                setActionError(err)
+                if (isApiError(err) && err.code === 'dimensions_locked') {
+                  // 不清空目前內容，編輯區才不會卸載而丟掉還沒存的名稱與說明
+                  api.get<Dimensions>(path).then(setLatest, setActionError)
                 }
-              }}
-            />
-          </>
-        ) : null}
-        {actionError ? (
-          <Alert role="alert" variant="destructive"><AlertTitle>{errorText(t, actionError)}</AlertTitle></Alert>
-        ) : null}
-      </DialogContent>
-    </Dialog>
+                return false
+              } finally {
+                setPending(false)
+              }
+            }}
+          />
+        </>
+      ) : (
+        <>
+          {view ? <p role="status" className="type-body">{t('admin.dimensions.pending')}</p> : null}
+          <BookDialogActions>
+            {failure ? <div className="w-full">{failure}</div> : null}
+            {closeButton}
+            {view ? (
+              <Button className="flex-1 md:flex-none" disabled={busy} onClick={() => void retry()}>
+                {t(busy ? 'admin.dimensions.generating' : 'admin.dimensions.retry')}
+              </Button>
+            ) : null}
+          </BookDialogActions>
+        </>
+      )}
+    </BookDialog>
   )
 }
 
 type Draft = { id: string; name: string; description: string; rubric: string[] }
 type Edit = { id: string; name: string; description: string; rubric?: string[] }
 
-function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, pending, onSave }: {
+function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, locked, pending, failure, closeButton, onSave }: {
   language: Language
   dimensions: Dimension[]
   scoreStart: number
   rubricEditable: boolean
+  locked: boolean
+  failure: ReactNode
+  closeButton: ReactNode
   pending: boolean
   onSave: (dimensions: Edit[]) => Promise<boolean>
 }) {
@@ -182,35 +209,36 @@ function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, pe
   }
 
   return (
-    <form className="space-y-4" onSubmit={(event) => void submit(event)}>
-      {drafts.map((draft) => (
-        <fieldset key={draft.id} className="space-y-2 rounded-md border p-3" disabled={pending}>
-          <legend className="px-1 font-medium">{draft.id}</legend>
-          <Label htmlFor={`dimension-name-${draft.id}`}>{t('admin.dimensions.name')}</Label>
-          <Input id={`dimension-name-${draft.id}`} required maxLength={100} value={draft.name}
+    <form className="grid min-w-0 gap-4" onSubmit={(event) => void submit(event)}>
+      {drafts.map((draft, position) => (
+        <FormSection key={draft.id} title={t('admin.dimensions.item', { n: position + 1 })} disabled={pending}>
+          <Field id={`dimension-name-${draft.id}`} label={t('admin.dimensions.name')} required maxLength={100} value={draft.name}
             onChange={(event) => change(draft.id, { name: event.target.value })} />
-          <Label htmlFor={`dimension-description-${draft.id}`}>{t('admin.dimensions.description')}</Label>
-          <Textarea id={`dimension-description-${draft.id}`} required maxLength={500} value={draft.description}
-            onChange={(event) => change(draft.id, { description: event.target.value })} />
-          <details className="space-y-2">
-            <summary className="cursor-pointer text-sm">{t('admin.dimensions.rubric')}</summary>
-            {rubricEditable ? null : <p className="text-sm">{t('admin.dimensions.rubricSourceOnly')}</p>}
-            {draft.rubric.map((text, index) => {
-              const id = `dimension-rubric-${draft.id}-${index}`
-              return (
-                <div key={id} className="space-y-1">
-                  <Label htmlFor={id}>{t('admin.dimensions.score', { score: index + scoreStart })}</Label>
-                  <Textarea id={id} readOnly={!rubricEditable} maxLength={500} rows={2} value={text}
-                    onChange={(event) => change(draft.id, { rubric: draft.rubric.map((value, i) =>
-                      i === index ? event.target.value : value) })} />
-                </div>
-              )
-            })}
+          <Textarea id={`dimension-description-${draft.id}`} label={t('admin.dimensions.description')} required maxLength={500} autoGrow
+            value={draft.description} onChange={(event) => change(draft.id, { description: event.target.value })} />
+          <details className="group">
+            <summary className="type-body flex min-h-11 cursor-pointer list-none items-center gap-1 outline-offset-2 focus-visible:outline-2 focus-visible:outline-chalk">
+              <ChevronRight aria-hidden="true" className="size-4 shrink-0 group-open:rotate-90" />
+              {t('admin.dimensions.rubric')}
+            </summary>
+            <div className="grid gap-3 pt-2">
+              {rubricEditable || locked ? null : <p className="type-note text-ink-soft">{t('admin.dimensions.rubricSourceOnly')}</p>}
+              {draft.rubric.map((text, index) => (
+                <Textarea key={index} id={`dimension-rubric-${draft.id}-${index}`} label={t('admin.dimensions.score', { score: index + scoreStart })}
+                  readOnly={!rubricEditable} maxLength={500} autoGrow value={text}
+                  onChange={(event) => change(draft.id, { rubric: draft.rubric.map((value, i) =>
+                    i === index ? event.target.value : value) })} />
+              ))}
+            </div>
           </details>
-        </fieldset>
+        </FormSection>
       ))}
-      <Button type="submit" disabled={!valid || pending}>{t(pending ? 'admin.topics.saving' : 'common.save')}</Button>
-      {saved ? <p role="status">{t('admin.dimensions.saved')}</p> : null}
+      <BookDialogActions>
+        {failure ? <div className="w-full">{failure}</div> : null}
+        {saved ? <p role="status" className="type-note mr-auto text-aerugo">{t('admin.dimensions.saved')}</p> : null}
+        {closeButton}
+        <Button type="submit" className="flex-1 md:flex-none" disabled={!valid || pending}>{t(pending ? 'admin.topics.saving' : 'common.save')}</Button>
+      </BookDialogActions>
     </form>
   )
 }

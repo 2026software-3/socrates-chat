@@ -214,11 +214,30 @@ describe('TopicsPage', () => {
     const { calls } = mockTopics([topic('1', { translations: { en: { title: 'Before' }, es: { title: 'Antes' } } })])
     render()
     await userEvent.click(await screen.findByRole('button', { name: '編輯「Topic 1」' }))
-    const field = screen.getByRole('textbox', { name: 'en — Topic 1' })
+    const field = screen.getByRole('textbox', { name: 'English — Topic 1' })
     await userEvent.clear(field)
     await userEvent.type(field, 'After')
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
     await waitFor(() => expect(calls[0]?.body).toEqual({ translations: { en: { title: 'After' } } }))
+  })
+
+  it('groups the edit form and keeps the explanations behind hint icons', async () => {
+    mockTopics([topic('1', { guiding_questions: ['Q1'], translations: { en: { title: 'Before' }, es: { title: 'Antes' } } })])
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: '編輯「Topic 1」' }))
+    const dialog = await screen.findByRole('dialog', { name: '編輯題目' })
+    for (const name of ['題目', '引導問題', '譯文']) expect(within(dialog).getByRole('group', { name })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '譯文說明' })).toHaveAttribute('data-vedute-info-hint', 'ai')
+    expect(within(dialog).queryByText('譯文由 AI 產生，可以修改。')).not.toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: '引導問題說明' }))
+    expect((await screen.findAllByText('最多 5 個、每個最多 200 字，學生開始討論前會看到。')).length).toBeGreaterThan(0)
+  })
+
+  it('has no translation section when adding a topic', async () => {
+    mockTopics([])
+    render()
+    await screen.findByText('題目庫還沒有題目。請按右上角新增。')
+    expect(within(await openCreate()).queryByRole('group', { name: '譯文' })).not.toBeInTheDocument()
   })
 
   it('shows loading and empty states', async () => {
@@ -480,7 +499,8 @@ describe('TopicsPage', () => {
       await userEvent.type(boxes[boxes.length - 1]!, text)
     }
     expect(within(dialog).getByText('3 / 5')).toBeInTheDocument()
-    expect(within(dialog).getAllByText(/^1 \/ 200$/)).toHaveLength(3)
+    // 字數只在接近上限時才顯示
+    expect(within(dialog).queryByText(/ \/ 200$/)).not.toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: '上移引導問題 3' }))
     await userEvent.click(within(dialog).getByRole('button', { name: '移除引導問題 1' }))
     expect(within(dialog).getByText('2 / 5')).toBeInTheDocument()
@@ -509,11 +529,11 @@ describe('TopicsPage', () => {
     const dialog = await openCreate()
     const add = within(dialog).getByRole('button', { name: '新增引導問題' })
     for (let i = 0; i < 5; i++) await userEvent.click(add)
-    expect(add).toBeDisabled()
+    expect(add).not.toBeInTheDocument()
     expect(within(dialog).getByText('5 / 5')).toBeInTheDocument()
     expect(within(dialog).getByText('最多 5 個引導問題。')).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: '移除引導問題 5' }))
-    expect(add).toBeEnabled()
+    expect(within(dialog).getByRole('button', { name: '新增引導問題' })).toBeEnabled()
   })
 
   it('keeps over-long text, explains the limit and does not send it', async () => {

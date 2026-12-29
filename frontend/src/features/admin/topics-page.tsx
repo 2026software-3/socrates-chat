@@ -2,20 +2,20 @@ import { TopicBooksDialog } from '@/features/books/book-list'
 import { Ban, BookOpen, ChartNoAxesCombined, CircleCheck, Pencil } from 'lucide-react'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { Page } from '@/components/page'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { BookDialog, BookDialogActions } from '@/components/vedute/book-dialog'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { Field } from '@/components/vedute/field'
-import { LengthNote } from '@/components/vedute/length-note'
+import { FormSection } from '@/components/vedute/form-section'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { MoreMenu } from '@/components/vedute/more-menu'
 import { Pagination } from '@/components/vedute/pagination'
 import { Select } from '@/components/vedute/select'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
+import { Textarea } from '@/components/vedute/textarea'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
@@ -40,6 +40,8 @@ async function translateTopicFields(language: 'en' | 'es', sources: string[]) {
     clearTimeout(timer)
   }
 }
+
+const TRANSLATED = [{ language: 'en', name: 'English' }, { language: 'es', name: 'Español' }] as const
 
 const cleanQuestions = (qs: string[]) => qs.map((q) => q.trim()).filter(Boolean)
 
@@ -107,47 +109,61 @@ function TopicForm({
   }
 
   return (
-    <form onSubmit={submit} className="min-w-0 space-y-4" noValidate>
-      <div className="space-y-3">
-      <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-title`}>{t('admin.topics.titleLabel')}</Label>
-        <Input
+    <form onSubmit={submit} className="grid min-w-0 gap-4" noValidate>
+      <FormSection numeral={1} title={t('admin.topics.sectionTopic')}>
+        <Field
           id={`${idPrefix}-title`}
-          className="h-11"
+          label={t('admin.topics.titleLabel')}
           value={v.title}
           required
-          aria-invalid={error ? true : undefined}
+          limit={LIMITS.title}
+          savedValue={initial.title}
           onChange={(e) => setV({ ...v, title: e.target.value })}
         />
-        <LengthNote value={v.title} limit={LIMITS.title} saved={initial.title} />
-      </div>
-      <GuidingQuestionsField idPrefix={idPrefix} value={v.questions} onChange={(questions) => setV({ ...v, questions })} />
-      {initial.title && fields.some((field) => field.changed) && <p role="status">{t('admin.topics.overwriteTranslations')}</p>}
-      {initial.title && (['en', 'es'] as const).map((language) => (
-        <fieldset key={language} className="min-w-0 space-y-2 wrap-anywhere">
-          <legend>{language === 'en' ? 'English' : 'Español'}</legend>
+      </FormSection>
+      <GuidingQuestionsField numeral={2} idPrefix={idPrefix} value={v.questions} onChange={(questions) => setV({ ...v, questions })} />
+      {initial.title ? (
+        <FormSection
+          numeral={3}
+          title={t('admin.topics.translations')}
+          hint={
+            <InfoHint kind="ai" label={t('common.hint.about', { topic: t('admin.topics.translations') })}>
+              {t('admin.topics.translationsHint')}
+            </InfoHint>
+          }
+        >
+          {fields.some((field) => field.changed) ? (
+            <p role="status" className="type-note text-ochra">{t('admin.topics.overwriteTranslations')}</p>
+          ) : null}
           {fields.filter((field) => !field.changed).map((field, index) => (
-            <label key={index} className="block">
-              {field.source}
-              <Input className="h-11" aria-label={`${language} — ${field.source}`}
-                placeholder={t('admin.topics.pendingTranslation')}
-                value={v.translations?.[language]?.[field.key] ?? ''}
-                onChange={(e) => setV({ ...v, translations: { ...v.translations,
-                  [language]: { ...v.translations?.[language], [field.key]: e.target.value },
-                } })} />
-              <LengthNote value={v.translations?.[language]?.[field.key] ?? ''} limit={translationLimit(field.key, field.source)}
-                saved={initial.translations?.[language]?.[field.key]} />
-            </label>
+            <div key={index} className="grid min-w-0 gap-2">
+              <p className="type-body-strong">{field.source}</p>
+              <div className="grid min-w-0 gap-x-4 gap-y-2 md:grid-cols-2">
+                {TRANSLATED.map(({ language, name }) => {
+                  const props = {
+                    label: name,
+                    'aria-label': `${name} — ${field.source}`,
+                    placeholder: t('admin.topics.pendingTranslation'),
+                    value: v.translations?.[language]?.[field.key] ?? '',
+                    limit: translationLimit(field.key, field.source),
+                    savedValue: initial.translations?.[language]?.[field.key],
+                    onChange: (e: { target: { value: string } }) => setV({ ...v, translations: { ...v.translations,
+                      [language]: { ...v.translations?.[language], [field.key]: e.target.value },
+                    } }),
+                  }
+                  return field.key === 'title' ? <Field key={language} {...props} /> : <Textarea key={language} autoGrow {...props} />
+                })}
+              </div>
+            </div>
           ))}
-        </fieldset>
-      ))}
-      </div>
+        </FormSection>
+      ) : null}
       <BookDialogActions>
         <div aria-live="polite" className="w-full empty:hidden">
           {error ? <VeduteAlert kind="error">{errorText(t, error)}</VeduteAlert> : null}
         </div>
-        <VeduteButton variant="quiet" disabled={pending} onClick={onCancel}>{t('common.cancel')}</VeduteButton>
-        <VeduteButton type="submit" disabled={pending || !v.title.trim()}>{pending ? pendingLabel : submitLabel}</VeduteButton>
+        <VeduteButton variant="quiet" className="flex-1 md:flex-none" disabled={pending} onClick={onCancel}>{t('common.cancel')}</VeduteButton>
+        <VeduteButton type="submit" className="flex-1 md:flex-none" disabled={pending || !v.title.trim()}>{pending ? pendingLabel : submitLabel}</VeduteButton>
       </BookDialogActions>
     </form>
   )
@@ -392,7 +408,7 @@ export function TopicsPage() {
       </div>
 
       {creating ? (
-        <BookDialog title={t('admin.topics.create')} description={t('admin.topics.createDesc')} close={() => setCreating(false)}>
+        <BookDialog title={t('admin.topics.create')} close={() => setCreating(false)}>
           <TopicForm
             idPrefix="create"
             initial={{ title: '', questions: [] }}
@@ -432,7 +448,7 @@ export function TopicsPage() {
       {reviewing ? <TopicDimensionsDialog key={reviewing.id} topic={reviewing} close={() => setReviewing(undefined)} /> : null}
 
       {editing ? (
-        <BookDialog key={editing.id} title={t('admin.topics.editTitle')} description={t('admin.topics.editDesc')} close={() => setEditing(undefined)}>
+        <BookDialog key={editing.id} title={t('admin.topics.editTitle')} close={() => setEditing(undefined)}>
           <TopicForm
             idPrefix="edit"
             initial={{ title: editing.title, questions: editing.guiding_questions ?? [], translations: editing.translations }}
