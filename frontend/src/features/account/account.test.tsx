@@ -82,6 +82,27 @@ function mockStaffProfileApi(roles: Partial<Roles>, initial: string | null) {
   return patches
 }
 
+describe('student number on the profile', () => {
+  it('shows the student’s own number as read-only text', async () => {
+    await openStudent({ student_number: '12345678A' })
+    expect(screen.getByText('學號')).toBeVisible()
+    expect(screen.getByText('12345678A')).toBeVisible()
+    expect(screen.queryByDisplayValue('12345678A')).toBeNull()
+  })
+
+  it.each([null, undefined])('omits the row when the number is %s', async (student_number) => {
+    await openStudent({ student_number })
+    expect(screen.queryByText('學號')).toBeNull()
+    expect(screen.queryByText('null')).toBeNull()
+  })
+
+  it.each(['teacher', 'admin'] as const)('omits the number from the %s account', async (role) => {
+    await openStaff({ [role]: true }, { student_number: '12345678A' })
+    expect(screen.queryByText('學號')).toBeNull()
+    expect(screen.queryByText('12345678A')).toBeNull()
+  })
+})
+
 describe('the account page for teachers and admins (Vedute layout)', () => {
   it.each<[string, Partial<Roles>, string]>([
     ['a teacher', { teacher: true }, '教師'],

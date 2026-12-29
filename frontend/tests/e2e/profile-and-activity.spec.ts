@@ -10,6 +10,8 @@ test.describe('profile tabs (settings, stats, privacy) and activity detail', () 
     await page.goto('/account')
 
     await expect(page.getByRole('heading', { level: 1, name: '個人檔案' })).toBeVisible()
+    await expect(page.getByText('學號', { exact: true })).toBeVisible()
+    await expect(page.getByText('12345678A', { exact: true })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'account-settings.png')
