@@ -267,6 +267,8 @@ struct RequestInputs<'a> {
     state: &'a AppState,
     conv: &'a Conversation,
     history: &'a [ChatTurn],
+    /// 先前的回覆裡已經有總結或收尾
+    summed_up: bool,
     note_tag: &'a str,
     dimension_context: Option<&'a (serde_json::Value, Vec<String>, Vec<String>)>,
     exploration: Option<&'a crate::exploration_store::Context>,
@@ -280,12 +282,12 @@ struct RequestInputs<'a> {
 fn turn_hints(
     state: &AppState,
     context: &crate::exploration_store::Context,
-    history: &[ChatTurn],
+    summed_up: bool,
 ) -> guidance::Hints {
     guidance::hints(
         &state.config.exploration_parameters,
         &context.registry,
-        crate::exploration_socratic::closed_before(ai_replies(history)),
+        summed_up,
     )
 }
 
@@ -431,7 +433,7 @@ fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiReques
         if inputs.local {
             let mut parts =
                 crate::exploration_store::local_prompt_parts(context, &conv.title, &conv.language);
-            let hints = turn_hints(inputs.state, context, inputs.history);
+            let hints = turn_hints(inputs.state, context, inputs.summed_up);
             inputs
                 .repair_mode
                 .adjust(&mut parts, context, &conv.title, &conv.language, hints);
@@ -616,6 +618,13 @@ async fn generate(
     let previous_reply = messages.iter().rev().find(|m| m.role == "ai");
     let after_care = previous_reply.is_some_and(|m| crate::care::is_care(&m.content));
     let helpline_shown = previous_reply.is_some_and(|m| crate::care::names_helpline(&m.content));
+    let summed_up = crate::exploration_socratic::closed_before(
+        messages
+            .iter()
+            .filter(|m| m.role == "ai" && !crate::care::is_care(&m.content))
+            .map(|m| (m.content.as_str(), m.question_type.as_deref())),
+        control::button_label(&conv.language),
+    );
     let history: Vec<ChatTurn> = messages
         .into_iter()
         .map(|m| ChatTurn {
@@ -629,6 +638,7 @@ async fn generate(
         state,
         conv,
         history: &history,
+        summed_up,
         note_tag: &note_tag,
         dimension_context: dimension_context.as_ref(),
         exploration: exploration.as_ref(),
@@ -764,12 +774,12 @@ async fn generate(
     let closing = exploration
         .as_ref()
         .filter(|_| local)
-        .is_some_and(|c| closes_now(&repair_mode, turn_hints(state, c, &history)));
+        .is_some_and(|c| closes_now(&repair_mode, turn_hints(state, c, summed_up)));
     if closing {
         answers_while_closing(&mut meta);
     }
-    let summed_up = !matches!(repair_mode, repair::Mode::Original) && sums_up(&meta);
-    if (closing || summed_up)
+    let requested = !matches!(repair_mode, repair::Mode::Original) && sums_up(&meta);
+    if (closing || requested)
         && !meta.subject.is_care()
         && let Some(line) = control::how_to_end(&conv.language, &text)
     {

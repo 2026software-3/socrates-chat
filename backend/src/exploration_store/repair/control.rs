@@ -119,6 +119,11 @@ fn button(language: &str) -> &'static str {
     }
 }
 
+/// 結束鈕上的字，不含中文引號：回覆裡提到按鈕時不一定加引號。
+pub(crate) fn button_label(language: &str) -> &'static str {
+    button(language).trim_matches(['「', '」'])
+}
+
 /// 收尾和學生要的摘要後面空一行固定接這一句（需求方 2026-12-29）。摘要後什麼都不說，學生不知道接下來能做什麼；
 /// 模型自己寫時把意思寫反過：「想繼續的話，可以按『結束討論』」。
 /// 沒有回覆文字、回覆裡還有問題，或已經提到按鈕時不接。
@@ -126,7 +131,7 @@ pub(crate) fn how_to_end(language: &str, reply: &str) -> Option<String> {
     let button = button(language);
     if reply.trim().is_empty()
         || reply.contains(['?', '？'])
-        || reply.contains(button.trim_matches(['「', '」']))
+        || reply.contains(button_label(language))
     {
         return None;
     }

@@ -70,9 +70,16 @@ fn question_in(reply: &str) -> Option<&str> {
     paragraphs.find(|paragraph| paragraph.contains(['？', '?']))
 }
 
-/// AI 已經有一則沒有提問的回覆，也就是總結或收尾過。
-pub(crate) fn closed_before<'a>(mut replies: impl Iterator<Item = &'a str>) -> bool {
-    replies.any(|reply| question_in(reply).is_none())
+/// AI 已經總結或收尾過：`replies` 是每則回覆和它的 `question_type`。只看有沒有問號不夠，
+/// 離題提示或漏了問題的回覆會讓這場討論再也不總結。模型收尾時漏標 `wrap_up` 就看有沒有提到結束鈕
+/// （伺服器固定接的那句會提到），否則會每回合重新總結。
+pub(crate) fn closed_before<'a>(
+    mut replies: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    button: &str,
+) -> bool {
+    replies.any(|(reply, question_type)| {
+        question_in(reply).is_none() && (question_type == Some("wrap_up") || reply.contains(button))
+    })
 }
 
 /// AI 最近問的那一題（只取問題那一段）。
@@ -281,6 +288,20 @@ mod tests {
             "without taking a side",
             "Answer their questions about the discussion first",
         ]);
+    }
+
+    /// 需求方 2026-12-29：總結要出現，但只出現一次。
+    #[test]
+    fn only_a_summary_counts_as_one() {
+        let closed = |reply, kind| super::closed_before([(reply, kind)].into_iter(), "結束討論");
+        assert!(closed("你一開始說可以。", Some("wrap_up")));
+        assert!(closed("你一開始說可以。\n\n可以按「結束討論」。", None));
+        assert!(
+            !closed("我想再聽你說說看。", Some("reason")),
+            "forgot to ask"
+        );
+        assert!(!closed("這裡只聊這個題目。", None), "off topic");
+        assert!(!closed("你一開始說可以。\n\n那現在呢？", Some("wrap_up")));
     }
 
     #[test]

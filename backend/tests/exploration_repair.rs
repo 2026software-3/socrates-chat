@@ -1779,6 +1779,29 @@ async fn a_discussion_that_can_end_is_summed_up_once(pool: PgPool) {
     );
 }
 
+/// A reply that forgot to ask is not a summary: the discussion still gets one when it can end.
+#[sqlx::test]
+async fn a_reply_without_a_question_is_not_taken_for_the_summary(pool: PgPool) {
+    let mut b = first();
+    b["next_question"] = Value::Null;
+    b["debt_operations"] = json!([]);
+    let whole = json!({"question_type":"reason","advance":false,"exploration":b});
+    let forgot = format!("You prefer pulling.<<<META>>>{whole}");
+    let scripts = vec![
+        Script::Reply(vec![Box::leak(forgot.into_boxed_str())]),
+        closes("You began with pulling."),
+        asks("What about later?", batch(), "nothing_new"),
+    ];
+    let f = guided_fixture(&pool, true, scripts).await;
+    for text in ["I prefer pulling", "as I said", "let us go on"] {
+        offers_the_end(&f, text).await;
+    }
+    assert_eq!(
+        closing_requests(&f).await,
+        [(false, true), (true, false), (false, true)]
+    );
+}
+
 /// 需求方 2026-12-29：結論後面空一行，固定接怎麼結束、怎麼繼續。
 #[sqlx::test]
 async fn only_the_closing_ends_with_how_to_end(pool: PgPool) {
