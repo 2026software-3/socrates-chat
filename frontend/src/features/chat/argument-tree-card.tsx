@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { cn } from 'cn'
 import type { KeyedNode } from '@/features/chat/argument-tree'
 import type { Thought } from '@/features/chat/argument-tree-thought'
+import { TURN } from '@/features/chat/olive-scene'
 import { RoundLink } from '@/features/chat/round-link'
 import { useT } from '@/i18n'
 import type { Lang } from '@/i18n/define'
@@ -18,6 +19,7 @@ export function CardFace({ thought, labelLang, match, children }: { thought: Tho
         <span>{t('chat.tree.round', { count: thought.round })}</span>
         {match ? <span className="sr-only">{t('chat.tree.match')}</span> : null}
       </span>
+      {thought.key === TURN ? <span className="sr-only">{t('chat.tree.turnPath')}</span> : null}
       <span data-label="" lang={labelLang} className={cn('block', match === false ? 'type-body' : 'type-body-strong')}>{thought.label}</span>
       {children}
     </>

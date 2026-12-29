@@ -1,8 +1,9 @@
 //! Language, title, author, and proposal query matching rules for book recommendations.
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashSet;
 
-use crate::books::sources::{BookCandidate, search_key as collapse_lower};
+use crate::books::sources::{BookCandidate, search_key};
 
 use super::super::{knowledge, trace, verification::Resolution};
 use super::INVALID_OUTPUT;
@@ -195,6 +196,28 @@ pub fn possible_search_title(proposed: &str, actual: &str) -> bool {
     if a.contains(&b) || b.contains(&a) {
         return true;
     }
+    // Long Latin titles can share most letters without sharing any words.
+    // Require a common stem only when both have several substantial words.
+    let stems = |title: &str| {
+        title
+            .split([':', '：'])
+            .next()
+            .unwrap_or_default()
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|word| {
+                word.chars().count() >= 4
+                    && word
+                        .chars()
+                        .all(|c| c.is_ascii_alphabetic() || matches!(c, 'À'..='ÿ'))
+            })
+            .map(|word| word.chars().take(3).collect::<String>().to_lowercase())
+            .collect::<HashSet<_>>()
+    };
+    let left = stems(proposed);
+    let right = stems(actual);
+    if left.len() >= 2 && right.len() >= 2 && left.is_disjoint(&right) {
+        return false;
+    }
     let (short, long) = if a.chars().count() <= b.chars().count() {
         (a, b)
     } else {
@@ -260,7 +283,31 @@ pub(super) fn authors(s: &str) -> Vec<String> {
 }
 
 #[doc(hidden)]
+// Only invert a single surname followed by explicit initials. A comma may
+// otherwise be a separator between authors. Never expand an initial.
+fn inverted_initials(name: &str) -> Option<String> {
+    let (family, initials) = name.split_once(',')?;
+    let family = family.trim();
+    let initials = initials.trim();
+    if family.len() < 2
+        || !family.chars().all(|c| c.is_ascii_alphabetic())
+        || !initials.ends_with('.')
+        || !initials.trim_end_matches('.').split('.').all(|s| {
+            let s = s.trim();
+            s.len() == 1 && s.as_bytes()[0].is_ascii_alphabetic()
+        })
+    {
+        return None;
+    }
+    Some(format!("{initials} {family}"))
+}
+
 pub fn author_matches(proposed: &str, actual: &str) -> bool {
+    if inverted_initials(actual).is_some_and(|name| book_key(proposed) == book_key(&name))
+        || inverted_initials(proposed).is_some_and(|name| book_key(actual) == book_key(&name))
+    {
+        return true;
+    }
     let expected = authors(proposed);
     let found = authors(actual);
     !expected.is_empty() && expected.iter().all(|name| found.contains(name))
@@ -409,6 +456,23 @@ pub(in crate::books::recommendations) fn translated_candidate(
 // Only send checked public metadata. Keep the original order and deduplicate
 // identical strings (e.g. a title with the same spelling in both scripts).
 #[doc(hidden)]
+pub(super) fn google_query_key(query: &str) -> String {
+    let canonical;
+    let query = if let Some((title, author)) =
+        query.strip_suffix('"').and_then(|q| q.split_once("\" \""))
+        && let Some(normal) = inverted_initials(author)
+    {
+        canonical = format!("{title}\" \"{normal}\"");
+        &canonical
+    } else {
+        query
+    };
+    hanconv::t2s(search_key(
+        &query.replace([':', '：', '—', '–'], " ").replace(". ", " "),
+    ))
+}
+
+#[doc(hidden)]
 pub fn lookup_queries(
     resolution: &Resolution,
     original: &Proposal,
@@ -416,9 +480,9 @@ pub fn lookup_queries(
 ) -> Result<Vec<String>, &'static str> {
     let key = |q: &str| {
         if google {
-            hanconv::t2s(collapse_lower(q))
+            google_query_key(q)
         } else {
-            collapse_lower(q)
+            search_key(q)
         }
     };
     let mut queries = vec![resolution.query()?];
@@ -434,11 +498,17 @@ pub fn lookup_queries(
         .next()
         .unwrap_or_default()
         .trim();
-    let corrected = edition_title(&resolution.proposal.title, false)
-        .split([':', '：'])
-        .next()
-        .unwrap_or_default()
-        .trim();
+    let corrected = if google
+        && google_query_key(&original.title) == google_query_key(&resolution.proposal.title)
+    {
+        title
+    } else {
+        edition_title(&resolution.proposal.title, false)
+            .split([':', '：'])
+            .next()
+            .unwrap_or_default()
+            .trim()
+    };
     for value in [
         title.to_owned(),
         corrected.to_owned(),
@@ -465,7 +535,15 @@ pub fn lookup_queries(
     }
     // Spend extra calls only after localized queries have no viable edition.
     if let Some(author) = &original.original_author {
-        for title in std::iter::once(&original.title).chain(original.original_title.iter()) {
+        // After the local title and bare-title probes, try the actual original
+        // before combining a translated title with a foreign author credit.
+        let mut titles: Vec<_> = std::iter::once(&original.title)
+            .chain(original.original_title.iter())
+            .collect();
+        if google {
+            titles.reverse();
+        }
+        for title in titles {
             let query = Proposal {
                 title: title.clone(),
                 author: author.clone(),
@@ -547,14 +625,47 @@ impl Proposal {
             trace::record("unsafe_query", json!({"field":field,"reason":reason}));
             return Err(INVALID_OUTPUT);
         }
+        let title = self.title.trim();
+        let title = title
+            .strip_prefix('《')
+            .and_then(|s| s.strip_suffix('》'))
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(title);
         Ok(format!(
             "\"{}\" \"{}\"",
-            self.title.replace('"', " ").trim(),
+            title.replace('"', " ").trim(),
             self.author.replace('"', " ").trim()
         ))
     }
 
     #[doc(hidden)]
+    // A catalogued original may add an article and the exact author credit.
+    // This is only an identity-review hint, never proof of a translation.
+    pub(in crate::books::recommendations) fn english_variant(
+        &self,
+        book: &crate::books::sources::BookCandidate,
+    ) -> bool {
+        if !book
+            .language
+            .as_deref()
+            .is_some_and(|l| native_language_matches(l, "en"))
+            || !book
+                .authors
+                .as_deref()
+                .is_some_and(|a| author_matches(&self.author, a))
+            || self.title.split_whitespace().nth(1).is_none()
+            || derivative(&self.title, &book.title)
+        {
+            return false;
+        }
+        let title = search_key(&self.title);
+        let actual = search_key(&book.title);
+        let bare = actual.strip_prefix("the ").unwrap_or(&actual);
+        let expected = title.strip_prefix("the ").unwrap_or(&title);
+        bare == expected
+            || bare.strip_suffix(&format!(" of {}", search_key(&self.author))) == Some(expected)
+    }
+
     pub fn matches(&self, book: &BookCandidate) -> bool {
         title_matches(&self.title, &book.title)
             && book

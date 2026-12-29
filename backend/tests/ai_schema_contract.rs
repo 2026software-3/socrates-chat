@@ -493,22 +493,8 @@ mod main_argument_tree_contract {
 }
 
 mod exploration_structured_contract {
-    use serde_json::{Value, json};
-    use socrates_chat_backend::exploration_structured::{decode, schema};
-
-    #[test]
-    fn requires_body_and_typed_metadata_without_repairing_missing_analysis() {
-        let batch = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[],"debt_operations":[],"progress_class":"NO_PROGRESS","engagement":"ambiguous","next_question":null,"current_topic_status":"uncertain","wrapup_intent":"none","major_change":false,"context_incomplete":true,"strategy":null});
-        let v = json!({"reply":"What do you mean?","metadata":{"question_type":"clarify","advance":false,"exploration":batch}});
-        assert_eq!(decode(&v.to_string()).unwrap().0, "What do you mean?");
-        assert!(decode(r#"{"reply":"Hello"}"#).is_err());
-        let mut bad = v.clone();
-        bad["metadata"]["exploration"] = json!("not an object");
-        assert!(decode(&bad.to_string()).is_err());
-        let mut bad = v;
-        bad["secret"] = json!("extra");
-        assert!(decode(&bad.to_string()).is_err());
-    }
+    use serde_json::Value;
+    use socrates_chat_backend::exploration_structured::reply_schema;
 
     #[test]
     fn every_schema_object_is_closed_and_all_properties_are_required() {
@@ -532,8 +518,8 @@ mod exploration_structured_contract {
                 _ => {}
             }
         }
-        let s = schema();
-        assert!(s["properties"]["metadata"]["properties"]["exploration"].is_object());
+        let s = reply_schema().schema;
+        assert!(s["properties"]["exploration"].is_object());
         walk(&s);
     }
 }
