@@ -15,7 +15,7 @@ fn config(classrooms: Vec<Uuid>) -> socrates_chat_backend::config::Config {
 }
 
 fn batch() -> Value {
-    json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[],"debt_operations":[],"progress_class":"NO_PROGRESS","engagement":"answer","next_question":null,"current_topic_status":"clarified","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":null})
+    json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[],"debt_operations":[],"progress_class":"NO_PROGRESS","engagement":"answer","next_question":null,"current_topic_status":"clarified","wrapup_intent":"none","major_change":false,"context_incomplete":false})
 }
 
 fn first() -> Value {
@@ -114,14 +114,10 @@ async fn dynamic_reply_streams_reply_field_of_structured_json_and_updates_explor
         let exploration = schemas[0].schema["properties"]["exploration"]["properties"]
             .as_object()
             .unwrap();
-        assert!(
-            !exploration.contains_key("strategy"),
-            "strategy only appears when strategy mode is on"
-        );
         assert_eq!(
             exploration["events"]["items"]["properties"]["previous_question_id"],
             json!({"anyOf": [{"type": "string"}, {"type": "null"}]}),
-            "without strategy mode the model cites the question it answers"
+            "the model may cite the question it answers"
         );
         let requests = ai.requests.lock().unwrap();
         let system = &requests[0].system;

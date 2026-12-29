@@ -11,8 +11,8 @@ mod exploration;
 mod keys;
 
 pub use exploration::{
-    ExplorationMode, StrategyMode, exploration_mode, parse_classroom_list,
-    research_parameters_allowed, strategy_mode, validate_dynamic_all, validate_local_exploration,
+    ExplorationMode, exploration_mode, parse_classroom_list, research_parameters_allowed,
+    validate_dynamic_all, validate_local_exploration,
 };
 #[doc(hidden)]
 pub use keys::gather_keys;
@@ -26,10 +26,6 @@ pub struct Config {
     pub exploration_dynamic_experiment: bool,
     pub exploration_view_enabled: bool,
     pub exploration_parameters: crate::dialogue_scoring::Parameters,
-    pub exploration_strategy: Option<crate::exploration_strategy::Policy>,
-    /// staging 語意策略 A/B（`EXPLORATION_STRATEGY_MODE=ab`）：新對話依對話 ID 分組，這個百分比的對話開語意策略，
-    /// 其餘是對照組。`None` 表示不分組（策略全開或全關，看 `exploration_strategy`）。正式環境不設定。
-    pub exploration_strategy_ab: Option<u8>,
     /// 動態維度模式（取消兩反例／六維）只對這些教室裡新建立的對話啟用；release build 也能用，
     /// 供 staging 體驗（`EXPLORATION_ACTIVE_CLASSROOMS`，逗號分隔的教室 UUID）。正式環境不設定。
     pub exploration_active_classrooms: Vec<uuid::Uuid>,
@@ -39,6 +35,8 @@ pub struct Config {
     /// 帳本背景重記用的模型（`EXPLORATION_LEDGER_MODEL`），與教室的主模型同一家供應商、同一把 key。
     /// `None` 表示和回覆用同一個模型。回覆時順便記的帳本屬於同一次呼叫，不受影響。
     pub exploration_ledger_model: Option<String>,
+    /// 學生講到概念庫裡的名稱時，把那一條附給模型（試作，預設關閉）。
+    pub exploration_concepts: bool,
     pub database_url: String,
     /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`。
     /// 登入完成後導回此處，也是 CSRF `Origin` 檢查的比對對象。
@@ -559,11 +557,10 @@ impl Config {
             exploration_dynamic_experiment: exploration.dynamic_experiment,
             exploration_view_enabled: exploration.view_enabled,
             exploration_parameters: exploration.parameters,
-            exploration_strategy: exploration.strategy,
-            exploration_strategy_ab: exploration.strategy_ab,
             exploration_active_classrooms: exploration.active_classrooms,
             exploration_dynamic_all: exploration.dynamic_all,
             exploration_ledger_model: exploration.ledger_model,
+            exploration_concepts: parse_or("EXPLORATION_CONCEPTS", false)?,
             database_url: required("DATABASE_URL")?,
             app_base_url,
             google_client_id: required("GOOGLE_CLIENT_ID")?,

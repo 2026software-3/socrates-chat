@@ -162,7 +162,9 @@ describe('Vedute classroom activity management', () => {
     const rooms: (string | null)[] = []
     mockList([])
     server.use(http.get('/api/activities', ({ request }) => {
-      rooms.push(new URL(request.url).searchParams.get('classroom_id'))
+      const query = new URL(request.url).searchParams
+      if (query.has('closes_before')) return pageOf([])
+      rooms.push(query.get('classroom_id'))
       return rooms.length === 1 ? apiError(500, 'internal') : pageOf([act()])
     }))
     setupInClassroom()

@@ -90,7 +90,7 @@
 - `GET /api/classrooms/{id}/roster?limit=&cursor=`：該教室名單，依帳號 UUID 排序分頁，項目為 `{ "id": "<帳號 UUID>", "email": "..." | null, "student_number": "<大寫學號>", "display_name": "..." }`（`display_name` 與學生列表相同，是學生目前的顯示名稱，預設為匯入姓名，S-08.2）；排序鍵不隨電子郵件變動；原本以電子郵件為鍵的游標失效，請重新從第一頁開始。
 - `POST /api/classrooms/{id}/roster/import`：`{ text }` → `{ added, existing, errors, invalid, credentials }`。`added`／`existing` 是相對這間教室新增／已存在的名單筆數；匯入沒有電子郵件欄，不會設定或修改任何帳號的電子郵件；一次最多 500 位學生，超過回 `400 roster_too_large`，不匯入任何人；`errors` 是錯誤總筆數，`invalid`（只列前 20 筆）為 `{ line, reason }` 陣列，原因為 `missing_fields` 或 `invalid_format`（包含多出欄位，例如舊格式的電子郵件欄），不回顯姓名、學號。`credentials` 包含 `{ student_number, temporary_password }`，僅本次新建帳號回傳，回應帶 `Cache-Control: no-store`。同一學號可加入多個教室，帳號仍只有一個。
 - `DELETE /api/classrooms/{id}/roster/{email}`：路徑參數可用學生信箱或帳號 UUID，只移出這間教室；原本就不在這間教室名單內回 `404`。學生仍在其他教室的名單時保有學生權限；不在任何教室名單內時，登入後看到 `403 not_enrolled`（尚未開通）。
-- `GET /api/classrooms/{id}/students?limit=&cursor=&q=`（#333）：該教室名單上的學生與帳號狀態（包含 `student_number` 學號；學生的帳號 UUID 是 `id`；僅該教室的教師與管理者可存取），依帳號 UUID 排序分頁，回 `{ items, next_cursor, total }`。`q` 搜尋電子郵件與顯示名稱（不分大小寫的子字串，前後空白忽略，最多 100 字元；`%`、`_` 當一般字元），由後端對所有頁搜尋，不比對對話內容或其他欄位；空白或過長回 `400 invalid_filter`。`total` 是符合同一個 `q` 的學生總數，每一頁都帶，不受游標影響。舊版以電子郵件為鍵的游標失效，請從第一頁開始。游標綁定產生它時的 `q`（正規化後的雜湊，不含姓名或電子郵件）：換了 `q` 還沿用舊游標回 `400 invalid_cursor`，要從第一頁開始。`completed_conversations` 是該學生在這間教室內已完成的活動對話數，個人練習與其他教室的對話不計入。
+- `GET /api/classrooms/{id}/students?limit=&cursor=&q=`（#333）：該教室名單上的學生與帳號狀態（包含 `student_number` 學號；學生的帳號 UUID 是 `id`；僅該教室的教師與管理者可存取），依帳號 UUID 排序分頁，回 `{ items, next_cursor, total }`。`q` 搜尋電子郵件、學號與顯示名稱（不分大小寫的子字串，前後空白忽略，最多 100 字元；`%`、`_` 當一般字元），由後端對所有頁搜尋，不比對對話內容或其他欄位；空白或過長回 `400 invalid_filter`。`total` 是符合同一個 `q` 的學生總數，每一頁都帶，不受游標影響。舊版以電子郵件為鍵的游標失效，請從第一頁開始。游標綁定產生它時的 `q`（正規化後的雜湊，不含姓名或電子郵件）：換了 `q` 還沿用舊游標回 `400 invalid_cursor`，要從第一頁開始。`completed_conversations` 是該學生在這間教室內已完成的活動對話數，個人練習與其他教室的對話不計入。
 - `GET /api/dashboard/class` 的 `students_total`：教師為自己建立的所有教室內不重複的學生數，管理者為全部教室。
 - 舊的 `/api/roster*` 與 `/api/students`（列表）已移除；`DELETE /api/students/{email}` 仍是全域的帳號刪除，路徑可用帳號 UUID 或電子郵件，會一併移除該帳號在所有教室的名單項目。教師只能刪除完全屬於自己建立的教室的學生，其餘（含他人教室的學生、同時在他人教室的學生）回與不存在相同的 `404`；管理者不受限。此範圍是暫定的保守做法，**待需求方確認**（S-02.5，見 `decisions.md`「尚未決定」）。
 - 匯入只新增、不移除；每行依序為姓名、學號兩欄，沒有標題列。姓名與學號必填，姓名去前後空白後最多 50 個 Unicode 字元；學號為八位數字加一個英文字母並轉大寫；多出的欄位（含舊格式的電子郵件欄）整行回 `invalid_format`。支援 CSV 引號與跳脫；每筆資料必須在同一行，不支援引號內跨行欄位。
@@ -158,7 +158,7 @@
 
 - `GET /api/dashboard/me`：`{ total_conversations, total_turns, completed, recent }`，只算自己的資料；`recent` 是最近完成的 10 場（含主張與立場）。固定學派的雷達圖與學派人數已取消（S-04.6）。
 - `GET /api/dashboard/class?classroom_id=`：`{ masked, students_total, students_participating, completed, activities }`；`activities` 每項為 `{ activity_id, title, completed, topics }`，完成對話場數多的在前；`topics` 依活動設定順序，每項為 `{ topic_id, title, completed, students_participating, students_without_position, claims, ungrouped }`，包含尚無總結的題目（計數為 0、分組為空）；`completed` 均為已產生總結的對話數，不代表完成全部題目的學生數。只計入自己管理的教室內的活動對話（管理者為全部），個人練習與他人教室一律不計入；帶 `classroom_id` 時只看那間教室（`students_total` 為該教室名單人數），不是自己管理的教室回 `404`。F-28.4 的教室頁面固定帶 `classroom_id`，依 S-14 顯示單一教室的彙整。既有呼叫若省略此參數，API 仍涵蓋呼叫者可管理的所有教室。是否改為必填**待需求方確認**。
-- 班上儀表板只給教師（S-02.4 不設最小群體門檻），只有數量與分類，沒有學生身分或內容。管理者身分一律 `masked: true` 且沒有分布（S-02.2）。
+- 班上儀表板的論點分布只給教師（S-02.4 不設最小群體門檻），只有數量與分類，沒有學生身分或內容。管理者身分一律 `masked: true`，表示主張與分析結果被遮蔽（S-02.2），但參與人數是真實數字：回應只有 `{ masked, students_total, students_participating, activities }`，`activities` 每項為 `{ activity_id, title, topics }`，`topics` 每項為 `{ topic_id, title, students_participating }`，範圍與排序和教師端相同，沒有 `completed`、`claims`、`ungrouped` 與 `students_without_position`（#1319）。事後被移出名單的學生仍計入參與人數，所以參與人數可能大於 `students_total`。
 - 舊資料若已缺少 `topic_id`，保留原群組與總結，不推測題目；不會放入任意題目的分布。
 - 每題的 `claims`：人數多的在前；`reasons` 是這群人的核心理由（AI 總結的文字，最多 5 則、去重，沒有姓名與原文）；實質主張超過 6 群時最小的幾群併成 `other: true`（沒有名稱）。「未明確表態」群（三種語言）標記為 `no_position: true`，排在最後，不佔 6 群名額也不併進「其他」；這些人已算在 `students_without_position`（另含尚未歸群的未表態者），顯示人數時用後者並略過 `no_position` 群，不可重複加總。`ungrouped` 是有主張但還沒歸群的場數（分組失敗或尚未分組），不含未表態者。
 - 重新分組：`POST /api/dashboard/class/regroup`，本文 `{ activity_id, topic_id }`，教師請 AI 只把該活動指定題目的全部主張重新分組，其他題目的分組不變。活動不存在、不在自己管理的教室、題目不存在或不屬於活動均回相同的 `404`；該題沒有可分組的主張回 `409 no_claims`；AI 失敗回 `502 ai_unavailable` 並沿用原本的分組；管理者 `403`。
@@ -229,7 +229,7 @@
 - `student`：學生的使用者 UUID（列表項目的 `student_user_id`，也是學生列表的 `id`；不是學號，傳學號回 `400 invalid_filter`）。用 UUID 而非電子郵件，網址與日後的請求日誌不會帶個資（S-02.2）。
 - `topic`：題目標題，**完全相符但不分大小寫**（子字串不算；要子字串請用 `q`）。對話開始時會複製題目標題作為總結列的 `title`；此總結列表篩選仍使用標題；論點分布與主張分組則以活動 ID＋題目 ID 區分題目。來源是活動或題目庫、或題目之後被刪除（`topic_id` 變成空值）都篩得到。
 - 兩個篩選可同時使用，也可與分頁一起用（換篩選時要從第一頁開始，舊游標會被拒絕）。格式錯誤（`student` 不是 UUID、`student` 或 `topic` 為空白）回 `400 invalid_filter`；格式正確但沒有符合的學生或題目，回空頁 `{ "items": [], "next_cursor": null }`，不洩漏學生或題目是否存在。
-- `q`：搜尋學生姓名、電子郵件或題目標題，不分大小寫的子字串；`%`、`_`、`\` 當一般字元處理。搜尋在後端對**所有頁**進行（不是只篩目前這一頁），可與 `student`、`topic` 並用。前後空白會被忽略，空白或超過 100 字元回 `400 invalid_filter`。查詢字串帶得到姓名與電子郵件，但應用程式的請求日誌只記路徑（不含查詢字串），反向代理等外部元件另行遵守 S-09.3 的日誌規則。
+- `q`：搜尋學生姓名、學號、電子郵件或題目標題，不分大小寫的子字串；`%`、`_`、`\` 當一般字元處理。搜尋在後端對**所有頁**進行（不是只篩目前這一頁），可與 `student`、`topic` 並用。前後空白會被忽略，空白或超過 100 字元回 `400 invalid_filter`。查詢字串帶得到姓名、學號與電子郵件，但應用程式的請求日誌只記路徑（不含查詢字串），反向代理等外部元件另行遵守 S-09.3 的日誌規則。
 - 前端總結頁依 `next_cursor` 前後翻頁；搜尋框送出時把關鍵字放進 `q`，並從第一頁開始。
 
 ## 點數（只有修課名單內的學生）
@@ -238,6 +238,12 @@
 - `GET /api/points/history` 由新到舊列出自己的點數紀錄：時間、來源類型、增減與該筆之後的餘額；任務另帶 `task_period`（`daily`／`weekly`）。不回傳帳本 ID、來源 ID 與 `reason`。`direction=earned` 或 `spent` 只列獲得或花費，`balance_after` 仍是當時的真實餘額；換篩選要從第一頁開始。點數沒有變動的紀錄（免費部件）不列出。
 - `GET /api/points/daily` 固定回近七天、每天一筆的獲得與花費合計（`spent` 為正數），由舊到新，日期以 Asia/Taipei 計；沒有紀錄的日子為 0。
 - 沒有寫入點數的 API：發點、任務領取與購買扣點都在後端事件內完成（F-19.2–19.4），同一事件只入帳一次（帳本 UNIQUE 約束）。
+
+### 購買部件（S-07.4）
+
+- `POST /api/parts/{id}/purchase` 必須送出 JSON 本文，例如 `{"expected_price":30}`。價格為學生確認的非負整數點數，免費部件送 `0`。
+- 缺少本文或 JSON 無法解析回 `400 bad_request`，負數回 `400 invalid_request`，缺少欄位或型別不符回 `422 invalid_body`。
+- 價格上漲或下降都回 `409 price_changed`，不扣點、不解鎖。重新讀取商品與點數後，由學生重新確認價格。
 
 ## 成就（只有修課名單內的學生）
 

@@ -24,8 +24,7 @@ test.describe('student AI learning summary (Vedute)', () => {
     await expect(region.getByText('3', { exact: true })).toBeVisible()
     await expect(region.getByText('合成主張：正義應兼顧社群全體福祉，而非僅服務掌權者')).toBeVisible()
     await expect(region.getByText('合成立場：反對色拉敘馬霍斯的強權即正義論')).toBeVisible()
-    await expect(region.getByText('這份總結由 AI 產生，你無法編輯。')).toBeVisible()
-    await expect(region.getByText('它整理立場脈絡，不是成績或正誤評判。')).toBeVisible()
+    await expect(region.getByText('這份總結由 AI 產生，不是成績或正誤評判。')).toBeVisible()
     // 返回動作在摘要主體外，由結束區塊統一排列。
     const back = page.getByRole('link', { name: '回到我的對話' })
     await expect(back).toHaveAttribute('href', '/conversations')

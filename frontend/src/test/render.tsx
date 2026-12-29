@@ -34,6 +34,11 @@ export function apiError(status: number, code: string, requestId = 'req-test-1')
   return HttpResponse.json({ error: { code, request_id: requestId } }, { status })
 }
 
+/** 路由之前就回應的拒絕（限流、忙碌、登入失效）：契約沒有逐一記在每個端點上，所以不宣告為 JSON，略過對照 */
+export function gatewayError(status: number, code: string) {
+  return new HttpResponse(JSON.stringify({ error: { code, request_id: 'req-test-1' } }), { status })
+}
+
 export function pageOf<T>(items: T[], nextCursor: string | null = null, extra: object = {}) {
   return HttpResponse.json({ items, next_cursor: nextCursor, ...extra })
 }

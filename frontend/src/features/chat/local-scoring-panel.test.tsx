@@ -113,14 +113,3 @@ it('shows available P/D but leaves unobserved H/F blank with an explanation', as
   expect(screen.getAllByText('—')).toHaveLength(2)
   expect(screen.getAllByTestId('score-point')).toHaveLength(2)
 })
-it('shows Phase A goals and conflicts only in the opted-in developer panel', async () => {
-  vi.stubEnv('DEV', true)
-  window.history.replaceState({}, '', '/?addcDebug=1')
-  vi.spyOn(api, 'get').mockResolvedValue({
-    prompt_version: 'phase-a', strategy: { q_enabled: false, conflicts: ['NO_VALID_TARGET_BELOW_GLOBAL_THRESHOLD'], analysis: { decision: { strategy: 'TRANSITION' } } }, score_series: [],
-    snapshot: { candidate: 'EXPLORING', scores: { p: 0, d: 0, h: 0, f: 0.12 }, parameters: { stagnation_threshold: 0.8, ready_threshold: 0.7 } },
-  })
-  render(<LocalScoringLayout conversationId="test">Conversation</LocalScoringLayout>)
-  expect(await screen.findByText('探索策略（Phase A；Q 未啟用）')).toBeInTheDocument()
-  expect(screen.getByText(/NO_VALID_TARGET_BELOW_GLOBAL_THRESHOLD/)).toBeInTheDocument()
-})

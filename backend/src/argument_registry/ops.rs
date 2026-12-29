@@ -36,10 +36,7 @@ impl Registry {
         turn: &TurnEvidence<'_>,
     ) -> Result<(), &'static str> {
         // Conservative punctuation check: a rejected shadow batch cannot erase visible questions.
-        if self.strategy.is_none()
-            && b.next_question.is_none()
-            && turn.reply_text.contains(['?', '？', '¿'])
-        {
+        if b.next_question.is_none() && turn.reply_text.contains(['?', '？', '¿']) {
             return Err("missing_question_binding");
         }
         if b.schema_version != SCHEMA_VERSION
@@ -56,40 +53,6 @@ impl Registry {
             } else {
                 "context_incomplete_or_unrelated"
             });
-        }
-        if self.strategy.is_some()
-            && let Some(analysis) = &b.strategy
-        {
-            use crate::exploration_strategy::{ContradictionKind, InputClass};
-            if analysis.input_class == InputClass::AiRepetition
-                && (!b.events.is_empty()
-                    || !b.branch_operations.is_empty()
-                    || !b.debt_operations.is_empty())
-            {
-                return Err("strategy_repetition_with_new_operations");
-            }
-            for c in &analysis.contradictions {
-                if matches!(
-                    c.kind,
-                    ContradictionKind::PossibleConflict | ContradictionKind::AiMisinterpretation
-                ) && let Some(prior) = self.events.iter().find(|e| e.id == c.prior_event)
-                    && b.branch_operations.iter().any(|op| {
-                        matches!(
-                            op,
-                            BranchOperation::Update {
-                                branch,
-                                proposition,
-                                ..
-                            } if *branch == prior.branch
-                                && self.branches.iter().any(|b| {
-                                    b.id == *branch && key(&b.proposition) != key(proposition)
-                                })
-                        )
-                    })
-                {
-                    return Err("strategy_unconfirmed_claim_overwrite");
-                }
-            }
         }
         Ok(())
     }
@@ -337,13 +300,6 @@ impl Registry {
                 {
                     return Err("unasked_question");
                 }
-                if self.strategy.is_some()
-                    && previous
-                        .and_then(|q| q.branch.as_ref())
-                        .is_some_and(|branch| branch != &bid)
-                {
-                    return Err("question_branch_mismatch");
-                }
             } else if event.previous_question_id.is_some()
                 && event.previous_question_id.as_deref() != previous.map(|p| p.id.as_str())
             {
@@ -545,17 +501,6 @@ impl Registry {
         refs: &BTreeMap<String, String>,
     ) -> Option<String> {
         if !self.parameters.settle_answered || b.engagement != Engagement::Answer {
-            return None;
-        }
-        if !b.strategy.as_ref().is_none_or(|a| {
-            use crate::exploration_strategy::InputClass;
-            matches!(
-                a.input_class,
-                InputClass::NewInformation
-                    | InputClass::StableAfterExploration
-                    | InputClass::LocalComplete
-            )
-        }) {
             return None;
         }
         let target = previous.and_then(|q| q.debt.as_deref())?;

@@ -4,6 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/vedute/button'
 import { Skeleton } from '@/components/vedute/skeleton'
 import { ErrorBlock } from '@/components/page'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { RadarResult } from '@/features/chat/radar-chart'
 import { useRadar } from '@/features/chat/use-radar'
 import { errorText, useT } from '@/i18n'
@@ -87,7 +88,14 @@ export function RadarPanel({ conversationId, pollMs, maxPollMs, detailsRef }: Pr
 
   return (
     <section aria-labelledby={titleId} className="min-w-0 space-y-3 border border-ink-faint bg-surface p-4">
-      <h2 id={titleId} className="type-h2 text-ink">{t('chat.radar.title')}</h2>
+      <div className="flex items-center gap-2">
+        <h2 id={titleId} className="type-h2 text-ink">{t('chat.radar.title')}</h2>
+        {radar?.status === 'ready' ? (
+          <InfoHint label={t('common.hint.about', { topic: t('chat.radar.title') })}>
+            {t(radar.scale === 'stance' ? 'chat.stance.note' : 'chat.radar.note')}
+          </InfoHint>
+        ) : null}
+      </div>
       <div aria-live="polite" className="space-y-3">
         {body}
       </div>

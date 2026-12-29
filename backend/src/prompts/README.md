@@ -8,6 +8,7 @@
 | `reply_shape.txt` | 說法與版面、摘要 |
 | `turn.txt` | 每回合的指示：結束、講過了、離題、聽不懂 |
 | `first_answer.txt` | 第一次回答的提醒 |
+| `concept.txt` | 學生講到概念庫裡的名稱時怎麼接（`EXPLORATION_CONCEPTS=true` 才用） |
 | `recording.txt` | 記帳規則（回覆時與背景重記共用） |
 | `repair.txt` | 背景重記的說明 |
 

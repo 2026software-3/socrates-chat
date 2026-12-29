@@ -129,14 +129,15 @@ describe('ErrorFingerprintsPage', () => {
     )
   })
 
-  it('shows an empty state, and states that message text is never stored', async () => {
+  it('shows an empty state, and the note says only counts and locations are kept', async () => {
     mockMe(makeMe({ admin: true }))
     mockFingerprints((period) => body(period as '24h', []))
 
     renderApp(<ErrorFingerprintsPage />, { route: '/admin/diagnostics/fingerprints' })
 
     expect(await screen.findByText('這段期間沒有 WARN 或 ERROR 事件。')).toBeInTheDocument()
-    expect(screen.getByText(/不保存日誌訊息文字/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '錯誤指紋說明' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/只記次數與位置/)
   })
 
   it('shows the request ID on failure and recovers on retry', async () => {

@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 struct Row {
     revision: i64,
     student_message_id: Uuid,
-    ai_message_id: Uuid,
     student: String,
     reply: String,
     heard: bool,
@@ -25,7 +24,7 @@ struct Row {
 }
 
 /// Rows saved by an earlier version were validated without `normalize`.
-const ROWS: &str = "SELECT e.revision,e.student_message_id,e.ai_message_id,m.content student,a.content reply,
+const ROWS: &str = "SELECT e.revision,e.student_message_id,m.content student,a.content reply,
         coalesce((e.debug->>'previous_question_heard')::boolean,true) heard, e.accepted,e.reason,e.batch,
         j.original_batch,j.initial_reason,j.base_revision,
         coalesce((e.debug->>'async_repair')::boolean,false) historical,
@@ -119,7 +118,6 @@ fn run_mapped(
             reason.to_string()
         }
     };
-    next.record_delivered_reply(row.ai_message_id, c.student_id, &row.reply, ok);
     (next, ok, reason)
 }
 
@@ -149,7 +147,7 @@ async fn historical_read_only() {
     .expect("Missing R3 job. Set R31_JOB to an existing repair id.");
     let rows: Vec<Row> = sqlx::query_as(ROWS)
         .bind(id)
-        .bind(super::super::local_rule_version(&saved))
+        .bind(super::super::LOCAL_RULE_VERSION)
         .bind(normalize::LEDGER_VERSION)
         .fetch_all(&mut *tx)
         .await
@@ -549,7 +547,7 @@ async fn before_after_read_only() {
     for (id, Json(saved), version) in &conversations {
         let mut rows: Vec<Row> = sqlx::query_as(ROWS)
             .bind(id)
-            .bind(super::super::local_rule_version(saved))
+            .bind(super::super::LOCAL_RULE_VERSION)
             .bind(normalize::LEDGER_VERSION)
             .fetch_all(&mut *tx)
             .await
@@ -584,18 +582,18 @@ async fn hints_read_only() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let conversations: Vec<(Uuid, Json<Registry>)> = sqlx::query_as(
-        "SELECT conversation_id,state FROM exploration_states
+    let conversations: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT conversation_id FROM exploration_states
          WHERE repair_enabled AND prompt_version=$1 ORDER BY conversation_id",
     )
     .bind(LOCAL_PROMPT_VERSION)
     .fetch_all(&mut *tx)
     .await
     .unwrap();
-    for (id, Json(saved)) in &conversations {
+    for id in &conversations {
         let rows: Vec<Row> = sqlx::query_as(ROWS)
             .bind(id)
-            .bind(super::super::local_rule_version(saved))
+            .bind(super::super::LOCAL_RULE_VERSION)
             .bind(normalize::LEDGER_VERSION)
             .fetch_all(&mut *tx)
             .await
@@ -704,7 +702,6 @@ fn synthetic_dialogue_before_and_after() {
             |(revision, (student, reply, batch, accepted, reason))| Row {
                 revision,
                 student_message_id: Uuid::new_v4(),
-                ai_message_id: Uuid::new_v4(),
                 student: student.into(),
                 reply: reply.into(),
                 heard: true,

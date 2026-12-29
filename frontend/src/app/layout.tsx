@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { useLocation } from 'react-router'
 import { toast } from 'sonner'
 import { useAuth } from '@/auth/auth-context'
+import { useSignOut } from '@/auth/use-sign-out'
 import type { NavItem } from '@/app/feature'
 import { useOnboarding } from '@/app/onboarding'
 import {
@@ -24,6 +25,7 @@ import {
   type ConversationWorkspaceMode,
   type ShellHeaderContextValue,
 } from '@/components/vedute/shell'
+import { arrive } from '@/components/vedute/entry/passage'
 import { sites } from '@/components/vedute/entry/plan'
 import { WorkspaceContext } from '@/components/page'
 import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
@@ -41,13 +43,14 @@ import { useFetch } from '@/lib/use-fetch'
 export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: ReactNode }) {
   const { lang, setLang, t } = useI18n()
   const auth = useAuth()
-  const { pathname, hash } = useLocation()
+  const signOut = useSignOut()
+  const { pathname, hash, state } = useLocation()
 
   const role = resolveShellRole(pathname, me.roles)
   const areas = AREAS_BY_ROLE[role]
   const currentArea = resolveCurrentArea(role, pathname, hash)
   const subTabs = resolveAreaSubTabs(currentArea, pathname)
-  const focusConfig = resolveFocusConfig(pathname, role)
+  const focusConfig = resolveFocusConfig(pathname, role, hash)
 
   const onboarding = useOnboarding(me, role === 'student')
 
@@ -86,6 +89,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
 
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const sheetTriggerRef = useRef<HTMLElement | null>(null)
+  const mainRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => arrive(mainRef.current), []) // 剛從入口登入時才有動作
 
   const balance = useFetch<{ balance: number }>(
     role === 'student' && focusConfig === null ? '/api/points' : null,
@@ -169,6 +174,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
           <div className={activeConversation ? 'flex h-dvh flex-col bg-surface' : 'flex min-h-svh flex-col bg-surface'}>
             <BackHeader
               backTo={focusConfig.backTo}
+              backState={isConversation ? state : undefined}
               backLabel={t(focusConfig.backLabelKey)}
               title={focusTitle ?? t(focusConfig.titleKey)}
               numeral={focusConfig.numeral}
@@ -222,7 +228,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             menuButtonRef={menuButtonRef}
             onSelectLanguage={(next) => void handleSelectLanguage(next)}
             languageDisabled={savingLang}
-            onLogout={() => void auth.logout()}
+            onLogout={() => void signOut()}
           />
 
           <div className="flex min-h-0 flex-1">
@@ -247,7 +253,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             />
 
             <div className="vedute-work-main flex min-w-0 flex-1 flex-col bg-surface">
-              <main className="flex min-w-0 flex-1 flex-col">
+              <main ref={mainRef} tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
                 <AiJobsIndicator />
                 <div ref={setHeaderSlot} data-vedute-header-slot="" className="empty:hidden" />
                 {pageHeaderCount === 0 && currentArea && (

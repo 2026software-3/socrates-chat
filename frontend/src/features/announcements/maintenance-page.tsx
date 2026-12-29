@@ -15,7 +15,7 @@ export function MaintenancePage() {
   const auth = useAuth()
   const data = useAnnouncements()
 
-  usePolling(auth.refresh, RECHECK_MS)
+  usePolling(async (signal) => { await auth.refresh(signal) }, RECHECK_MS)
 
   return (
     <AuthFrame>

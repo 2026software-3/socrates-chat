@@ -35,6 +35,22 @@ import { Companion } from '@/components/vedute/companion/companion'
 | 帽子 `hat` | 2 | `mortarboard` | 學士帽 | Graduation cap | Birrete |
 | 帽子 `hat` | 3 | `straw_hat` | 草帽 | Straw hat | Sombrero de paja |
 
+## 主題部件清單
+
+規則見 [S-07.1 第 3.1 節](../../../../../docs/specs/S-07.1-character-parts.md#31-主題系列2026-12-23-需求方決定擴充)。同類排序從 11 開始，排在首批之後。
+
+| 主題 | 類別 | 排序 | 識別碼 | zh-TW | en | es |
+| --- | --- | --- | --- | --- | --- | --- |
+| 農曆新年（[#1276](https://github.com/2026software-3/socrates-chat/issues/1276)） | 衣服 `clothes` | 11 | `lunar_gown` | 長褂 | Lunar New Year gown | Túnica de Año Nuevo lunar |
+| 農曆新年 | 鞋子 `shoes` | 11 | `embroidered_shoes` | 繡花布鞋 | Embroidered cloth shoes | Zapatos de tela bordados |
+| 農曆新年 | 帽子 `hat` | 11 | `fortune_hat` | 招財帽 | Fortune hat | Gorro de la fortuna |
+| 畫家（[#1277](https://github.com/2026software-3/socrates-chat/issues/1277)） | 衣服 `clothes` | 12 | `painter_smock` | 畫家罩衫 | Painter's smock | Blusón de pintor |
+| 畫家 | 配件 `accessory` | 11 | `ear_brush` | 耳後畫筆 | Paintbrush behind the ear | Pincel tras la oreja |
+| 畫家 | 帽子 `hat` | 12 | `beret` | 貝雷帽 | Beret | Boina |
+| 聖誕節（[#1279](https://github.com/2026software-3/socrates-chat/issues/1279)） | 衣服 `clothes` | 22 | `santa_suit` | 聖誕裝 | Santa suit | Traje de Papá Noel |
+| 聖誕節 | 鞋子 `shoes` | 22 | `santa_boots` | 聖誕靴 | Santa boots | Botas de Papá Noel |
+| 聖誕節 | 帽子 `hat` | 21 | `santa_hat` | 聖誕帽 | Santa hat | Gorro de Papá Noel |
+
 縮圖是 `src/assets/companion-parts/<識別碼>.webp`，頁面用 `part-images.ts` 的 `partImage(id)` 取得。
 
 ## 新增一個部件
@@ -42,7 +58,7 @@ import { Companion } from '@/components/vedute/companion/companion'
 以橄欖枝頭冠（`hats.ts` 的 `oliveWreath`）為例：
 
 1. 在 `parts-index.ts` 的 `partIds` 加上識別碼，與後端 `store_parts.id` 相同，之後不可改名。
-2. 在對應的檔案（`clothes.ts`、`shoes.ts`、`accessories.ts`、`hats.ts`）寫一個函式，用 `shapes.ts` 的形狀組出部件：`oval`（橢球）、`ring`（圓環）、`cord`（等粗的線）、`stroke`（兩端漸細的線）、`turned`（繞 Y 軸旋轉成形，例如靴筒與帽冠），其他形狀用 `mesh` 包住 Three.js 的 geometry。
+2. 在對應的檔案（`clothes.ts`、`shoes.ts`、`accessories.ts`、`hats.ts`）寫一個函式，用 `shapes.ts` 的形狀組出部件：`oval`（橢球）、`ring`（圓環）、`cord`（等粗的線）、`stroke`（兩端漸細的線）、`turned`（繞 Y 軸旋轉成形，例如靴筒與帽冠）、`blossom`（梅花）、`furBand`／`furStrip`／`pompom`（毛邊與毛球）、`sock`（沿著路徑彎折的布套，例如垂下的帽尖），其他形狀用 `mesh` 包住 Three.js 的 geometry。
 3. 每個形狀都要指定 `pigments.ts` 裡的顏料。銅版線條、外框與淡彩由顏料決定，不用另外設定材質；沒有合用的才新增，色碼寫在 `src/styles/tokens.css` 的 `--companion-*`。
 4. 在 `parts.ts` 登記這個函式。漏掉時 `npm run typecheck` 會失敗。
 5. 執行 `npm run dev`，打開 `/__design/companion`，換上部件並轉一圈，搭配其他部件檢查有沒有穿模。
@@ -80,6 +96,7 @@ Y 軸朝上，臉朝 +Z，鞋底在 y = 0.2。
 
 | 檔案 | 內容 |
 | --- | --- |
+| `paint-splash.ts` | 畫家罩衫上的顏料漬 |
 | `figure.ts` | 身體、臉、頭髮與鬍子 |
 | `engraving.ts` | 銅版淡彩的 shader；`print` 把一個部件依顏料合併成少數網格 |
 | `model.ts` | 換裝與釋放資源，不需要畫布 |

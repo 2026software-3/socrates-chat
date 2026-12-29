@@ -264,6 +264,25 @@ test.describe('the whole tree', () => {
     await expectScreenshot(page, 'whole-supports.png')
   })
 
+  test('one click opens a thought that is mostly behind the open quote', async ({ page }) => {
+    await page.goto('/conversations/dialogue-shift/argument-tree')
+    await card(page, '主動改變方向，責任就在我身上').click()
+    const behind = card(page, '從拉桿改為不拉桿')
+    // 只露出上緣 16px
+    await behind.evaluate((element) => {
+      const quote = element.closest('[data-tree]')!.querySelector('section')!
+      window.scrollBy(0, element.getBoundingClientRect().top - quote.getBoundingClientRect().top + 16)
+    })
+    const box = (await behind.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + 8)
+    await page.mouse.down()
+    // 按下到放開之間留幾格畫面，和真的點擊一樣
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await page.mouse.up()
+    await expect(behind).toHaveAttribute('aria-expanded', 'true')
+    await expectClear(page)
+  })
+
   test('keeps the chosen thought clear of its quote when the window gets wide again', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 620 })
     await page.goto('/conversations/dialogue-shift/argument-tree')
@@ -327,6 +346,9 @@ test('every thought can be reached and its quote opened with the keyboard', asyn
     await page.keyboard.press('Enter')
     await expect(page.locator('details').nth(i).locator('blockquote')).toBeVisible()
     expect((await cards.nth(i).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    // 原句後面是回到對話的連結，再下去才是下一個想法
+    await page.keyboard.press('Tab')
+    await expect(page.locator('details').nth(i).getByRole('link')).toBeFocused()
     await page.keyboard.press('Tab')
   }
   await expect(page.getByText('你在第 2 回合說').first()).toBeVisible()
@@ -390,4 +412,65 @@ test('a conversation without student messages shows an empty state', async ({ pa
   await expectScreenshot(page, 'empty.png')
   await page.getByRole('link', { name: '回到我的對話' }).click()
   await expect(page).toHaveURL(/\/conversations$/)
+})
+
+test('a quote leads to its round in the conversation, and back to the same thought', async ({ page }) => {
+  test.slow() // 來回換頁四次
+  await page.goto('/conversations/dialogue-shift/argument-tree')
+  const thought = card(page, '主動改變方向，責任就在我身上')
+  await thought.click()
+  await page.getByRole('link', { name: '回到第 2 回合的對話' }).click()
+  await expect(page).toHaveURL(/\/conversations\/dialogue-shift#round-2$/)
+  const mark = page.getByText('第 2 回合・原句在這裡')
+  await expect(mark).toBeFocused()
+  await expect(mark).toBeInViewport()
+  await expect(page.locator('[data-round] [data-role]')).toHaveCount(2)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'round.png', { fullPage: false })
+  await page.getByRole('link', { name: '返回邏輯樹' }).click()
+  await expect(thought).toBeFocused()
+  await expect(thought).toBeInViewport({ ratio: 1 })
+  await expect(page.getByText('如果是我拉的，那個人就是因為我才受傷。')).toBeInViewport()
+  await page.getByRole('link', { name: '回到第 2 回合的對話' }).click()
+  await expect(mark).toBeFocused()
+  await page.goBack()
+  await expect(thought).toBeFocused()
+  await expect(thought).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('a round far down a long conversation is brought into view', async ({ page }) => {
+  await page.goto('/conversations/dialogue-tree-long/argument-tree')
+  await showList(page)
+  const thought = page.locator('details > summary').filter({ hasText: '後來才說的理由' })
+  await thought.click()
+  await page.locator('details[open]').getByRole('link', { name: '回到第 14 回合的對話' }).click()
+  const mark = page.getByText('第 14 回合・原句在這裡')
+  await expect(mark).toBeFocused()
+  await expect(mark).toBeInViewport({ ratio: 1 })
+  await page.goBack()
+  await expect(thought).toBeFocused()
+  await expect(thought).toBeInViewport({ ratio: 1 })
+})
+
+test('a change of mind points from the first claim to the current one, with its summary, quote and round', async ({ page }) => {
+  await page.goto('/conversations/dialogue-tree-trolley/argument-tree')
+  const turn = page.locator('button[data-card="turn"]')
+  await expect(turn).toContainText('從起初的主張轉到目前的主張')
+  await expect(turn).toContainText('重新衡量減少死亡與避免額外致命風險後，改為不拉桿')
+  // 箭頭從起初的主張上緣，畫到目前的主張下緣
+  await expect.poll(() => page.locator('svg [data-turn]').evaluate((arrow) => {
+    const drawn = arrow.getBoundingClientRect()
+    const box = (key: string) => document.querySelector(`button[data-card="${key}"]`)!.getBoundingClientRect()
+    return Math.max(Math.abs(drawn.top - box('current').bottom), Math.abs(drawn.bottom - box('original').top))
+  })).toBeLessThan(4)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'turn.png')
+  await turn.click()
+  await expect(turn).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('blockquote')).toContainText('我改變立場了')
+  await expect(page.getByRole('link', { name: '回到第 4 回合的對話' })).toBeVisible()
+  // 清單裡兩棵樹分開列，各自的想法留在自己的主張底下
+  await showList(page)
+  await expect(page.getByRole('region', { name: '目前的主張' }).locator('summary')).toHaveCount(3)
+  await expect(page.getByRole('region', { name: '起初的主張' }).locator('summary')).toHaveCount(6)
 })

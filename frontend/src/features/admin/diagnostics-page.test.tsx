@@ -76,7 +76,8 @@ describe('DiagnosticsPage', () => {
       expect(within(rows[2]!).getByText(text)).toBeInTheDocument()
     }
     expect(last(queries)!.get('limit')).toBe('50')
-    expect(screen.getByText(/用 request ID 到伺服器的容器日誌查詢/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '診斷紀錄說明' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/用 request ID 到伺服器的容器日誌查詢/)
   })
 
   it('names radar scoring failures instead of showing the raw function code', async () => {

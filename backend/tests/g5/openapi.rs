@@ -100,7 +100,14 @@ async fn paginated_lists_document_limit_cursor_and_page_schema(pool: PgPool) {
         (
             "/api/activities",
             "ActivityPage",
-            vec!["limit", "cursor", "classroom_id", "archived", "status"],
+            vec![
+                "limit",
+                "cursor",
+                "classroom_id",
+                "archived",
+                "status",
+                "closes_before",
+            ],
         ),
     ] {
         let op = &doc["paths"][path]["get"];

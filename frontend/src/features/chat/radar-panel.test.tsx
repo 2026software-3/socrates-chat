@@ -42,6 +42,26 @@ describe('RadarPanel: calculation status', () => {
     expect(calls.count).toBe(settled)
   })
 
+  it.each([
+    ['zh-TW', '單場雷達圖說明', '不代表固定的人格，也不是心理診斷'],
+    ['en', /^About /, 'not a psychological diagnosis'],
+    ['es', /^Información sobre /, 'ni un diagnóstico psicológico'],
+  ] as const)('explains what the chart is not behind the info icon (%s)', async (lang, name, note) => {
+    mockRadar(makeRadar())
+    renderPanel({ lang })
+    const hint = await screen.findByRole('button', { name })
+    expect(screen.queryByText(new RegExp(note))).toBeNull()
+    await userEvent.click(hint)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(note)
+  })
+
+  it('explains the stance scale for a stance chart', async () => {
+    mockRadar(Object.assign(makeRadar(), { scale: 'stance', scores: { d1: -2, d2: -1, d3: 0, d4: 1, d5: 2, d6: 0 } }))
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: '單場雷達圖說明' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('0 是無感／不在乎')
+  })
+
   it('is a named region', async () => {
     mockRadar(makeRadar())
     renderPanel()
