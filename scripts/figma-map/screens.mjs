@@ -610,6 +610,7 @@ export const overlaySectionIssue = 672
 /** 現有路由中沒有 Figma 畫面的（實作時沿用 Vedute 元件與殼層，不另畫）。 */
 export const routesWithoutFigma = [
   ['/practice/:topicId', 'features/student/topic-detail-page.tsx', '個人練習題目詳情，沿用題目詳情元件，沒有專屬畫稿'],
+  ['/privacy', 'features/privacy/privacy-page.tsx', '紀錄與隱私說明頁（S-02.7、#1014，未登入也能看，尚無 Figma 畫面）'],
   ['/complaint', 'features/complaints/complaint-page.tsx', '客訴（S-17）'],
   ['/admin/admins', 'features/admin/admins-page.tsx', '管理者管理（S-08.2）'],
   ['/admin/complaints', 'features/complaints/admin-complaints-page.tsx', '管理者客訴列表'],
