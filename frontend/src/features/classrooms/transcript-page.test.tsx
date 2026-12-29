@@ -81,6 +81,19 @@ describe('TranscriptPage', () => {
     }
   })
 
+  it('says why it is read-only and what the summary is from icons beside the titles', async () => {
+    setup()
+    const lock = within(await screen.findByRole('heading', { level: 1 })).getByRole('button', { name: '唯讀' })
+    expect(screen.queryByText(/教師不能修改或回覆/)).toBeNull()
+    await userEvent.click(lock)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('教師不能修改或回覆')
+    await userEvent.keyboard('{Escape}')
+    await screen.findByText('我傾向拉桿')
+    expect(screen.queryByText(/不是成績或正誤評判/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '對話摘要說明' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('不是成績或正誤評判')
+  })
+
   it('is read-only: no message box or mutation controls', async () => {
     setup()
     await screen.findByRole('heading', { name: /電車難題/ })
@@ -233,7 +246,7 @@ describe('Vedute transcript states', () => {
     expect(await screen.findByText('回合：0')).toBeVisible()
     await screen.findByRole('heading', { name: /電車難題/ })
     const page = within(screen.getByRole('main'))
-    expect(page.getByText(/唯讀/u)).toBeVisible()
+    expect(page.getByRole('button', { name: '唯讀' })).toBeVisible()
     expect(page.queryAllByRole('listitem')).toHaveLength(0)
     expect(screen.getByRole('link', { name: '王小明' })).toHaveAttribute('href', '/teacher/classrooms/room-1/students/s1')
     expect(page.queryByText(/(?:沒有|尚無).*(?:訊息|對話內容)/u)).toBeVisible()

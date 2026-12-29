@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::{
     dialogue_scoring::{Progress, Scores},
     exploration_events::*,
-    exploration_strategy::{Analysis, InputClass, Strategy},
 };
 
 use super::{
@@ -18,15 +17,12 @@ pub(super) struct TopicState {
 
 pub(super) struct TransitionContext<'a> {
     pub batch: &'a Batch,
-    pub previous_ready: bool,
     pub was_wrapping: bool,
     pub current: Option<&'a str>,
     pub progress: Progress,
-    pub progress_mismatch: bool,
     pub progress_observed: bool,
     pub changed_direction: bool,
     pub new_critical: bool,
-    pub strategy_analysis: Option<&'a Result<Analysis, &'static str>>,
 }
 
 pub(super) struct ScoreUpdateContext<'a> {
@@ -182,27 +178,7 @@ impl Registry {
             .exit_threshold
             .unwrap_or(self.parameters.ready_threshold);
         let mut reason = "exploring";
-        // A completed line can consume an existing ready state without treating
-        // its acknowledgement as new stagnation evidence. Reevaluate the ledger
-        // after this turn; missing/invalid strategy and refusals never authorize it.
-        let finish_pending = self.local_autonomy
-            && ctx.previous_ready
-            && ready
-            && !ctx.progress_mismatch
-            && matches!(b.engagement, Engagement::Answer | Engagement::Continue)
-            && b.next_question.is_none()
-            && b.current_topic_status == TopicStatus::Clarified
-            && ctx.strategy_analysis.is_some_and(|a| {
-                a.as_ref().is_ok_and(|a| {
-                    a.input_class == InputClass::LocalComplete
-                        && a.local_converged
-                        && a.decision.strategy == Some(Strategy::Conclude)
-                })
-            });
-        if finish_pending {
-            self.candidate = Candidate::WrappingUp;
-            reason = "MODEL_THRESHOLD_TOPIC_FINISHED";
-        } else if !ctx.progress_observed {
+        if !ctx.progress_observed {
             if self.candidate == Candidate::WrappingUp {
                 self.candidate = Candidate::ConvergeReady;
             }
@@ -318,38 +294,15 @@ impl Registry {
         branch_ops: &BranchOpsOutcome,
         previously_ready: bool,
         reason: &mut &'static str,
-    ) -> Result<Option<&'static str>, &'static str> {
-        let question_binding =
-            self.resolve_next_question(b, turn, &branch_ops.refs, previously_ready, reason);
-        // 這一題問的是哪條線：綁定失敗（例如問句和記錄的下一題對不上）時仍看模型記錄的分支，不中斷計數。
+    ) -> Result<(), &'static str> {
+        let question =
+            self.resolve_next_question(b, turn, &branch_ops.refs, previously_ready, reason)?;
         // 開新面向的題目（opens_topic）不算在原本那條線上：學生回答後才會成為新線（這回合剛開的新線除外）
         let new_line = |branch: &String| branch_ops.refs.values().any(|new| new == branch);
-        let line = match &question_binding {
-            Ok(question) => question
-                .as_ref()
-                .and_then(|q| q.branch.clone().filter(|b| !q.opens_topic || new_line(b))),
-            Err(_) => b.next_question.as_ref().and_then(|q| {
-                q.branch
-                    .as_ref()
-                    .and_then(|reference| self.branch(reference, &branch_ops.refs).ok())
-                    .filter(|b| !q.opens_topic || new_line(b))
-            }),
-        };
-        let mut question_error = None;
-        match question_binding {
-            Ok(question) => self.pending_question = question,
-            Err(error) if self.strategy.is_some() => {
-                question_error = Some(error);
-                self.bind_unclassified_question(turn.student_id, turn.reply_text);
-                // A visible question still needs an answer before ending, but
-                // its failed binding cannot undo this turn's mathematical input.
-                if self.candidate == Candidate::WrappingUp {
-                    self.candidate = Candidate::ConvergeReady;
-                    *reason = "MODEL_THRESHOLD_FINISH_CURRENT_TOPIC";
-                }
-            }
-            Err(error) => return Err(error),
-        }
+        let line = question
+            .as_ref()
+            .and_then(|q| q.branch.clone().filter(|b| !q.opens_topic || new_line(b)));
+        self.pending_question = question;
         if let Some(limit) = self.parameters.drill_limit {
             // 改寫立場後，那條線重新開始計數：之前問過的題不再算作繞圈（被新立場取代的線也一樣）
             for past in &mut self.recent_lines {
@@ -363,7 +316,7 @@ impl Registry {
             let excess = self.recent_lines.len().saturating_sub(limit as usize + 1);
             self.recent_lines.drain(..excess);
         }
-        Ok(question_error)
+        Ok(())
     }
 
     fn resolve_next_question(
@@ -375,9 +328,6 @@ impl Registry {
         reason: &mut &'static str,
     ) -> Result<Option<PendingQuestion>, &'static str> {
         let Some(q) = &b.next_question else {
-            if self.strategy.is_some() && turn.reply_text.contains(['?', '？', '¿']) {
-                return Err("untracked_visible_question");
-            }
             return Ok(None);
         };
         if !bounded(&q.text) || !turn.reply_text.contains(&q.text) {
@@ -434,104 +384,5 @@ impl Registry {
             debt: target_debt,
             pending_label: q.pending_label.clone(),
         }))
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "整合單回合策略狀態的各個驗證結果"
-    )]
-    pub(super) fn reconcile_strategy(
-        &mut self,
-        b: &Batch,
-        reply_text: &str,
-        strategy_analysis: Option<Result<Analysis, &'static str>>,
-        repeated_completed_goal: bool,
-        previously_ready: bool,
-        ready: bool,
-        progress_observed: bool,
-        question_error: Option<&'static str>,
-        reason_codes: &mut Vec<String>,
-    ) {
-        let Some(state) = &mut self.strategy else {
-            return;
-        };
-        state.conflicts.clear();
-        state.normalizations.clear();
-        match strategy_analysis {
-            Some(Ok(analysis)) => {
-                if repeated_completed_goal {
-                    state.conflicts.push("REPEATED_COMPLETED_OBJECTIVE".into());
-                }
-                if let Some(target) = analysis.selected_target() {
-                    if self.pending_question.is_none() {
-                        state
-                            .conflicts
-                            .push("SELECTED_TARGET_WITHOUT_QUESTION".into());
-                    } else if target.axis_id.is_some()
-                        && self
-                            .pending_question
-                            .as_ref()
-                            .and_then(|q| q.branch.as_ref())
-                            != target.axis_id.as_ref()
-                    {
-                        state
-                            .conflicts
-                            .push("QUESTION_AXIS_DIFFERS_FROM_SELECTED_TARGET".into());
-                    }
-                }
-                if b.strategy.as_ref().is_some_and(|raw| {
-                    raw.candidates.iter().any(|t| {
-                        analysis.candidates.iter().any(|a| {
-                            a.target_id == t.target_id
-                                && (a.debt_weight - t.debt_weight).abs() > 1e-9
-                        })
-                    })
-                }) {
-                    state
-                        .normalizations
-                        .push("DEBT_WEIGHT_FROM_VERIFIED_LEDGER".into());
-                }
-                if analysis.input_class == InputClass::AiRepetition {
-                    reason_codes.push("AI_CAUSED_STAGNATION".into());
-                }
-                if analysis.candidates.is_empty() && !ready {
-                    state
-                        .conflicts
-                        .push("NO_VALID_TARGET_BELOW_GLOBAL_THRESHOLD".into());
-                }
-                if analysis.decision.strategy == Some(Strategy::Conclude)
-                    && self.candidate != Candidate::WrappingUp
-                {
-                    state
-                        .conflicts
-                        .push("CONCLUDE_NOT_AUTHORIZED_BY_FRESH_STATE".into());
-                }
-                if previously_ready
-                    && ready
-                    && analysis.decision.strategy == Some(Strategy::Transition)
-                {
-                    state.conflicts.push("PENDING_CLOSURE_NEW_TARGET".into());
-                }
-                state.analysis = Some(analysis);
-                state.validation_error = None;
-            }
-            Some(Err(error)) => {
-                state.analysis = None;
-                state.validation_error = Some(error.into());
-                state.conflicts.push("STRATEGY_ANALYSIS_UNAVAILABLE".into());
-            }
-            None => {}
-        }
-        state.last_reply = reply_text.chars().take(1500).collect();
-        if let Some(error) = question_error {
-            state.validation_error = Some(error.into());
-            state
-                .conflicts
-                .push("DELIVERED_QUESTION_UNCLASSIFIED".into());
-        }
-        state.q_enabled = false;
-        state.global_thresholds_met = ready;
-        state.global_observed = progress_observed;
-        state.closure_pending = self.candidate == Candidate::ConvergeReady;
     }
 }

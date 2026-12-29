@@ -698,16 +698,25 @@ describe('ConversationPage: F-41.15 reply presentation', () => {
     await waitFor(() => expect(reply()).toHaveTextContent('正在想下一個問題'))
   })
 
-  it('keeps the input disabled while the reply streams and enables it after completion', async () => {
-    const { emit, reply } = await startReply()
+  it('lets the student type the next message while the reply streams, but not send it', async () => {
+    const { emit, log, reply } = await startReply()
     const input = screen.getByRole('textbox', { name: '訊息輸入' })
-    const disabledBeforeDelta = input.matches(':disabled')
+    await waitFor(() => expect(reply()).toHaveTextContent('正在想下一個問題'))
+    expect(input).toBeEnabled()
+    await userEvent.type(input, '下一個想法')
     await emit(delta(first))
     await waitFor(() => expect(reply()).toHaveTextContent(first))
-    expect(input).toBeDisabled()
-    expect(disabledBeforeDelta).toBe(true)
+    // Enter 不送出、不換行；Esc 不會中斷蘇格拉底的回覆
+    await userEvent.type(input, '{Enter}{Escape}')
+    expect(input).toHaveValue('下一個想法')
+    expect(screen.getByRole('button', { name: '送出' })).toBeDisabled()
+    await userEvent.type(input, '{Shift>}{Enter}{/Shift}第二行')
+    await emit(delta('？為什麼'))
     await emit(doneFrame(), { final: true })
-    await waitFor(() => expect(input).toBeEnabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: '送出' })).toBeEnabled())
+    expect(reply()).toHaveTextContent('你怎麼判斷？為什麼')
+    expect(input).toHaveValue('下一個想法\n第二行')
+    expect(log.querySelectorAll('[data-role="student"]')).toHaveLength(1)
   })
 
   it('updates the same busy AI message from thinking through successive deltas', async () => {
@@ -1159,7 +1168,7 @@ describe('ConversationPage: ending', () => {
     expect(screen.queryByRole('button', { name: '送出' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '結束討論' })).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: /已完成討論/ })).not.toBeInTheDocument()
-    expect(screen.getByText('這份總結由 AI 產生，你無法編輯。')).toBeInTheDocument()
+    expect(screen.getByText('這份總結由 AI 產生，不是成績或正誤評判。')).toBeInTheDocument()
   })
 
   it('loads one summary and one set of results in reading order, leaving the tree lazy', async () => {

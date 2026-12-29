@@ -1,4 +1,4 @@
-//! R3.16. Deterministic normalisation of one metadata batch, run before validation.
+//! R3.20. Deterministic normalisation of one metadata batch, run before validation.
 //!
 //! Only facts Rust can check are used: the student's exact text, the delivered reply and
 //! the ledger before this turn. Nothing here decides what the student meant. When more than
@@ -7,16 +7,16 @@
 //! `jobs.original_batch`; `debug.normalization` lists which rule touched which field.
 use super::patch::{fold_spans, folded};
 use crate::{
-    argument_registry::{Registry, key},
+    argument_registry::{Debt, Registry, bounded, key},
     dialogue_scoring::Progress,
-    exploration_events::{EventType, SCHEMA_VERSION},
+    exploration_events::{DebtType, EventType, SCHEMA_VERSION},
     exploration_references::LocalReferences,
     exploration_store::Context,
 };
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.16";
+pub(crate) const LEDGER_VERSION: &str = "R3.24";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
 const NEGATIONS: &str = "不沒没別别未無无非";
@@ -51,7 +51,10 @@ pub(crate) fn normalize(raw: &Value, c: &Context) -> Normalized {
     let merged = one_event_per_quote(&mut out);
     lines_repeating_an_event(&mut out);
     invalidated_events(&mut out, &ledger);
-    question_on_closed_debt(&mut out);
+    question_complained_about(&mut out, &ledger, &c.student_text);
+    let merged = message_without_a_view(&mut out, &c.student_text, &ledger) || merged;
+    let merged = resolved_without_an_answer(&mut out, &ledger) || merged;
+    question_on_closed_debt(&mut out, &ledger);
     source_events(&mut out, &ledger);
     let merged = restated_answer(&mut out, &ledger) || merged;
     if merged || out.value.get("progress_class").is_none() {
@@ -139,6 +142,26 @@ fn exact_evidence(out: &mut Normalized, c: &Context) {
             out.note("evidence_punctuation", format!("/events/{j}/evidence"));
         }
     }
+}
+
+/// The student said 「我不會說」, the quote is 「會說」 and the claim made from it says that they would.
+/// 「會不會說」 and a double negative such as 「不是不會說」 are no such case, and neither is a quote
+/// that also stands somewhere without the negation.
+pub(super) fn loses_negation(student: &str, quote: &str, claim: &str) -> bool {
+    const RIGHT_BEFORE: [char; 6] = ['不', '沒', '没', '未', '無', '无'];
+    let Some(first) = quote.chars().next() else {
+        return false;
+    };
+    if claim.chars().any(|c| NEGATIONS.contains(c)) || RIGHT_BEFORE.contains(&first) {
+        return false;
+    }
+    let mut found = student.match_indices(quote).peekable();
+    found.peek().is_some()
+        && found.all(|(at, _)| {
+            let mut before = student[..at].chars().rev();
+            before.next().is_some_and(|c| RIGHT_BEFORE.contains(&c))
+                && !before.take(3).any(|c| c == first || NEGATIONS.contains(c))
+        })
 }
 
 fn is_mark(c: char) -> bool {
@@ -424,10 +447,44 @@ pub(super) fn without_question(b: &Value) -> Option<Value> {
     Some(b)
 }
 
+/// Whether each event of the first recording is still there in the second one: on the same line,
+/// unless it is a new one, with a quote that covers it or is part of it.
+pub(super) fn keeps_events(first: &Value, second: &Value) -> bool {
+    let mut left: Vec<&Value> = list(second, "events").iter().collect();
+    list(first, "events").iter().all(|event| {
+        let quote = event["evidence"].as_str().unwrap_or_default();
+        let found = left.iter().position(|other| {
+            // Recorded lines are B1, B2…; a new line has a name of its own in each recording.
+            let recorded = [event, *other].iter().all(|e| {
+                let number = e["branch"].as_str().and_then(|b| b.strip_prefix('B'));
+                number.is_some_and(|n| n.parse::<u32>().is_ok())
+            });
+            let words = other["evidence"].as_str().unwrap_or_default();
+            (!recorded || event["branch"] == other["branch"])
+                && !words.is_empty()
+                && (words.contains(quote) || quote.contains(words))
+        });
+        found.map(|i| left.remove(i)).is_some()
+    })
+}
+
+/// The first recording with the question of the second. The question does not point to a debt:
+/// those are numbered per recording.
+pub(super) fn with_question_of(first: &Value, second: &Value) -> Value {
+    let mut joined = first.clone();
+    joined["next_question"] = second["next_question"].clone();
+    if joined["next_question"].is_object() {
+        joined["next_question"]["debt"] = Value::Null;
+    }
+    joined
+}
+
 /// What a background recording may do to the claims the ledger holds. Seeing them does not stop a
 /// model from replacing a position with its exception, so the position stays unless the answer
-/// names the words that take it back, and records them as a position (not as a reason, a premise
-/// or an answer about one case). What the student said this turn is kept either way.
+/// names the words that take it back, and records a position on that line (a reason may come with
+/// it, but a reason, a premise or an answer about one case alone is no change of position). Words
+/// quoted for changing two lines do not say which one was meant, so both stay. What the student
+/// said this turn is kept either way.
 pub(super) fn keep_claims(answer: &Value, student: &str) -> (Value, Vec<Value>) {
     let mut out = Normalized {
         value: answer.clone(),
@@ -442,6 +499,11 @@ pub(super) fn keep_claims(answer: &Value, student: &str) -> (Value, Vec<Value>) 
         .and_then(Value::as_str)
         .is_some_and(|quote| !quote.trim().is_empty() && student.contains(quote));
     let events = list(&out.value, "events").to_vec();
+    let changing: Vec<Value> = list(&out.value, "branch_operations")
+        .iter()
+        .filter(|op| op["op"] != "ADD" || !op["supersedes"].is_null())
+        .map(|op| op["evidence"].clone())
+        .collect();
     let Some(ops) = out
         .value
         .get_mut("branch_operations")
@@ -464,10 +526,10 @@ pub(super) fn keep_claims(answer: &Value, student: &str) -> (Value, Vec<Value>) 
             &op["branch"]
         };
         let mut said = events.iter().filter(|e| e["branch"] == *line).peekable();
-        let stated = said.peek().is_some() || op["op"] == "RETRACT";
-        let position =
-            said.all(|e| e["kind"] == "CORE_CLAIM" || e["kind"] == "CONTRADICTION_RESOLVED");
-        if named && stated && position && op["op"] != "MERGE" {
+        let position = (op["op"] == "RETRACT" && said.peek().is_none())
+            || said.any(|e| e["kind"] == "CORE_CLAIM" || e["kind"] == "CONTRADICTION_RESOLVED");
+        let once = changing.iter().filter(|e| **e == op["evidence"]).count() == 1;
+        if named && position && once && op["op"] != "MERGE" {
             return true;
         }
         changes.push(json!({"rule":"claim_kept","path":path}));
@@ -577,36 +639,214 @@ pub(super) fn is_bare_answer(proposition: &str) -> bool {
     ANSWERS.contains(&answer)
 }
 
-/// The next question cannot wait on a debt that this same turn closes. If one debt was opened
-/// for exactly this question, that is the one. With no other new debt on the line it is an
-/// ordinary follow-up. Anything else is left to validation.
-fn question_on_closed_debt(out: &mut Normalized) {
+/// The student complains about the question instead of answering it, for example because they
+/// answered it before. The reply moves on, so the ledger must not keep waiting: an open debt
+/// makes later replies ask the same thing and holds the closing back.
+fn question_complained_about(out: &mut Normalized, ledger: &Registry, student: &str) {
+    if !ledger.parameters.guidance
+        || out.value["student_added"] != "already_asked"
+        || out.value["engagement"] == "refusal"
+        || !bounded(student)
+    {
+        return;
+    }
+    let Some(debt) = pending_debt(ledger) else {
+        return;
+    };
+    if list(&out.value, "debt_operations")
+        .iter()
+        .any(|op| op["debt"] == debt.id.as_str())
+    {
+        return;
+    }
+    let withdraw = json!({"op":"WITHDRAW","debt":debt.id,"evidence":student});
+    if let Some(ops) = out.value["debt_operations"].as_array_mut() {
+        ops.push(withdraw);
+        let path = format!("/debt_operations/{}", ops.len() - 1);
+        out.note("complaint_withdraws_question", path);
+    }
+}
+
+/// Validation accepts a RESOLVE only with a statement of the right kind on the same line, and an
+/// answer to a counterexample or a boundary only for the question that was just asked. One that
+/// cannot pass is dropped alone, and the student's statements in the same batch are kept. When
+/// every statement is on a new line, the line may be the mistake: that is left to a rebuild.
+fn resolved_without_an_answer(out: &mut Normalized, ledger: &Registry) -> bool {
+    let asked = ledger
+        .pending_question
+        .as_ref()
+        .and_then(|q| q.debt.as_deref());
+    let events = list(&out.value, "events").to_vec();
+    let created: Vec<Value> = list(&out.value, "branch_operations")
+        .iter()
+        .filter(|op| op["op"] == "ADD")
+        .map(|op| op["reference"].clone())
+        .collect();
+    let elsewhere = !events.is_empty() && events.iter().all(|e| created.contains(&e["branch"]));
+    let unsupported = |d: &Debt| {
+        !(elsewhere && asked == Some(d.id.as_str()))
+            && !events.iter().any(|e| {
+                e["branch"] == d.branch.as_str()
+                    && d.kind
+                        .required_events()
+                        .iter()
+                        .any(|k| e["kind"] == json!(k))
+            })
+    };
+    let refused = |op: &Value| {
+        op["op"] == "RESOLVE"
+            && op["supporting_event"].is_null()
+            && ledger.debts.iter().any(|d| {
+                op["debt"] == d.id.as_str()
+                    && d.status == "open"
+                    && (unsupported(d)
+                        || asked != Some(d.id.as_str())
+                            && matches!(
+                                d.kind,
+                                DebtType::CounterexampleUnanswered | DebtType::BoundaryUnclear
+                            ))
+            })
+    };
+    let mut dropped = false;
+    let mut original = 0;
+    let mut i = 0;
+    while let Some(op) = list(&out.value, "debt_operations").get(i) {
+        if refused(op) {
+            remove_debt(&mut out.value, i);
+            out.note(
+                "resolved_without_an_answer",
+                format!("/debt_operations/{original}"),
+            );
+            dropped = true;
+        } else {
+            i += 1;
+        }
+        original += 1;
+    }
+    dropped
+}
+
+fn pending_debt(ledger: &Registry) -> Option<&Debt> {
+    let id = ledger.pending_question.as_ref()?.debt.as_ref()?;
+    ledger
+        .debts
+        .iter()
+        .find(|d| d.id == *id && d.status == "open")
+}
+
+/// The debt that `settle_answered` closes on its own when this batch is applied.
+fn settled_by_the_answer<'a>(b: &Value, ledger: &'a Registry) -> Option<&'a Debt> {
+    pending_debt(ledger).filter(|debt| {
+        ledger.parameters.settle_answered
+            && b["engagement"] == "answer"
+            && list(b, "events")
+                .iter()
+                .any(|e| e["branch"] == debt.branch.as_str())
+    })
+}
+
+/// The next question cannot wait on a debt that this same turn closes, or the whole answer would
+/// be thrown away with it. If one debt was opened for exactly this question, that is the one.
+/// Otherwise it is an ordinary follow-up.
+fn question_on_closed_debt(out: &mut Normalized, ledger: &Registry) {
     let q = &out.value["next_question"];
     let ops = list(&out.value, "debt_operations");
+    let settled = settled_by_the_answer(&out.value, ledger);
     let closed = q["debt"].is_string()
-        && ops
-            .iter()
-            .any(|op| op["op"] != "OPEN" && op["debt"] == q["debt"]);
+        && (settled.is_some_and(|debt| q["debt"] == debt.id.as_str())
+            || ops
+                .iter()
+                .any(|op| op["op"] != "OPEN" && op["debt"] == q["debt"]));
     if !closed {
         return;
     }
     let text = |v: &Value| v.as_str().map(core);
-    let opened: Vec<_> = ops
+    let same: Vec<_> = ops
         .iter()
         .enumerate()
-        .filter(|(_, op)| op["op"] == "OPEN" && op["branch"] == q["branch"])
+        .filter(|(_, op)| {
+            op["op"] == "OPEN"
+                && op["branch"] == q["branch"]
+                && text(&op["question"]) == text(&q["text"])
+        })
         .collect();
-    let same: Vec<_> = opened
-        .iter()
-        .filter(|(_, op)| text(&op["question"]) == text(&q["text"]))
-        .collect();
-    let (rule, debt) = match (same.as_slice(), opened.as_slice()) {
-        ([(i, _)], _) => ("question_debt_rebound", json!(format!("debt:{i}"))),
-        ([], []) => ("question_debt_closed", Value::Null),
-        _ => return,
+    let (rule, debt) = match same.as_slice() {
+        [(i, _)] => ("question_debt_rebound", json!(format!("debt:{i}"))),
+        _ => ("question_debt_closed", Value::Null),
     };
     out.value["next_question"]["debt"] = debt;
     out.note(rule, "/next_question/debt".into());
+}
+
+/// The whole message only asks for a summary or to go on: that is no lack of progress.
+const REQUESTS: [&str; 24] = [
+    "摘要",
+    "請摘要",
+    "幫我摘要",
+    "请摘要",
+    "帮我摘要",
+    "總結",
+    "請總結",
+    "幫我總結",
+    "总结",
+    "请总结",
+    "帮我总结",
+    "繼續",
+    "繼續聊",
+    "想繼續",
+    "想繼續聊",
+    "我想繼續",
+    "我想繼續聊",
+    "继续",
+    "继续聊",
+    "想继续",
+    "想继续聊",
+    "summary",
+    "continue",
+    "go on",
+];
+/// The whole message says only that the student does not know: that answers no case.
+const UNKNOWN: [&str; 10] = [
+    "我不知道",
+    "不知道",
+    "我不清楚",
+    "不清楚",
+    "我不知道耶",
+    "不知道耶",
+    "i don't know",
+    "i dont know",
+    "no sé",
+    "no lo sé",
+];
+
+/// Returns whether events were removed.
+fn message_without_a_view(out: &mut Normalized, student: &str, ledger: &Registry) -> bool {
+    if !ledger.parameters.guidance {
+        return false;
+    }
+    let said = core(student).to_lowercase();
+    if REQUESTS.contains(&said.as_str())
+        && list(&out.value, "events").is_empty()
+        && out.value["student_added"] == "nothing_new"
+    {
+        out.value["student_added"] = json!("other");
+        out.note("request_is_no_answer", "/student_added".into());
+    }
+    if !UNKNOWN.contains(&said.as_str()) {
+        return false;
+    }
+    // A line opened with these words has no claim to stand on; that is left to validation.
+    if list(&out.value, "events").is_empty() || !list(&out.value, "branch_operations").is_empty() {
+        return false;
+    }
+    // A debt opened or closed this turn has only these words to rest on.
+    for i in (0..list(&out.value, "debt_operations").len()).rev() {
+        remove_debt(&mut out.value, i);
+    }
+    out.value["events"] = json!([]);
+    out.value["student_added"] = json!("nothing_new");
+    out.note("unknown_is_no_answer", "/events".into());
+    true
 }
 
 /// With no pending question there is nothing to answer. If the ledger already holds the same
@@ -1147,14 +1387,145 @@ mod tests {
             r.pending_question.unwrap().debt,
             Some(r.debts[1].id.clone())
         );
-        // Another question was opened: which debt is meant is not known here.
+        // Another question was opened: only the link is dropped, never the answer.
         b["debt_operations"][1]["question"] = json!("朋友呢？");
-        assert!(normalize(&b, &c).changes.is_empty());
+        let n = normalize(&b, &c);
+        assert_eq!(rules(&n), ["question_debt_closed"]);
+        assert!(validate(&c, &n.value, "規則錯了呢？").is_ok());
         // Nothing was opened: an ordinary follow-up.
         b["debt_operations"].as_array_mut().unwrap().pop();
         let n = normalize(&b, &c);
         assert_eq!(rules(&n), ["question_debt_closed"]);
         assert!(n.value["next_question"]["debt"].is_null());
+    }
+
+    /// Seen on 2026-12-29: the answer 「算」 was thrown away because the next question was still
+    /// linked to the debt that the answer itself settled.
+    #[test]
+    fn an_answer_is_kept_when_the_next_question_names_the_debt_it_settles() {
+        let mut c = asked_about_a_premise("看規則");
+        c.registry.parameters.settle_answered = true;
+        let mut b = reason("看規則");
+        b["next_question"] = json!({"text":"規則錯了呢？","branch":"B1","debt":"D1",
+            "opens_topic":false,"pending_label":null});
+        assert_eq!(
+            validate(&c, &b, "規則錯了呢？").err(),
+            Some("unknown_target_debt")
+        );
+        let n = normalize(&b, &c);
+        assert_eq!(rules(&n), ["question_debt_closed"]);
+        let r = validate(&c, &n.value, "規則錯了呢？").unwrap();
+        assert_eq!(r.debts[0].status, "resolved");
+        assert_eq!(r.pending_question.unwrap().debt, None);
+        // Nothing was answered: the question may go on waiting for the same debt.
+        b["events"] = json!([]);
+        b["progress_class"] = json!("NO_PROGRESS");
+        let n = normalize(&b, &c);
+        assert_eq!(n.value["next_question"]["debt"], "D1");
+    }
+
+    /// Seen four times on 2026-12-29: the statement was thrown away with the wrong RESOLVE.
+    #[test]
+    fn a_statement_is_kept_when_an_older_case_is_resolved_with_it() {
+        let mut c = asked_about_a_premise("看規則");
+        c.registry.debts[0].kind = DebtType::CounterexampleUnanswered;
+        let mut b = reason("看規則");
+        b["debt_operations"] = json!([
+            {"op":"RESOLVE","debt":"D1","evidence":"看規則","supporting_event":null,"resolution_reason":null},
+            open("event:0")
+        ]);
+        b["debt_operations"][1]["branch"] = json!("B1");
+        b["debt_operations"][1]["evidence"] = json!("看規則");
+        b["debt_operations"][1]["question"] = json!("規則錯了呢？");
+        b["next_question"] = json!({"text":"規則錯了呢？","branch":"B1","debt":"debt:1",
+            "opens_topic":false,"pending_label":null});
+        let mut answered = b.clone();
+        answered["events"][0]["kind"] = json!("COUNTEREXAMPLE_ANSWERED");
+        assert!(
+            normalize(&answered, &c).changes.is_empty(),
+            "it was just asked"
+        );
+        c.registry.pending_question.as_mut().unwrap().debt = None;
+        assert_eq!(
+            validate(&c, &b, "規則錯了呢？").err(),
+            Some("debt_question_mismatch")
+        );
+        let n = normalize(&b, &c);
+        assert_eq!(rules(&n), ["resolved_without_an_answer"]);
+        assert_eq!(n.value["next_question"]["debt"], "debt:0");
+        let r = validate(&c, &n.value, "規則錯了呢？").unwrap();
+        assert_eq!(r.debts[0].status, "open");
+        assert_eq!(r.events.len(), 2);
+        assert_eq!(
+            r.pending_question.unwrap().debt,
+            Some(r.debts[1].id.clone())
+        );
+    }
+
+    #[test]
+    fn a_complaint_about_the_question_stops_the_ledger_waiting_for_it() {
+        let mut c = asked_about_a_premise("前面問過了");
+        let mut b = reason("前面問過了");
+        b["events"] = json!([]);
+        b["progress_class"] = json!("NO_PROGRESS");
+        b["engagement"] = json!("continue");
+        b["student_added"] = json!("already_asked");
+        assert!(normalize(&b, &c).changes.is_empty(), "only with guidance");
+        c.registry.parameters.guidance = true;
+        let n = normalize(&b, &c);
+        assert_eq!(rules(&n), ["complaint_withdraws_question"]);
+        let r = validate(&c, &n.value, "換個角度。").unwrap();
+        assert_eq!(r.debts[0].status, "withdrawn");
+        for (field, value) in [
+            ("student_added", "did_not_understand"),
+            // 2026-12-29 實測：堅持「不可能」和嫌語氣都不是說這題問過了
+            ("student_added", "nothing_new"),
+            ("student_added", "complaint"),
+            ("engagement", "refusal"),
+        ] {
+            let mut other = b.clone();
+            other[field] = json!(value);
+            assert!(normalize(&other, &c).changes.is_empty(), "{value}");
+        }
+    }
+
+    /// 需求方 2026-12-29 試 G6.9.2：「我不知道」被記成答過案例，「摘要」與「想繼續聊」算成停滯。
+    #[test]
+    fn a_message_without_a_view_neither_answers_nor_stalls() {
+        let mut c = asked_about_a_premise("我不知道。");
+        c.registry.parameters.guidance = true;
+        let mut b = reason("我不知道");
+        b["events"][0]["kind"] = json!("COUNTEREXAMPLE_ANSWERED");
+        b["student_added"] = json!("nothing_new");
+        // 模型順手結清這一題、又為下一題開一筆，都只靠「我不知道」（2026-12-29 試 G6.10.0）
+        let mut next = open("event:0");
+        next["branch"] = json!("B1");
+        next["evidence"] = json!("我不知道");
+        b["debt_operations"] = json!([{"op":"RESOLVE","debt":"D1","evidence":"我不知道"}, next]);
+        b["next_question"] = json!({"text":"換個角度？","branch":"B1","debt":"debt:1",
+            "opens_topic":false,"pending_label":null});
+        let n = normalize(&b, &c);
+        assert_eq!(n.value["events"], json!([]));
+        assert_eq!(n.value["progress_class"], "NO_PROGRESS");
+        assert_eq!(n.value["debt_operations"], json!([]));
+        let r = validate(&c, &n.value, "換個角度？").unwrap();
+        assert_eq!((r.debts.len(), r.debts[0].status.as_str()), (1, "open"));
+
+        b["debt_operations"] = json!([]);
+        b["next_question"] = Value::Null;
+        c.student_text = "我不知道，可能要看規則".into();
+        assert_eq!(normalize(&b, &c).value["events"], b["events"]);
+
+        b["events"] = json!([]);
+        b["progress_class"] = json!("NO_PROGRESS");
+        for (said, added) in [
+            ("摘要", "other"),
+            ("想繼續聊！", "other"),
+            ("摘要。我覺得還是要看規則", "nothing_new"),
+        ] {
+            c.student_text = said.into();
+            assert_eq!(normalize(&b, &c).value["student_added"], added, "{said}");
+        }
     }
 
     #[test]
@@ -1360,6 +1731,54 @@ mod tests {
         );
     }
 
+    /// The more a student explains a change of mind, the more kinds of statements come with it.
+    #[test]
+    fn a_change_of_position_may_come_with_its_reason() {
+        let quote = "我收回平分";
+        let b = json!({"taken_back":quote,
+            "events":[{"branch":"B1","kind":"CORE_CLAIM"},{"branch":"B1","kind":"NEW_REASON"}],
+            "branch_operations":[{"op":"REVISE","branch":"B1","evidence":"應該按工作量分"}]});
+        let (kept, changes) = keep_claims(&b, quote);
+        assert_eq!(kept["branch_operations"], b["branch_operations"]);
+        assert!(changes.is_empty());
+        let mut only_a_reason = b.clone();
+        only_a_reason["events"][0]["kind"] = json!("NEW_REASON");
+        assert_eq!(
+            keep_claims(&only_a_reason, quote).0["branch_operations"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn the_same_words_never_take_back_two_claims() {
+        let quote = "我收回平分，也收回要誠實";
+        let mut b = json!({"taken_back":quote,"events":[],"branch_operations":[
+            {"op":"RETRACT","branch":"B1","evidence":"我收回平分"},
+            {"op":"RETRACT","branch":"B2","evidence":"我收回平分"}]});
+        assert_eq!(keep_claims(&b, quote).0["branch_operations"], json!([]));
+        b["branch_operations"][1]["evidence"] = json!("也收回要誠實");
+        assert_eq!(
+            keep_claims(&b, quote).0["branch_operations"],
+            b["branch_operations"]
+        );
+    }
+
+    #[test]
+    fn a_reason_is_kept_when_it_does_not_settle_the_case_it_is_said_to() {
+        let mut c = asked_about_a_premise("看規則");
+        c.registry.debts[0].kind = DebtType::BoundaryUnclear;
+        let mut b = reason("看規則");
+        b["debt_operations"] = json!([{"op":"RESOLVE","debt":"D1","evidence":"看規則"}]);
+        assert_eq!(
+            validate(&c, &b, "好。").err(),
+            Some("unsupported_debt_resolution")
+        );
+        let n = normalize(&b, &c);
+        assert_eq!(rules(&n), ["resolved_without_an_answer"]);
+        let r = validate(&c, &n.value, "好。").unwrap();
+        assert_eq!((r.events.len(), r.debts[0].status.as_str()), (2, "open"));
+    }
+
     #[test]
     fn a_bare_answer_is_told_from_a_short_statement() {
         for bare in ["可以", "不行。", "對阿", "不會吧", "後者", "No.", "Yes"] {
@@ -1375,6 +1794,23 @@ mod tests {
         ] {
             assert!(!is_bare_answer(full), "{full}");
         }
+    }
+
+    #[test]
+    fn a_quote_without_its_negation_turns_the_view_around() {
+        let lost = |student, quote| super::loses_negation(student, quote, "會告訴老師");
+        assert!(lost("我不會告訴老師", "會告訴老師"));
+        assert!(!lost("我會告訴老師", "會告訴老師"));
+        assert!(!lost("我不會告訴老師", "不會告訴老師"));
+        assert!(!lost("我會不會告訴老師要看情況", "會告訴老師"));
+        assert!(!lost("我不是不會告訴老師", "會告訴老師"));
+        assert!(!lost("本來不會告訴老師，後來會告訴老師", "會告訴老師"));
+        assert!(!super::loses_negation(
+            "我不會告訴老師",
+            "會告訴老師",
+            "不告訴老師"
+        ));
+        assert!(!lost("I would not tell", "tell"));
     }
 
     #[test]

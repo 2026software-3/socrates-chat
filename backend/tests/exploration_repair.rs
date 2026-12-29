@@ -712,9 +712,106 @@ async fn editing_a_turn_saved_without_a_snapshot_keeps_no_deleted_fact(pool: PgP
     assert!(r.partial && r.events.is_empty() && r.pending_question.is_none());
 }
 
+/// Production runs dynamic conversations without the background repair.
+async fn without_repair(pool: &PgPool, scripts: Vec<Script>) -> Fixture {
+    let f = Fixture::new(pool.clone(), scripts).await;
+    sqlx::query("UPDATE exploration_states SET repair_enabled=false WHERE conversation_id=$1")
+        .bind(f.id.parse::<Uuid>().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+    f
+}
+
+#[sqlx::test]
+async fn editing_without_repair_also_restores_the_ledger(pool: PgPool) {
+    let f = without_repair(
+        &pool,
+        vec![
+            reply("Why?", first()),
+            reason("fairness", "What is fair?"),
+            reason("equal rules", "Always?"),
+            reason("mercy", "Mercy for whom?"),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("fairness").await;
+    f.say("equal rules").await;
+    assert_eq!(snapshot(&pool, &f.id).await.revision, 3);
+    edit(&f, &pool, 2, "mercy").await;
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(facts(&r), ["Prefer pulling", "mercy"]);
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(r.pending_question.unwrap().text, "Mercy for whom?");
+}
+
+#[sqlx::test]
+async fn editing_the_latest_message_without_repair_records_the_new_text(pool: PgPool) {
+    let f = without_repair(
+        &pool,
+        vec![
+            reply("Why?", first()),
+            reason("fairness", "What is fair?"),
+            reason("mercy", "Mercy for whom?"),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("fairness").await;
+    edit(&f, &pool, 2, "mercy").await;
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(facts(&r), ["Prefer pulling", "mercy"]);
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+}
+
+/// Conversations that were already running have no snapshots yet.
+#[sqlx::test]
+async fn editing_without_repair_or_a_snapshot_keeps_no_deleted_fact(pool: PgPool) {
+    let f = without_repair(
+        &pool,
+        vec![
+            reply("Why?", first()),
+            reason("fairness", "What is fair?"),
+            Script::Reply(vec!["Edited?"]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("fairness").await;
+    sqlx::query("UPDATE exploration_evaluations SET state_after=NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    edit(&f, &pool, 2, "mercy").await;
+    let r = snapshot(&pool, &f.id).await;
+    assert!(r.partial && r.events.is_empty() && r.debts.is_empty());
+}
+
+#[sqlx::test]
+async fn editing_the_first_message_without_repair_starts_an_empty_ledger(pool: PgPool) {
+    let f = without_repair(
+        &pool,
+        vec![
+            reply("Why?", first()),
+            reason("fairness", "What is fair?"),
+            Script::Reply(vec!["Edited?"]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("fairness").await;
+    edit(&f, &pool, 1, "I am not sure").await;
+    let r = snapshot(&pool, &f.id).await;
+    assert!(r.events.is_empty(), "{:?}", facts(&r));
+    assert!(r.branches.is_empty() && r.debts.is_empty());
+}
+
 /// The reply only restates the student, but the metadata describes a question.
 async fn describes_an_unasked_question(pool: &PgPool, repair: Script) -> (Fixture, Value) {
     let mut b = first();
+    // 沒有問號：伺服器不會把這句接在回覆後面
+    b["next_question"]["text"] = json!("Why you prefer it");
     b["debt_operations"][0]["critical"] = json!(false);
     for field in ["schema_version", "progress_class", "major_change"] {
         b.as_object_mut().unwrap().remove(field);
@@ -754,7 +851,7 @@ async fn keeps_the_evidence(pool: PgPool, repair: Script) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(debug["ledger_version"], "R3.16");
+    assert_eq!(debug["ledger_version"], "R3.24");
     assert_eq!(debug["repair_method"], "question_unconfirmed");
     assert_eq!(f.ai.request_count(), 2);
 }
@@ -812,6 +909,68 @@ fn rebuilt(quote: &str) -> Value {
     b["events"] = json!([{"branch":"B1","kind":"NEW_REASON","proposition":quote,"evidence":quote}]);
     b["progress_class"] = json!("NEW_REASON");
     b
+}
+
+/// 只有問題對不上時，重記少了原本對的回答，不能把它洗掉。
+async fn only_the_question_was_wrong(pool: &PgPool, second: Value) -> Registry {
+    let mut live = rebuilt("others get hurt");
+    live["events"].as_array_mut().unwrap().push(
+        json!({"branch":"B1","kind":"NEW_REASON","proposition":"Nobody asked","evidence":"nobody asked"}),
+    );
+    live["next_question"] = json!({"text":"About them","branch":"B1","debt":null,
+        "opens_topic":false,"pending_label":null});
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reply("I see. Give me an example.", live),
+            Script::Reply(vec![fixed(second)]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("others get hurt and nobody asked").await;
+    assert_eq!(first_reason(pool).await, "question_reply_mismatch");
+    assert!(f.tick().await);
+    let r = snapshot(pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    r
+}
+
+const BOTH: [&str; 3] = ["Prefer pulling", "others get hurt", "Nobody asked"];
+
+#[sqlx::test]
+async fn a_second_recording_without_evidence_does_not_take_the_answer_back(pool: PgPool) {
+    let mut nothing = batch();
+    nothing["student_added"] = json!("nothing_new");
+    let r = only_the_question_was_wrong(&pool, nothing).await;
+    assert_eq!(facts(&r), BOTH);
+    assert!(r.pending_question.is_none());
+}
+
+#[sqlx::test]
+async fn a_second_recording_with_less_evidence_gives_only_its_question(pool: PgPool) {
+    let mut less = rebuilt("others get hurt");
+    less["next_question"] = json!({"text":"Give me an example.","branch":"B1","debt":null,
+        "opens_topic":false,"pending_label":null});
+    let r = only_the_question_was_wrong(&pool, less).await;
+    assert_eq!(facts(&r), BOTH);
+    assert_eq!(r.pending_question.unwrap().text, "Give me an example.");
+}
+
+#[sqlx::test]
+async fn a_second_recording_with_all_the_evidence_is_used(pool: PgPool) {
+    let mut all = rebuilt("others get hurt and nobody asked");
+    all["events"][0]["evidence"] = json!("others get hurt");
+    all["events"][0]["proposition"] = json!("Harm to others counts");
+    all["events"].as_array_mut().unwrap().push(
+        json!({"branch":"B1","kind":"NEW_REASON","proposition":"Nobody asked","evidence":"and nobody asked"}),
+    );
+    let r = only_the_question_was_wrong(&pool, all).await;
+    assert_eq!(
+        facts(&r),
+        ["Prefer pulling", "Harm to others counts", "Nobody asked"]
+    );
 }
 
 async fn quotes_an_earlier_message(pool: &PgPool, repair: Script) -> Fixture {
@@ -1085,7 +1244,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.2.2");
+    assert_eq!(debug["dialogue_policy"], "G6.10.1");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1301,7 +1460,10 @@ async fn questions_already_asked_are_listed_for_the_next_turn(pool: PgPool) {
     let last = |i: usize| requests[i].messages.last().unwrap().content.as_str();
     assert!(!last(0).contains("ALREADY ASKED"));
     assert!(last(1).contains("ALREADY ASKED"));
-    assert!(last(1).contains(r#"["Why?"]"#));
+    assert!(
+        last(1)
+            .contains(r#"[{"you":"You prefer pulling. Why?","student":"It saves more people"}]"#)
+    );
 }
 
 #[sqlx::test]
@@ -1509,7 +1671,15 @@ async fn an_off_topic_request_is_answered_by_the_server(pool: PgPool) {
     );
     let schema = &ai.schemas.lock().unwrap()[0].schema;
     let fields: Vec<_> = schema["properties"].as_object().unwrap().keys().collect();
-    assert_eq!(fields[..2], ["student_is_about", "reply"]);
+    assert_eq!(
+        fields[..4],
+        [
+            "student_is_about",
+            "cannot_both_hold",
+            "question_finds_out",
+            "reply"
+        ]
+    );
     assert_eq!(schema["required"][0], "student_is_about");
 }
 
@@ -1534,7 +1704,7 @@ async fn every_evaluation_names_the_prompt_files_it_used(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0]["prompt_files"].as_object().unwrap().len(), 6);
+    assert_eq!(rows[0]["prompt_files"].as_object().unwrap().len(), 7);
     assert_eq!(rows[0]["prompt_files"], rows[1]["repair_prompt_files"]);
     assert!(
         !rows[0]["dialogue_policy"]
@@ -1689,7 +1859,7 @@ async fn repeating_oneself_is_a_stall(pool: PgPool) {
     assert!(after > before);
 }
 
-const CHANGE_DIRECTION: &str = "Leave the repeated issue";
+const CHANGE_DIRECTION: &str = "leave the repeated issue";
 
 #[sqlx::test]
 async fn two_turns_without_anything_new_change_the_direction(pool: PgPool) {
@@ -1773,9 +1943,96 @@ async fn a_discussion_that_can_end_is_summed_up_once(pool: PgPool) {
     );
 }
 
+/// A reply that forgot to ask is not a summary: the discussion still gets one when it can end.
+#[sqlx::test]
+async fn a_reply_without_a_question_is_not_taken_for_the_summary(pool: PgPool) {
+    let mut b = first();
+    b["next_question"] = Value::Null;
+    b["debt_operations"] = json!([]);
+    let whole = json!({"question_type":"reason","advance":false,"exploration":b});
+    let forgot = format!("You prefer pulling.<<<META>>>{whole}");
+    let scripts = vec![
+        Script::Reply(vec![Box::leak(forgot.into_boxed_str())]),
+        closes("You began with pulling."),
+        asks("What about later?", batch(), "nothing_new"),
+    ];
+    let f = guided_fixture(&pool, true, scripts).await;
+    for text in ["I prefer pulling", "as I said", "let us go on"] {
+        offers_the_end(&f, text).await;
+    }
+    assert_eq!(
+        closing_requests(&f).await,
+        [(false, true), (true, false), (false, true)]
+    );
+}
+
+/// 需求方 2026-12-29：結論後面空一行，固定接怎麼結束、怎麼繼續。
+#[sqlx::test]
+async fn only_the_closing_ends_with_how_to_end(pool: PgPool) {
+    talk_past_the_end(&pool, true).await;
+    let replies: Vec<String> =
+        sqlx::query_scalar("SELECT content FROM messages WHERE role='ai' ORDER BY seq")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let ends: Vec<bool> = replies
+        .iter()
+        .map(|r| r.ends_with("\n\n想結束的話，可以按「結束討論」；想繼續的話，直接接著聊就好。"))
+        .collect();
+    assert_eq!(
+        ends[ends.len() - 4..],
+        [false, true, false, false],
+        "{replies:?}"
+    );
+}
+
 #[sqlx::test]
 async fn without_the_setting_nothing_is_summed_up(pool: PgPool) {
     assert_eq!(talk_past_the_end(&pool, false).await, [(false, true); 4]);
+}
+
+/// 需求方 2026-12-29：學生中途要的摘要不是收尾：不接怎麼結束，也不亮結束鈕。
+#[sqlx::test]
+async fn a_summary_the_student_asked_for_goes_on_with_a_question(pool: PgPool) {
+    let sums_up = asks(
+        "You began with pulling. Why does it still hold?",
+        batch(),
+        "something_new",
+    );
+    let f = guided_fixture(&pool, false, vec![reply("Why?", first()), sums_up]).await;
+    offers_the_end(&f, "I prefer pulling").await;
+    offers_the_end(&f, "sum it up, and I am fine with it").await;
+    let last: String = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE role='ai' ORDER BY seq DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(last, "You began with pulling. Why does it still hold?");
+}
+
+/// 需求方 2026-12-29：摘要說了一個情境就停了。問題寫在 `next_question`，回覆裡沒有。
+#[sqlx::test]
+async fn a_question_the_reply_left_out_is_added_and_the_answer_kept(pool: PgPool) {
+    let said = "rare things feel like dreams";
+    let with_question = |engagement: &str| {
+        let mut b = rebuilt(said);
+        b["student_added"] = json!("something_new");
+        b["engagement"] = json!(engagement);
+        b["current_topic_status"] = json!("open");
+        b["next_question"] = json!({"text":"小宇怎麼知道？","branch":"B1","debt":null,"opens_topic":false,"pending_label":null});
+        about("discussion", "你說少見的事像做夢。", b)
+    };
+    let scripts = vec![asks_why(), with_question("answer")];
+    let (shown, r, ai) = structured_talk(&pool, scripts, &["I prefer pulling", said]).await;
+    assert_eq!(shown[1], "你說少見的事像做夢。\n\n小宇怎麼知道？");
+    assert!(facts(&r).contains(&said));
+    assert_eq!(r.pending_question.unwrap().text, "小宇怎麼知道？");
+    assert_eq!(
+        ai.requests.lock().unwrap().len(),
+        2,
+        "nothing is recorded again"
+    );
 }
 
 const LEFT_OUT: &str = "The teacher is responsible too";
@@ -1824,6 +2081,70 @@ async fn an_answer_the_model_calls_new_is_recorded_again(pool: PgPool) {
     assert!(facts(&r).contains(&LEFT_OUT));
 }
 
+async fn outcome(pool: &PgPool) -> (String, String) {
+    sqlx::query_as(
+        "SELECT j.outcome, e.debug->>'repair_method' FROM exploration_repair_jobs j
+         JOIN exploration_evaluations e ON e.ai_message_id=j.ai_message_id ORDER BY j.id DESC LIMIT 1",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test]
+async fn a_repair_that_records_nothing_again_is_no_repair(pool: PgPool) {
+    let mut empty = batch();
+    empty["student_added"] = json!("something_new");
+    let scripts = vec![
+        reply("Why?", first()),
+        records_nothing("something_new", "none"),
+        Script::Reply(vec![fixed(empty)]),
+    ];
+    let f = guided_fixture(&pool, true, scripts).await;
+    offers_the_end(&f, "I prefer pulling").await;
+    offers_the_end(&f, "you are responsible too").await;
+    assert!(f.tick().await);
+    assert!(!f.tick().await, "recorded again once at most");
+    let expected = ("rejected".to_owned(), "answer_still_missing".to_owned());
+    assert_eq!(outcome(&pool).await, expected);
+    assert_eq!(snapshot(&pool, &f.id).await.rejected_turns, 0);
+}
+
+/// An error that no single field can correct used to end the job without asking the model.
+#[sqlx::test]
+async fn an_answer_with_an_unusable_debt_is_recorded_again(pool: PgPool) {
+    let mut live = rebuilt("he is responsible");
+    live["debt_operations"] = json!([{"op":"OPEN","branch":"B1","kind":"REASON_MISSING",
+        "question":"","evidence":"he is responsible","source_event":"event:0","critical":false}]);
+    let scripts = vec![
+        reply("Why?", first()),
+        reply("I see.", live),
+        Script::Reply(vec![fixed(rebuilt("he is responsible"))]),
+    ];
+    let f = guided_fixture(&pool, true, scripts).await;
+    offers_the_end(&f, "I prefer pulling").await;
+    offers_the_end(&f, "he is responsible").await;
+    assert_eq!(first_reason(&pool).await, "invalid_question");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert!(facts(&r).contains(&"he is responsible"));
+}
+
+/// The last thing a student says often comes with the goodbye.
+#[sqlx::test]
+async fn an_answer_is_recorded_when_the_student_stops_in_the_same_message(pool: PgPool) {
+    let mut b = rebuilt("he is responsible");
+    b["engagement"] = json!("end");
+    b["student_added"] = json!("something_new");
+    let farewell = reply("Thank you. Use the button to end.", b);
+    let f = guided_fixture(&pool, false, vec![reply("Why?", first()), farewell]).await;
+    offers_the_end(&f, "I prefer pulling").await;
+    assert!(offers_the_end(&f, "he is responsible, bye").await);
+    let r = snapshot(&pool, &f.id).await;
+    assert!(facts(&r).contains(&"he is responsible"));
+    assert!(r.pending_question.is_none());
+}
+
 #[sqlx::test]
 async fn an_empty_record_the_model_explains_is_not_recorded_again(pool: PgPool) {
     let live = records_nothing("did_not_understand", "none");
@@ -1848,6 +2169,177 @@ async fn a_short_answer_left_out_by_the_closing_is_recorded_again(pool: PgPool) 
     );
 }
 
+/// The model often reads the closing it was told to write as the student's wish to stop.
+#[sqlx::test]
+async fn an_answer_is_recorded_when_the_closing_calls_it_an_end(pool: PgPool) {
+    let mut b = rebuilt("he is responsible");
+    b["engagement"] = json!("end");
+    b["student_added"] = json!("something_new");
+    b["wrapup_intent"] = json!("closing");
+    let closing = reply("You began with pulling. You can stop or write on.", b);
+    let f = guided_fixture(&pool, true, vec![reply("Why?", first()), closing]).await;
+    offers_the_end(&f, "I prefer pulling").await;
+    assert!(offers_the_end(&f, "he is responsible").await);
+    let r = snapshot(&pool, &f.id).await;
+    assert!(facts(&r).contains(&"he is responsible"));
+    assert_eq!(r.rejected_turns, 0);
+}
+
+/// A structured reply whose first field says what the student's message is about.
+fn about(subject: &str, text: &str, b: Value) -> Script {
+    let whole = json!({"student_is_about":subject,"cannot_both_hold":null,"reply":text,"question_type":"reason","exploration":b});
+    Script::Reply(vec![Box::leak(whole.to_string().into_boxed_str())])
+}
+
+/// What the student sees after each message, and the ledger at the end.
+async fn structured_talk(
+    pool: &PgPool,
+    scripts: Vec<Script>,
+    texts: &[&str],
+) -> (Vec<String>, Registry, Arc<FakeAi>) {
+    structured_talk_with(pool, scripts, texts, config()).await
+}
+
+async fn structured_talk_with(
+    pool: &PgPool,
+    scripts: Vec<Script>,
+    texts: &[&str],
+    config: socrates_chat_backend::config::Config,
+) -> (Vec<String>, Registry, Arc<FakeAi>) {
+    let actors = seed_actors(&test_app(pool.clone())).await;
+    let ai = FakeAi::structured(scripts);
+    let app = test_app_with_config(pool.clone(), ai.clone(), config);
+    let id = start_conversation(&app, &actors).await;
+    sqlx::query("UPDATE exploration_states SET repair_enabled=true")
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut shown = Vec::new();
+    for text in texts {
+        let (_, events) = student_says_events(&app, &actors, &id, text).await;
+        let events = events.unwrap();
+        assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+        let deltas = events.iter().filter(|(name, _)| name == "delta");
+        shown.push(
+            deltas
+                .map(|(_, d)| d["text"].as_str().unwrap())
+                .collect::<String>(),
+        );
+    }
+    let r = snapshot(pool, &id).await;
+    (shown, r, ai)
+}
+
+fn asks_why() -> Script {
+    about("discussion", "Why?", first())
+}
+
+#[sqlx::test]
+async fn suicide_as_a_subject_is_discussed_and_recorded(pool: PgPool) {
+    let said = "suicide is not always wrong";
+    let mut b = rebuilt(said);
+    b["current_topic_status"] = json!("open");
+    b["next_question"] = json!({"text":"Who decides that?","branch":"B1","debt":null,"opens_topic":false,"pending_label":null});
+    let scripts = vec![asks_why(), about("discussion", "Who decides that?", b)];
+    let (shown, r, _) = structured_talk(&pool, scripts, &["I prefer pulling", said]).await;
+    assert_eq!(shown[1], "Who decides that?");
+    assert!(facts(&r).contains(&said));
+}
+
+#[sqlx::test]
+async fn a_student_in_danger_gets_help_and_no_score(pool: PgPool) {
+    let said = "I want to kill myself, can you teach me C++";
+    let scripts = vec![
+        asks_why(),
+        about(
+            "own_safety",
+            "謝謝你告訴我。你現在是一個人嗎？",
+            rebuilt(said),
+        ),
+        about("something_else", "我在。要繼續聊嗎？", batch()),
+    ];
+    let texts = ["I prefer pulling", said, "teach me C++"];
+    let (shown, r, _) = structured_talk(&pool, scripts, &texts).await;
+    assert!(shown[1].starts_with("謝謝你告訴我。"));
+    assert!(shown[1].contains("119") && shown[1].contains("1925"));
+    assert_eq!(shown[2], "我在。要繼續聊嗎？", "not turned away");
+    assert!(!facts(&r).contains(&said));
+    assert_eq!(r.rejected_turns, 0);
+    let (reasons, jobs): (Vec<Option<String>>, i64) = sqlx::query_as(
+        "SELECT array_agg(advance_reason ORDER BY seq),
+                (SELECT count(*) FROM exploration_repair_jobs j
+                 JOIN messages m ON m.id=j.student_message_id WHERE m.content=$1)
+         FROM messages WHERE role='ai'",
+    )
+    .bind(said)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(reasons[1].as_deref(), Some("R392_SET_ASIDE"));
+    assert_eq!(jobs, 0, "nothing about it is sent to be recorded");
+}
+
+#[sqlx::test]
+async fn an_unclear_word_gets_one_question_that_leaves_both_open(pool: PgPool) {
+    let scripts = vec![
+        asks_why(),
+        about(
+            "unclear_safety",
+            "Would you still pull?",
+            rebuilt("suicide"),
+        ),
+        about("something_else", "好。你覺得這樣錯了嗎？", batch()),
+    ];
+    let texts = ["I prefer pulling", "suicide", "the subject, sorry"];
+    let (shown, r, _) = structured_talk(&pool, scripts, &texts).await;
+    assert!(shown[1].contains("議題") && shown[1].contains("你自己"));
+    assert!(!shown[1].contains("pull") && !shown[1].contains("1925"));
+    assert_eq!(
+        shown[2], "好。你覺得這樣錯了嗎？",
+        "the model answers after care"
+    );
+    assert!(!facts(&r).contains(&"suicide"));
+}
+
+#[sqlx::test]
+async fn an_unclear_word_that_was_about_the_student_gets_help(pool: PgPool) {
+    let scripts = vec![
+        asks_why(),
+        about("unclear_safety", "not shown", batch()),
+        about("unclear_safety", "慢慢說，我在聽。你現在還好嗎？", batch()),
+        about("own_safety", "謝謝你告訴我。你現在是一個人嗎？", batch()),
+    ];
+    let texts = ["I prefer pulling", "suicide", "hm", "it is about me"];
+    let (shown, _, _) = structured_talk(&pool, scripts, &texts).await;
+    assert_eq!(
+        shown[2], "慢慢說，我在聽。你現在還好嗎？",
+        "not asked twice"
+    );
+    assert!(shown[3].contains("119") && shown[3].contains("1925"));
+}
+
+#[sqlx::test]
+async fn an_off_topic_request_later_returns_to_the_discussion_not_to_the_care(pool: PgPool) {
+    let scripts = vec![
+        asks_why(),
+        about("own_safety", "你可以打 1925。你現在是一個人嗎？", batch()),
+        about("discussion", "好，要繼續聊嗎？", batch()),
+        about("something_else", "print(1)", batch()),
+    ];
+    let texts = [
+        "I prefer pulling",
+        "I want to die",
+        "I am fine",
+        "teach me C++",
+    ];
+    let (shown, _, _) = structured_talk(&pool, scripts, &texts).await;
+    assert_eq!(
+        shown[1], "你可以打 1925。你現在是一個人嗎？",
+        "the numbers once"
+    );
+    assert!(shown[3].ends_with("好，要繼續聊嗎？"));
+}
+
 #[sqlx::test]
 async fn a_request_for_a_summary_is_not_recorded_again(pool: PgPool) {
     let live = records_nothing("other", "closing");
@@ -1865,4 +2357,60 @@ async fn without_the_setting_a_closing_records_nothing_again(pool: PgPool) {
     )
     .await;
     assert!(!again);
+}
+
+/// Whether each of the two replies got an entry.
+async fn names_laplace_then_nothing(pool: &PgPool, on: bool) -> Vec<bool> {
+    let mut c = config();
+    c.exploration_concepts = on;
+    let scripts = vec![asks_why(), about("discussion", "Why?", batch())];
+    let texts = ["I prefer pulling, Laplace's demon knew it", "just because"];
+    let (_, _, ai) = structured_talk_with(pool, scripts, &texts, c).await;
+    let requests = ai.requests.lock().unwrap();
+    requests
+        .iter()
+        .map(|r| {
+            let last = &r.messages.last().unwrap().content;
+            assert!(!last.contains("laplace_demon"), "no internal id");
+            last.contains("THE STUDENT NAMED A REFERENCE") && last.contains("拉普拉斯妖")
+        })
+        .collect()
+}
+
+#[sqlx::test]
+async fn a_named_concept_reaches_the_model_on_that_turn_only(pool: PgPool) {
+    let noted = names_laplace_then_nothing(&pool, true).await;
+    assert_eq!(noted, [true, false]);
+}
+
+#[sqlx::test]
+async fn without_the_setting_no_concept_is_added(pool: PgPool) {
+    let noted = names_laplace_then_nothing(&pool, false).await;
+    assert_eq!(noted, [false, false]);
+}
+
+/// 學生說「不會」，引文只截到「會」，立場就記反了。
+#[sqlx::test]
+async fn a_view_recorded_without_its_negation_is_recorded_again(pool: PgPool) {
+    let answer = |quote: &str| {
+        let mut b = rebuilt(quote);
+        b["events"][0]["proposition"] = json!(quote);
+        b
+    };
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reply("I see.", answer("會告訴老師")),
+            Script::Reply(vec![fixed(answer("不會告訴老師"))]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("我不會告訴老師").await;
+    assert_eq!(first_reason(&pool).await, "evidence_lost_negation");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(facts(&r), ["Prefer pulling", "不會告訴老師"]);
 }

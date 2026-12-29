@@ -259,7 +259,7 @@ export function TopicsPage() {
   return (
     <Page
       title={t('admin.topics.title')}
-      description={<span className="hidden md:inline">{t('admin.topics.intro')}</span>}
+      hint={t('admin.topics.intro')}
     >
       <div className="max-w-5xl space-y-6">
         <div className="grid items-center gap-4 md:grid-cols-2">

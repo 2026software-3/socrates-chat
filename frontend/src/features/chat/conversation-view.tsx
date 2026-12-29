@@ -15,20 +15,24 @@ import { useMediaQuery } from '@/hooks/use-media-query'
 import { createChatAdapter } from '@/features/chat/chat-adapter'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
 import { dropUnsent, syncSavedThread, toThreadMessages } from '@/features/chat/saved-thread'
+import { useChatDraft } from '@/lib/use-chat-draft'
 import { useMessageSource } from '@/features/chat/use-message-source'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
 import { createVoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
+import { roundsOf } from '@/features/chat/argument-tree'
 import { ChatThread } from '@/features/chat/chat-thread'
 import { createEditHandoff, MessageEditProvider, useMessageEdit } from '@/features/chat/message-edit-context'
 import { DiscussionCompleted, EndConfirmation } from '@/features/chat/dialogue-end-dialogs'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
+import type { OnDeviceTranslations } from '@/lib/use-on-device-translation'
 import { RecommendationsPanel } from '@/features/chat/recommendations-panel'
 import { translate, useI18n, useT } from '@/i18n'
 import { DEFAULT_LANG, isLang } from '@/i18n/define'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
+import { roundFromHash } from '@/lib/round-hash'
 import { useServerResource } from '@/lib/use-server-resource'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
 
@@ -90,6 +94,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   )
   const initialMessages = useMemo(() => toThreadMessages(loaded), [loaded])
   const runtime = useLocalRuntime(adapter, { initialMessages })
+  useChatDraft(runtime, loaded.id, status === 'ended')
 
   const resumed = useRef(false)
   useEffect(() => {
@@ -191,6 +196,8 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     () => pickGuidingQuestion(detail.id, detail.guiding_questions ?? []),
     [detail.id, detail.guiding_questions],
   )
+  // 切換帳號語言時，總結重新載入會暫時卸載書單。只在這個對話頁重用譯文與進行中的翻譯。
+  const [recommendationTranslations] = useState<OnDeviceTranslations>(() => new Map())
   const [summaryReady, setSummaryReady] = useState(false)
   const [realtimeLive, setRealtimeLive] = useState(false)
   const navigate = useNavigate()
@@ -212,13 +219,21 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   }
 
   // 從邏輯樹返回時直接停在總結；只看進頁當下的網址
-  const returning = useRef(useLocation().hash === '#summary' && detail.status === 'ended')
+  const { hash } = useLocation()
+  const returning = useRef(hash === '#summary' && detail.status === 'ended')
   const summaryRef = useCallback((element: HTMLElement | null) => {
     endedSummary.current = element
     if (!element || !returning.current) return
     returning.current = false
     showSummary(element)
   }, [])
+
+  // 從邏輯樹的原句過來：依回合標出，不比對文字，因為原句的個資可能被遮住
+  const round = useMemo(() => {
+    const number = loaded.status === 'ended' ? roundFromHash(hash) : null
+    const messages = number === null ? undefined : roundsOf(loaded.messages)[number - 1]
+    return number !== null && messages ? { number, ids: messages.map((message) => message.id) } : undefined
+  }, [loaded, hash])
 
   function goToSummary() {
     if (endedSummary.current) showSummary(endedSummary.current)
@@ -283,15 +298,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           </div>
           {!ended && <div className="dialogue-end">{!desktop || !activeFocusActions ? endControl : null}</div>}
           <div className="dialogue-aside hidden min-h-0 flex-1 flex-col gap-4 lg:flex">
-            {ended && (
-              <aside aria-label={t('chat.design.overview')} className="dialogue-map-summary flex flex-col gap-3 border border-ink-faint p-4">
-                <div className="flex items-baseline justify-between gap-2">
-                  <h2 className="type-h2">{t('chat.design.thinkingMap')}</h2>
-                  <span className="type-note text-ink-soft">{t('chat.design.overview')}</span>
-                </div>
-                <p className="type-note text-ink-soft">{t('chat.end.treeLocation')}</p>
-              </aside>
-            )}
             <DialoguePortrait desktop={desktop} />
           </div>
         </header>
@@ -318,6 +324,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
             <VeduteButton variant="primary" onClick={goToSummary}>{t('chat.end.summary')}<ArrowRight aria-hidden /></VeduteButton>
           </div>}
           viewport={viewport}
+          round={round}
         />
       </div>
         {ended ? (
@@ -343,7 +350,15 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
             {summaryReady ? (
               <>
                 <div className="min-w-0 empty:hidden"><RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} detailsRef={setRadarDetail} /></div>
-                <div className="min-w-0 empty:hidden lg:col-span-2"><RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /></div>
+                <div className="min-w-0 empty:hidden lg:col-span-2">
+                  <RecommendationsPanel
+                    conversationId={detail.id}
+                    sourceLanguage={final?.language}
+                    translations={recommendationTranslations}
+                    pollMs={pollMs}
+                    maxPollMs={maxPollMs}
+                  />
+                </div>
               </>
             ) : null}
             <div className="flex min-w-0 flex-col gap-3 lg:col-span-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end">

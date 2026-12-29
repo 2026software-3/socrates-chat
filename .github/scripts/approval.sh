@@ -4,9 +4,19 @@
 #   pending：還在等核准（PR 上是黃燈，不算失敗）
 #   error：檢查本身沒跑完；這時 script 也以非零結束
 # 需要的環境變數：GH_TOKEN、TEAM_READ_TOKEN、ORG、REPO、PR、HEAD_SHA、RUN_URL、MAINTAINERS
+# PR 可以是空的（由審查事件觸發時），這時依 HEAD_SHA 找開啟中的 PR。
 set -euo pipefail
 
 declare -A team_for_label=([ai]=ai [backend]=backend [database]=db [frontend]=frontend [security]=security)
+
+if [[ -z "$PR" ]]; then
+  PR=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" \
+    --jq "[.[] | select(.state == \"open\" and .head.sha == \"$HEAD_SHA\") | .number][0] // empty")
+  if [[ -z "$PR" ]]; then
+    echo "$HEAD_SHA 不是任何開啟中 PR 的 head，不檢查"
+    exit 0
+  fi
+fi
 
 report() { # <state> <說明>
   gh api --silent "repos/$REPO/statuses/$HEAD_SHA" \

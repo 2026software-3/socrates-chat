@@ -18,6 +18,9 @@ export class ApiError extends Error {
 
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 
+/** 登出、以及登入後讀取帳號最多等這麼久，再久就當作連不上，讓人可以重試 */
+export const ANSWER_LIMIT_MS = 15_000
+
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 
 async function request<T>(method: Method, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {

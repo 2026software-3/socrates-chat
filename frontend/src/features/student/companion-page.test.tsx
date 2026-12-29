@@ -366,7 +366,7 @@ describe('dressing', () => {
       await dialog()
       answer()
       await waitFor(() => expect(path()).toBe('/parts'))
-      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()) // the address changes before the page does
     })
 
     it('does not hold back a sign-out', async () => {

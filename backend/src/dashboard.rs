@@ -7,7 +7,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::FromRow;
+use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use crate::{
@@ -169,7 +169,7 @@ const MAX_REASONS: usize = 5;
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Class {
-    /// 管理者身分一律為 `true`：看不到分析結果（S-02.2）
+    /// 教師一律為 `false`
     masked: bool,
     students_total: i64,
     /// 至少完成一場活動對話的學生數
@@ -178,6 +178,54 @@ pub(crate) struct Class {
     completed: i64,
     /// 依活動分組，完成場數多的在前
     activities: Vec<ActivityDistribution>,
+}
+
+/// 依身分回傳不同內容：教師取得論點分布，管理者只取得參與人數。以 `masked` 分辨。
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(untagged)]
+pub(crate) enum ClassDashboard {
+    Teacher(Class),
+    Admin(ClassParticipation),
+}
+
+/// 管理者的班級參與概況：只有人數，沒有主張、理由、分組與未表態的數字（S-02.2）。
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ClassParticipation {
+    /// 管理者一律為 `true`：主張與分析結果被遮蔽，參與人數仍是真實數字
+    masked: bool,
+    students_total: i64,
+    /// 至少完成一場活動對話的學生數，計算範圍與教師端相同
+    students_participating: i64,
+    /// 排序與教師端相同
+    activities: Vec<ActivityParticipation>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ActivityParticipation {
+    activity_id: Uuid,
+    title: String,
+    /// 依教師設定的題目順序，包含尚無人參與的題目
+    topics: Vec<TopicParticipation>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TopicParticipation {
+    topic_id: Uuid,
+    title: String,
+    /// 本活動本題有 ready 總結的學生人數，每人只計一次；含事後被移出名單的學生，可能大於 `students_total`
+    students_participating: i64,
+}
+
+#[derive(FromRow)]
+struct TopicParticipationRow {
+    activity_id: Uuid,
+    activity_title: String,
+    topic_id: Uuid,
+    topic_title: String,
+    students_participating: i64,
 }
 
 #[derive(FromRow)]
@@ -194,15 +242,15 @@ struct ClassRow {
     get,
     path = "/api/dashboard/class",
     tag = "dashboard",
-    summary = "各活動的論點分布（只有教師）",
+    summary = "各活動的論點分布（教師）與參與人數（管理者）",
     params(("classroom_id" = Option<Uuid>, Query, description = "只看這間教室；不是自己管理的教室回 404。沒帶時涵蓋自己管理的所有教室")),
-    responses((status = 200, description = "班級統計，含各活動逐題參與和未表態人數。管理者僅取得遮蔽結果", body = Class), crate::error::CommonErrors)
+    responses((status = 200, description = "班級統計。教師取得各活動逐題的論點分布、參與和未表態人數；管理者的 `masked` 為 `true`，只取得參與人數", body = ClassDashboard), crate::error::CommonErrors)
 )]
 pub(crate) async fn class(
     RequireTeacher(cu): RequireTeacher,
     State(state): State<AppState>,
     Query(filter): Query<ClassroomFilter>,
-) -> Result<Json<Class>, ApiError> {
+) -> Result<Json<ClassDashboard>, ApiError> {
     let classroom = filtered_classroom(&state, &cu, &filter).await?;
     let students_total = async {
         match classroom {
@@ -211,14 +259,14 @@ pub(crate) async fn class(
         }
     };
     if cu.roles.admin {
-        let students_total = students_total.await?;
-        return Ok(Json(Class {
+        let (students_total, (students_participating, activities)) =
+            tokio::try_join!(students_total, participation(&state.pool, classroom))?;
+        return Ok(Json(ClassDashboard::Admin(ClassParticipation {
             masked: true,
             students_total,
-            students_participating: 0,
-            completed: 0,
-            activities: vec![],
-        }));
+            students_participating,
+            activities,
+        })));
     }
     // 只有學生會有對話；事後被移出名單或改成教師也不影響已完成的對話（S-01.4）。
     // 內連接教室與活動：從題目庫開始的個人練習不屬於任何教室，教師看不到，也不納入統計（S-02.1、S-14）。
@@ -227,14 +275,13 @@ pub(crate) async fn class(
                 s.claim, s.reasons, g.name AS group_name
          FROM summaries s
          JOIN conversations c ON c.id = s.conversation_id
-         JOIN classrooms cl ON cl.id = c.classroom_id AND ($1 OR cl.created_by = $2)
+         JOIN classrooms cl ON cl.id = c.classroom_id AND cl.created_by = $1
          JOIN activities a ON a.id = c.activity_id
          LEFT JOIN claim_groups g ON g.id = s.claim_group_id
               AND g.activity_id = c.activity_id AND g.topic_id = c.topic_id
-         WHERE s.status = 'ready' AND ($3::uuid IS NULL OR c.classroom_id = $3)
+         WHERE s.status = 'ready' AND ($2::uuid IS NULL OR c.classroom_id = $2)
          ORDER BY c.ended_at, s.conversation_id",
     )
-    .bind(cu.roles.admin)
     .bind(cu.user.id)
     .bind(classroom)
     .fetch_all(&state.pool);
@@ -251,13 +298,75 @@ pub(crate) async fn class(
     .fetch_all(&state.pool);
     let (students_total, rows, topic_rows) = tokio::try_join!(students_total, rows, topic_rows)?;
     let (students_participating, activities) = aggregate_class_rows(&rows, topic_rows);
-    Ok(Json(Class {
+    Ok(Json(ClassDashboard::Teacher(Class {
         masked: false,
         students_total,
         students_participating,
         completed: rows.len() as i64,
         activities,
-    }))
+    })))
+}
+
+/// 管理者的參與人數。範圍、排序與教師端相同，但只在資料庫內計數，不讀出主張、理由與分組。
+async fn participation(
+    pool: &PgPool,
+    classroom: Option<Uuid>,
+) -> Result<(i64, Vec<ActivityParticipation>), sqlx::Error> {
+    let total = sqlx::query_scalar(
+        "SELECT count(DISTINCT c.user_id)
+         FROM summaries s
+         JOIN conversations c ON c.id = s.conversation_id
+         JOIN classrooms cl ON cl.id = c.classroom_id
+         JOIN activities a ON a.id = c.activity_id
+         WHERE s.status = 'ready' AND ($1::uuid IS NULL OR c.classroom_id = $1)",
+    )
+    .bind(classroom)
+    .fetch_one(pool);
+    let rows = sqlx::query_as::<_, TopicParticipationRow>(
+        "WITH done AS (
+             SELECT c.activity_id, c.topic_id, c.user_id
+             FROM summaries s JOIN conversations c ON c.id = s.conversation_id
+             WHERE s.status = 'ready' AND c.activity_id IS NOT NULL
+               AND ($1::uuid IS NULL OR c.classroom_id = $1)
+         ), per_activity AS (
+             SELECT activity_id, count(*) AS completed FROM done GROUP BY activity_id
+         ), per_topic AS (
+             SELECT activity_id, topic_id, count(DISTINCT user_id) AS students
+             FROM done GROUP BY activity_id, topic_id
+         )
+         SELECT a.id AS activity_id, a.title AS activity_title,
+                t.id AS topic_id, t.title AS topic_title,
+                COALESCE(pt.students, 0) AS students_participating
+         FROM activities a
+         JOIN activity_topics at ON at.activity_id = a.id
+         JOIN topics t ON t.id = at.topic_id
+         LEFT JOIN per_activity pa ON pa.activity_id = a.id
+         LEFT JOIN per_topic pt ON pt.activity_id = a.id AND pt.topic_id = t.id
+         WHERE $1::uuid IS NULL OR a.classroom_id = $1
+         ORDER BY COALESCE(pa.completed, 0) DESC, a.title COLLATE \"C\", a.id, at.position",
+    )
+    .bind(classroom)
+    .fetch_all(pool);
+    let (total, rows) = tokio::try_join!(total, rows)?;
+    let mut activities: Vec<ActivityParticipation> = Vec::new();
+    for row in rows {
+        let topic = TopicParticipation {
+            topic_id: row.topic_id,
+            title: row.topic_title,
+            students_participating: row.students_participating,
+        };
+        match activities.last_mut() {
+            Some(activity) if activity.activity_id == row.activity_id => {
+                activity.topics.push(topic)
+            }
+            _ => activities.push(ActivityParticipation {
+                activity_id: row.activity_id,
+                title: row.activity_title,
+                topics: vec![topic],
+            }),
+        }
+    }
+    Ok((total, activities))
 }
 
 fn aggregate_class_rows(

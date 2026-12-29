@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import type { ArgumentNode, ArgumentTree } from '@/features/chat/argument-tree'
 import { ArgumentTreeExplorer } from '@/features/chat/argument-tree-explorer'
@@ -35,7 +36,7 @@ const shifted = treeOf(
   ]),
 )
 const show = (tree: ArgumentTree, labelLang: 'zh-TW' | 'en' = 'zh-TW') => {
-  const view = render(<I18nProvider initial="zh-TW"><ArgumentTreeExplorer tree={tree} labelLang={labelLang} /></I18nProvider>)
+  const view = render(<I18nProvider initial="zh-TW"><MemoryRouter><ArgumentTreeExplorer tree={tree} labelLang={labelLang} /></MemoryRouter></I18nProvider>)
   const asList = screen.queryByRole('button', { name: '改看清單' })
   if (asList) fireEvent.click(asList)
   return view
@@ -90,6 +91,11 @@ describe('argument tree list', () => {
     expect(card('考試壓力太大')).toHaveTextContent('後來反駁過')
     expect(card('作品更準')).not.toHaveTextContent('後來反駁過')
     expect(container).not.toHaveTextContent('放棄')
+  })
+
+  it('says in words that the change leads from the first claim to the current one', () => {
+    show(shifted)
+    expect(screen.getByText('想法轉變').closest('summary')).toHaveTextContent('從起初的主張轉到目前的主張')
   })
 
   it('shows only the current claim and its reasons when the position never changed', () => {

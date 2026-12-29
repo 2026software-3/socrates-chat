@@ -13,9 +13,6 @@ APP_BASE_URL 須為 localhost，LISTEN_ADDR 須為 loopback；只使用 debug bu
 $env:EXPLORATION_MODE = 'dynamic-experiment'
 $env:EXPLORATION_VIEW_ENABLED = 'true'
 $env:EXPLORATION_PARAMETERS_JSON = Get-Content .\eval\dialogue_scoring\local-research-parameters.json -Raw
-$env:EXPLORATION_STRATEGY_MODE = 'semantic'
-$env:EXPLORATION_STRUCTURED_OUTPUT = 'true'
-$env:EXPLORATION_STRATEGY_MAX_CANDIDATES = '6'
 cargo run --bin socrates-chat-backend
 ```
 

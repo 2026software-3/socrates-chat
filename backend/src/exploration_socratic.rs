@@ -16,8 +16,8 @@
 pub mod prompts;
 mod reply_shape;
 pub(crate) use reply_shape::{
-    asked_before, closed_before, dialogue_policy, first_answer_reminder, last_question,
-    topic_reminder,
+    asked_before, closed_before, concept_note, dialogue_policy, first_answer_reminder, last_check,
+    last_question, topic_reminder,
 };
 
 use prompts::File;
@@ -197,10 +197,7 @@ pub(crate) fn turn_directives(context: &Context, language: &str) -> String {
 /// 帳本：一份 JSON，參照已換成這回合的短代號（B1、E1、D1、Q1）。
 pub(crate) fn ledger(context: &Context) -> serde_json::Value {
     let refs = crate::exploration_references::LocalReferences::new(&context.registry);
-    let mut r = refs.prompt_registry(&context.registry);
-    if r.strategy.is_some() {
-        r = crate::exploration_strategy::prompt_selection(&r);
-    }
+    let r = refs.prompt_registry(&context.registry);
     let lines: Vec<_> = r
         .branches
         .iter()

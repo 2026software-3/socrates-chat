@@ -28,16 +28,14 @@ type Tx<'a> = Transaction<'a, Postgres>;
 type Db<T> = Result<T, sqlx::Error>;
 
 pub(super) fn eligible(c: &Context) -> bool {
-    c.registry.local_autonomy
-        && c.registry.strategy.is_none()
-        && c.registry.strategy_ab.is_none()
-        && c.prompt_version == LOCAL_PROMPT_VERSION
+    c.registry.local_autonomy && c.prompt_version == LOCAL_PROMPT_VERSION
 }
 
 /// Editing the student message at `seq`: put the ledger back to what it was before that
 /// message. The caller holds the conversation lock and has already deleted every later
 /// message, which cascades to their evaluations and jobs but not to the stored registry.
 /// Jobs of earlier turns stay queued; they were built on the state restored here.
+/// Applies to every dynamic conversation, with or without the background repair.
 pub(crate) async fn rewind(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
@@ -45,16 +43,15 @@ pub(crate) async fn rewind(
 ) -> Result<(), sqlx::Error> {
     let prior: Option<Json<Registry>> = sqlx::query_scalar(
         "SELECT state FROM exploration_states WHERE conversation_id=$1
-           AND repair_enabled AND mode='dynamic' AND prompt_version=$2 FOR UPDATE",
+           AND mode='dynamic' FOR UPDATE",
     )
     .bind(id)
-    .bind(LOCAL_PROMPT_VERSION)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(Json(old)) = prior else {
         return Ok(());
     };
-    if !old.local_autonomy || old.strategy.is_some() || old.strategy_ab.is_some() {
+    if !old.local_autonomy {
         return Ok(());
     }
     let kept: Option<(i64, Option<Json<Registry>>)> = sqlx::query_as(
@@ -65,7 +62,7 @@ pub(crate) async fn rewind(
     )
     .bind(id)
     .bind(seq)
-    .bind(super::local_rule_version(&old))
+    .bind(super::LOCAL_RULE_VERSION)
     .fetch_optional(&mut **tx)
     .await?;
     let restored = match kept {
@@ -109,6 +106,8 @@ pub(super) enum Origin {
 const CLAIM_CHANGED: &str = "claim_changed_without_view";
 /// A recorded statement is only "可以" or "不行", which means nothing without the question.
 const BARE_PROPOSITION: &str = "proposition_without_content";
+/// The quote leaves out the 「不」 right before it, and the claim made from it has none either.
+const LOST_NEGATION: &str = "evidence_lost_negation";
 /// The pending debt is resolved, but the only new statements are on lines created this turn.
 /// Either the line or the resolution is wrong, and which one is a question of meaning.
 const ANSWER_ELSEWHERE: &str = "answer_on_another_line";
@@ -158,6 +157,11 @@ fn has_bare_proposition(batch: &Batch) -> bool {
         .map(|e| &e.proposition)
         .chain(lines)
         .any(|p| normalize::is_bare_answer(p))
+}
+
+/// The reply already asks for something in the form of a request.
+pub(crate) fn asks_without_a_mark(reply: &str) -> bool {
+    normalize::starts_a_request(reply)
 }
 
 /// Nothing was recorded, although the model itself says the student added something, or the whole
@@ -221,6 +225,13 @@ pub(super) fn apply(
         CLAIM_CHANGED
     } else if recoverable && has_bare_proposition(batch) {
         BARE_PROPOSITION
+    } else if recoverable
+        && batch
+            .events
+            .iter()
+            .any(|e| normalize::loses_negation(student, &e.evidence, &e.proposition))
+    {
+        LOST_NEGATION
     } else if live
         && outcome.as_ref().err() == Some(&"unsupported_debt_resolution")
         && answers_elsewhere(batch, &before)
@@ -313,6 +324,7 @@ pub(super) fn retryable(reason: &str) -> bool {
             | EARLIER_EVIDENCE
             | CLAIM_CHANGED
             | BARE_PROPOSITION
+            | LOST_NEGATION
             | "branch_without_student_claim"
             | ANSWER_ELSEWHERE
             | UNRECORDED_REQUEST
@@ -349,9 +361,7 @@ pub(crate) async fn mode(pool: &PgPool, id: Uuid, context: Option<&Context>) -> 
 
 impl Mode {
     pub(crate) fn reply_schema(&self, context: Option<&Context>) -> crate::ai::ReplySchema {
-        let mut schema = crate::exploration_structured::reply_schema(
-            context.is_some_and(|c| c.registry.strategy.is_some()),
-        );
+        let mut schema = crate::exploration_structured::reply_schema();
         if matches!(self, Self::Original) {
             return schema;
         }
@@ -554,6 +564,7 @@ impl Work {
                     | EARLIER_EVIDENCE
                     | CLAIM_CHANGED
                     | BARE_PROPOSITION
+                    | LOST_NEGATION
                     | "branch_without_student_claim"
                     | ANSWER_ELSEWHERE
                     | UNRECORDED_REQUEST
@@ -564,7 +575,17 @@ impl Work {
             return None;
         }
         let b = &self.original_batch.as_ref()?.0;
-        Some(patch::paths(&self.initial_reason, b))
+        let paths = patch::paths(&self.initial_reason, b);
+        // Without a field that may be corrected, only a new recording can keep the answer.
+        (!paths.is_empty() || self.about_the_question()).then_some(paths)
+    }
+
+    /// Settled from the reply alone, without asking a model.
+    fn about_the_question(&self) -> bool {
+        matches!(
+            self.initial_reason.as_str(),
+            "question_reply_mismatch" | "missing_question_binding"
+        )
     }
 
     /// The described question is not in the reply, and the reply has no question mark. It may ask
@@ -599,15 +620,28 @@ impl Work {
                     apply(&mut c.registry.clone(), &batch, turn, origin, true).is_ok()
                 })
         };
-        if answer.is_some_and(|v| accepted(v, Origin::Rebuilt)) {
-            return None;
-        }
+        let usable = answer.filter(|v| accepted(v, Origin::Rebuilt));
         let original = &self.original_batch.as_ref()?.0;
         let first = match self.initial_reason.as_str() {
             CLAIM_CHANGED => normalize::keep_claims(original, &c.student_text).0,
             UNRECORDED_ANSWER => original.clone(),
             _ => normalize::without_question(original)?,
         };
+        if let Some(second) = usable {
+            // Only the question was in doubt, never what the student said: a second recording that
+            // leaves some of it out does not take it back. Its question is still the better one.
+            let question = !matches!(
+                self.initial_reason.as_str(),
+                CLAIM_CHANGED | UNRECORDED_ANSWER
+            );
+            if !question || normalize::keeps_events(&first, second) {
+                return None;
+            }
+            let joined = normalize::with_question_of(&first, second);
+            if accepted(&joined, Origin::Patched) {
+                return Some(joined);
+            }
+        }
         accepted(&first, Origin::Patched).then_some(first)
     }
 
@@ -622,7 +656,7 @@ impl Work {
         }
         let stale = self.initial_reason == "waiting_for_previous"
             || self.base_revision != context.registry.revision as i64;
-        let mut schema = crate::exploration_structured::reply_schema(false).schema;
+        let mut schema = crate::exploration_structured::reply_schema().schema;
         policy::constrain(&mut schema, &socratic::ledger(context));
         slim(&mut schema, context);
         let exploration = &mut schema["properties"]["exploration"];
@@ -754,7 +788,7 @@ async fn finish(
     )
     .bind(job.conversation_id)
     .bind(&c.prompt_version)
-    .bind(super::local_rule_version(&c.registry))
+    .bind(super::LOCAL_RULE_VERSION)
     .fetch_optional(&mut *tx)
     .await?;
     let own: Option<bool> = sqlx::query_scalar(
@@ -778,7 +812,7 @@ async fn finish(
     )
     .bind(job.conversation_id)
     .bind(job.student_message_id)
-    .bind(super::local_rule_version(&c.registry))
+    .bind(super::LOCAL_RULE_VERSION)
     .fetch_one(&mut *tx)
     .await?;
     if duplicate || version != Some(c.registry.revision as i64) {
@@ -802,6 +836,18 @@ async fn finish(
     )
     .await?
     .is_some();
+    // The model still says that the student added something, and still recorded nothing. The turn
+    // stands, but the answer is missing: that is no repair.
+    let missing = accepted
+        && fixed.is_some_and(|b| {
+            b["student_added"] == "something_new"
+                && b["events"].as_array().is_some_and(Vec::is_empty)
+        });
+    let method = if missing {
+        "answer_still_missing"
+    } else {
+        method
+    };
     let paths = match (job.original_batch.as_ref(), fixed) {
         (Some(old), Some(new)) => policy::changes(&old.0, new),
         _ => Value::Null,
@@ -812,8 +858,17 @@ async fn finish(
     sqlx::query("UPDATE exploration_evaluations SET debug=coalesce(debug,'{}'::jsonb) || $4::jsonb
         WHERE conversation_id=$1 AND student_message_id=$2 AND ai_message_id=$3 AND rule_version=$5")
         .bind(job.conversation_id).bind(job.student_message_id).bind(job.ai_message_id)
-        .bind(Json(audit)).bind(super::local_rule_version(&c.registry)).execute(&mut *tx).await?;
-    mark(&mut tx, job, if accepted { "applied" } else { "rejected" }).await?;
+        .bind(Json(audit)).bind(super::LOCAL_RULE_VERSION).execute(&mut *tx).await?;
+    mark(
+        &mut tx,
+        job,
+        if accepted && !missing {
+            "applied"
+        } else {
+            "rejected"
+        },
+    )
+    .await?;
     tx.commit().await
 }
 
@@ -861,11 +916,7 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
             return Ok(true);
         }
         let scope = job.scope(&c);
-        if matches!(
-            job.initial_reason.as_str(),
-            "question_reply_mismatch" | "missing_question_binding"
-        ) && !job.question_unclear()
-        {
+        if job.about_the_question() && !job.question_unclear() {
             // A stale or ambiguous reference is never an excuse to guess an old binding.
             let original = job
                 .original_batch
@@ -892,18 +943,6 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
                 )
                 .await?;
             }
-            return Ok(true);
-        }
-        if scope.as_ref().is_some_and(Vec::is_empty) {
-            finish(
-                &state.pool,
-                &job,
-                &c,
-                job.original_batch.as_ref().map(|v| &v.0),
-                "no_safe_field",
-                &normalized,
-            )
-            .await?;
             return Ok(true);
         }
         // Save the attempt before sending. A crash after this point sacrifices
@@ -1016,7 +1055,7 @@ mod tests {
             assert!(parts.system.contains("Silently predict"));
             assert!(parts.system.contains("a blank line"));
             assert!(parts.system.contains("interpret short replies"));
-            assert!(note.contains("They only ask for a summary"));
+            assert!(note.contains("They ask for a summary, also when"));
             assert!(parts.system.contains("both the judgment and the reason"));
             assert!(note.contains("No question, feedback request or final check"));
             let mut delayed = LocalPrompt {
@@ -1063,7 +1102,7 @@ mod tests {
 
     #[test]
     fn restrict_actual_schema() {
-        let mut v = crate::exploration_structured::reply_schema(false).schema;
+        let mut v = crate::exploration_structured::reply_schema().schema;
         policy::constrain(&mut v, &json!({"lines":[{"id":"B2"}]}));
         let e = &v["properties"]["exploration"]["properties"];
         let ids = json!(["B2", "NEW1", "NEW2", "NEW3", "NEW4"]);

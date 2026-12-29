@@ -4,6 +4,8 @@ use crate::exploration_socratic::prompts::{File, Prompts};
 pub(crate) const UNSCORED: &str = "r35_control_unscored";
 const STOP: &str = "R392_DIRECT_STOP";
 const AI_STOP: &str = "R392_AI_STOP";
+/// 學生可能在說自己的安危：這一回合不記帳、不評分。代碼不寫原因，稽核資料裡看不出是哪位學生的事。
+pub(crate) const SET_ASIDE: &str = "R392_SET_ASIDE";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Decision {
@@ -58,6 +60,7 @@ pub(crate) fn unscored(reason: &str) -> bool {
     matches!(
         reason,
         STOP | AI_STOP
+            | SET_ASIDE
             | "R391_DIRECT_STOP"
             | "R391_AI_STOP"
             | "R39_DIRECT_STOP"
@@ -71,6 +74,22 @@ pub(crate) fn unscored(reason: &str) -> bool {
             | "R35_STOP_REQUEST"
             | "R35_REPEAT_OFFER"
     )
+}
+
+/// 學生說要結束的同一句裡還有回答：照樣記帳。結束鈕與不再提問照舊，只有帳本把這回合當成回答。
+pub(crate) fn answer_before_stopping(
+    reason: Option<&str>,
+    exploration: Option<&serde_json::Value>,
+) -> Option<serde_json::Value> {
+    let recorded = exploration.filter(|e| {
+        reason == Some(AI_STOP)
+            && e["events"]
+                .as_array()
+                .is_some_and(|events| !events.is_empty())
+    })?;
+    let mut recorded = recorded.clone();
+    recorded["engagement"] = "answer".into();
+    Some(recorded)
 }
 
 pub(crate) fn decide<'a>(turns: impl IntoIterator<Item = (&'a str, &'a str)>) -> Decision {
@@ -92,6 +111,41 @@ pub(crate) fn decide<'a>(turns: impl IntoIterator<Item = (&'a str, &'a str)>) ->
     }
 }
 
+fn button(language: &str) -> &'static str {
+    match language {
+        "en" => "End discussion",
+        "es" => "Terminar discusión",
+        _ => "「結束討論」",
+    }
+}
+
+/// 結束鈕上的字，不含中文引號：回覆裡提到按鈕時不一定加引號。
+pub(crate) fn button_label(language: &str) -> &'static str {
+    button(language).trim_matches(['「', '」'])
+}
+
+/// 收尾的回覆後面空一行固定接這一句（需求方 2026-12-29）。模型自己寫時把意思寫反過：「想繼續的話，
+/// 可以按『結束討論』」。學生中途要的摘要不接：那不是收尾，要接著問下去（需求方 2026-12-29）。
+/// 沒有回覆文字、回覆裡還有問題，或已經提到按鈕時也不接。
+pub(crate) fn how_to_end(language: &str, reply: &str) -> Option<String> {
+    let button = button(language);
+    if reply.trim().is_empty()
+        || reply.contains(['?', '？'])
+        || reply.contains(button_label(language))
+    {
+        return None;
+    }
+    Some(match language {
+        "en" => format!(
+            "If you want to end here, press {button}. If you want to go on, just keep writing."
+        ),
+        "es" => format!(
+            "Si quieres terminar aquí, pulsa {button}. Si quieres seguir, solo tienes que escribir."
+        ),
+        _ => format!("想結束的話，可以按{button}；想繼續的話，直接接著聊就好。"),
+    })
+}
+
 /// 每回合的指示（`prompts/turn.txt`），模型回覆前最後讀到的規則。`open_point` 含學生原句，最後才填。
 pub(crate) fn instruction(
     prompts: &Prompts,
@@ -99,11 +153,7 @@ pub(crate) fn instruction(
     shown: &[&str],
     open_point: &str,
 ) -> String {
-    let button = match language {
-        "en" => "End discussion",
-        "es" => "Terminar discusión",
-        _ => "「結束討論」",
-    };
+    let button = button(language);
     prompts.render(
         File::Turn,
         shown,
@@ -114,6 +164,22 @@ pub(crate) fn instruction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_way_to_end_follows_a_conclusion_only() {
+        for language in ["zh-TW", "en", "es"] {
+            let line = how_to_end(language, "你一開始說可以。").unwrap();
+            assert!(line.contains(button(language)), "{line}");
+            assert_eq!(how_to_end(language, &line), None, "never twice");
+            assert_eq!(how_to_end(language, "那小安呢？"), None);
+            assert_eq!(
+                how_to_end(language, ""),
+                None,
+                "answered by the server later"
+            );
+        }
+    }
+
     #[test]
     fn only_deliberate_commands_skip_model() {
         assert_eq!(decide([("student", "請結束討論！")]), Decision::Stop);
@@ -147,12 +213,43 @@ mod tests {
                 "use a new story to ask about a side of the topic not discussed yet",
                 "without another story. Go back to their own idea",
                 "only repeat a word of yours with a question mark",
+                "ask about the ground of that claim, by the rules above, not another version of the case",
                 "do not do it, offer it, ask about it or let them choose",
                 "ask your last unanswered question again",
-                "Except when ending or summarizing, always finish with one",
+                "Except when ending, caring for their safety or when they want no question, always finish with one",
             ] {
                 assert!(note.contains(rule), "{language}: misses {rule:?}");
             }
+        }
+    }
+    /// 換方向的提示是看前幾回合算的，還不知道學生這一則說了新的東西。
+    #[test]
+    fn a_new_thought_is_not_left_because_earlier_turns_went_in_circles() {
+        let note = instruction(&Prompts::built_in(), "zh-TW", &["circling"], "");
+        assert!(note.contains("ignore this and stay with it"));
+    }
+
+    /// 分數到門檻的那一則，學生說的話正好和自己先前的理由衝突，卻被收尾蓋過去。
+    #[test]
+    fn a_clash_with_their_own_words_comes_before_the_closing() {
+        let note = instruction(&Prompts::built_in(), "zh-TW", &["closing"], "");
+        let check = note
+            .find("If you filled cannot_both_hold, do not close")
+            .unwrap();
+        assert!(check < note.find("OTHERWISE CLOSE NOW").unwrap());
+        assert!(note.contains("before a new story, a question about the ground and closing"));
+    }
+
+    /// 2026-12-29 用 Luna 實測：玩笑話被當成真的有危險，直接給電話，回答也沒記到。
+    #[test]
+    fn an_exaggeration_goes_on_with_the_discussion_unless_they_may_mean_it() {
+        let note = instruction(&Prompts::built_in(), "zh-TW", &[], "");
+        for rule in [
+            "Joking exaggeration about an ordinary annoyance",
+            "treat the rest as an ordinary answer and go on",
+            "If anything suggests that they mean it, follow the line above instead",
+        ] {
+            assert!(note.contains(rule), "misses {rule:?}");
         }
     }
     #[test]
@@ -195,8 +292,13 @@ mod tests {
             assert!(note.contains("go deeper immediately"));
             assert!(note.contains("Tone alone never signals an exit"));
             assert!(note.contains("even alongside an answer"));
-            assert!(note.contains("They only ask for a summary"));
-            assert!(note.contains("Leave the repeated issue"));
+            assert!(note.contains("They ask for a summary, also when the same message answers"));
+            assert!(note.contains("Asking for a summary is not a wish to end"));
+            assert!(note.contains("after a blank line ask one short question"));
+            assert!(note.contains("must follow from what you just summed up"));
+            // 需求方 2026-12-29：還沒回答的那題不能因為摘要就不見
+            assert!(note.contains("ask that same question again about the same person"));
+            assert!(note.contains("leave the repeated issue"));
         }
     }
 }

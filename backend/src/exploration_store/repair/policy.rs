@@ -26,13 +26,15 @@ pub(super) fn slim(exploration: &mut Value, evidence_links: bool) {
 pub(super) fn ask_what_was_added(exploration: &mut Value) {
     exploration["properties"]["student_added"] = json!({
         "type":"string",
-        "enum":["something_new","nothing_new","did_not_understand","complaint","other"],
+        "enum":["something_new","nothing_new","did_not_understand","already_asked","complaint","other"],
         "description":"What the student's latest message adds to the discussion, whether or not you recorded it. \
+    Saying that your case is impossible or could never happen is a view about the topic, not a complaint, however strongly they put it: something_new the first time, nothing_new when they repeat it. \
     something_new: a position, choice, reason, condition, objection, example or thinker they had not given yet, even in a few words. \
-    nothing_new: it repeats what they already said, or only agrees or says to go on. \
+    nothing_new: it repeats what they already said, or only agrees. \
     did_not_understand: they are lost or find the question too abstract. \
-    complaint: about the question or the discussion. \
-    other: anything else, such as off topic, a summary request or stopping."
+    already_asked: they say they already answered this question or were asked it before, or that it has nothing to do with the topic. \
+    complaint: any other complaint about your tone, your wording or the discussion. \
+    other: anything else, such as off topic, or a message that only asks for a summary, to go on or to stop."
     });
     if let Some(required) = exploration["required"].as_array_mut() {
         required.push(json!("student_added"));

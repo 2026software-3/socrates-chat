@@ -9,6 +9,7 @@ import { pathTo, TURN, type PlannedCard } from '@/features/chat/olive-scene'
 import { OliveTree } from '@/features/chat/olive-tree'
 import { buildWhole } from '@/features/chat/olive-whole'
 import { moveByArrow, type CameraPosition } from '@/features/chat/use-tree-camera'
+import { RoundLink } from '@/features/chat/round-link'
 import { useMeasured } from '@/hooks/use-measured'
 import { useT } from '@/i18n'
 import type { Lang } from '@/i18n/define'
@@ -87,7 +88,9 @@ export function ArgumentTreeWhole({ tree, labelLang, lens, plan, width, position
     const place = scene.places[id]!
     return (
       <div data-measure={id} className="absolute" style={{ left: place.x, top: place.y, width: place.width }}>
-        <button type="button" data-card={id} data-match={match} aria-expanded={selected === id} onFocus={(event) => uncover(event.currentTarget)}
+        <button type="button" data-card={id} data-match={match} aria-expanded={selected === id}
+          // 只有鍵盤移過來時先捲；滑鼠按下就捲，放開時會落在別處，點擊就不算了
+          onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) uncover(event.currentTarget) }}
           // 用鍵盤按下時 detail 是 0，焦點移到原句；滑鼠點選則留在卡片上
           onClick={(event) => choose(id, event.detail === 0)}
           className={cardClass(shown.look, match, cn('min-h-11 cursor-pointer scroll-mt-24 scroll-mb-4', selected === id && 'outline-2 outline-chalk'))}>
@@ -124,6 +127,7 @@ export function ArgumentTreeWhole({ tree, labelLang, lens, plan, width, position
             <Button variant="icon" className="shrink-0" aria-label={t('chat.tree.close')} onClick={close}><X aria-hidden /></Button>
           </div>
           <blockquote className="type-body whitespace-pre-wrap">{thought.quote}</blockquote>
+          <div className="-ml-4"><RoundLink thought={thought} /></div>
         </section>
       ) : null}
     </div>

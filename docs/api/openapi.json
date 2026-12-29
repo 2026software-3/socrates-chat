@@ -10819,7 +10819,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "搜尋電子郵件或顯示名稱（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
+            "description": "搜尋電子郵件、學號或顯示名稱（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
             "required": false,
             "schema": {
               "type": "string"
@@ -13037,7 +13037,7 @@
         "tags": [
           "dashboard"
         ],
-        "summary": "各活動的論點分布（只有教師）",
+        "summary": "各活動的論點分布（教師）與參與人數（管理者）",
         "operationId": "class",
         "parameters": [
           {
@@ -13053,11 +13053,11 @@
         ],
         "responses": {
           "200": {
-            "description": "班級統計，含各活動逐題參與和未表態人數。管理者僅取得遮蔽結果",
+            "description": "班級統計。教師取得各活動逐題的論點分布、參與和未表態人數；管理者的 `masked` 為 `true`，只取得參與人數",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Class"
+                  "$ref": "#/components/schemas/ClassDashboard"
                 }
               }
             }
@@ -14022,7 +14022,7 @@
           "parts"
         ],
         "summary": "購買部件",
-        "description": "本文帶學生確認的價格；與目前價格不同時回 `price_changed`，不扣點。過渡期可以不送本文（送 `null` 會回 422），此時照目前價格扣點；商店前端改為送出後，本文改為必填（#1038）。",
+        "description": "必須在 JSON 本文提供學生確認的價格 `expected_price`。與目前價格不同時回 `price_changed`，不扣點。",
         "operationId": "buy",
         "parameters": [
           {
@@ -14038,17 +14038,11 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/PurchaseRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/components/schemas/PurchaseRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -14061,7 +14055,7 @@
             }
           },
           "400": {
-            "description": "invalid_request：確認的價格為負數；bad_request：本文不是合法的 JSON",
+            "description": "invalid_request：確認的價格為負數；bad_request：缺少本文或本文不是合法的 JSON",
             "content": {
               "application/json": {
                 "schema": {
@@ -14111,7 +14105,7 @@
             }
           },
           "422": {
-            "description": "invalid_body：有本文但缺少 expected_price，或不是整數",
+            "description": "invalid_body：本文格式不符、缺少 expected_price 或價格不是整數",
             "content": {
               "application/json": {
                 "schema": {
@@ -14719,7 +14713,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "搜尋學生姓名、電子郵件或題目標題與譯名（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
+            "description": "搜尋學生姓名、學號、電子郵件或題目標題與譯名（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
             "required": false,
             "schema": {
               "type": "string"
@@ -17586,6 +17580,31 @@
           }
         }
       },
+      "ActivityParticipation": {
+        "type": "object",
+        "required": [
+          "activity_id",
+          "title",
+          "topics"
+        ],
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopicParticipation"
+            },
+            "description": "依教師設定的題目順序，包含尚無人參與的題目"
+          }
+        },
+        "additionalProperties": false
+      },
       "ActivityPatch": {
         "type": "object",
         "properties": {
@@ -18850,7 +18869,7 @@
           },
           "masked": {
             "type": "boolean",
-            "description": "管理者身分一律為 `true`：看不到分析結果（S-02.2）"
+            "description": "教師一律為 `false`"
           },
           "students_participating": {
             "type": "integer",
@@ -18862,6 +18881,50 @@
             "format": "int64"
           }
         }
+      },
+      "ClassDashboard": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Class"
+          },
+          {
+            "$ref": "#/components/schemas/ClassParticipation"
+          }
+        ],
+        "description": "依身分回傳不同內容：教師取得論點分布，管理者只取得參與人數。以 `masked` 分辨。"
+      },
+      "ClassParticipation": {
+        "type": "object",
+        "description": "管理者的班級參與概況：只有人數，沒有主張、理由、分組與未表態的數字（S-02.2）。",
+        "required": [
+          "masked",
+          "students_total",
+          "students_participating",
+          "activities"
+        ],
+        "properties": {
+          "activities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityParticipation"
+            },
+            "description": "排序與教師端相同"
+          },
+          "masked": {
+            "type": "boolean",
+            "description": "管理者一律為 `true`：主張與分析結果被遮蔽，參與人數仍是真實數字"
+          },
+          "students_participating": {
+            "type": "integer",
+            "format": "int64",
+            "description": "至少完成一場活動對話的學生數，計算範圍與教師端相同"
+          },
+          "students_total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       },
       "Classroom": {
         "type": "object",
@@ -24071,6 +24134,29 @@
             "description": "有實質主張但尚未分組的場數，不含未明確表態或缺少主張的總結。"
           }
         }
+      },
+      "TopicParticipation": {
+        "type": "object",
+        "required": [
+          "topic_id",
+          "title",
+          "students_participating"
+        ],
+        "properties": {
+          "students_participating": {
+            "type": "integer",
+            "format": "int64",
+            "description": "本活動本題有 ready 總結的學生人數，每人只計一次；含事後被移出名單的學生，可能大於 `students_total`"
+          },
+          "title": {
+            "type": "string"
+          },
+          "topic_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
       },
       "TopicPatch": {
         "type": "object",

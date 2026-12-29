@@ -96,7 +96,7 @@ describe('ClassroomAiSettingsPage', () => {
     await open()
     expect(await screen.findByDisplayValue('gpt-main')).toBeInTheDocument()
     expect(screen.getByDisplayValue('claude-fb')).toBeInTheDocument()
-    expect(screen.getByText(/系統不保證自由輸入的模型的表現/)).toBeInTheDocument()
+    expect(screen.getByText('自行輸入的模型，系統不保證表現。')).toBeInTheDocument()
     expect(screen.queryByText(/目前沿用系統 key/)).not.toBeInTheDocument()
     expect(screen.queryByText('這間教室還沒有設定模型')).not.toBeInTheDocument()
   })
@@ -117,7 +117,8 @@ describe('ClassroomAiSettingsPage', () => {
     expect(model).not.toHaveAttribute('list')
 
     await userEvent.selectOptions(screen.getByLabelText('供應商'), 'openai')
-    expect(await screen.findByText(/可從供應商目前列出的模型中選擇/)).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: '模型 ID說明' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('可從供應商目前列出的模型中選擇')
     expect(asked).toEqual(['openai'])
     const listId = model.getAttribute('list') ?? ''
     const options = Array.from(document.querySelectorAll(`datalist#${listId} option`)).map((o) => o.getAttribute('value'))
@@ -356,7 +357,7 @@ describe('ClassroomAiSettingsPage', () => {
     )
     await open()
     expect(await screen.findByRole('row', { name: /OpenAI \/ gpt-main/ })).toHaveTextContent('40')
-    expect(screen.getByText(/不顯示金額/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/\$/)
   })
 
   it('shows a load error with retry', async () => {

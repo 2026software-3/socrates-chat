@@ -5,7 +5,6 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router'
-import { toast } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/i18n'
 import { PlateCard } from '@/components/vedute/plate-card'
@@ -330,8 +329,7 @@ describe('Vedute shell primitives', () => {
     expect(screen.getByText('宙斯柱廊・第 5 輪')).toBeInTheDocument()
   })
 
-  it('renders Colophon with a coming-soon privacy note, and the guide and report link only when offered', async () => {
-    const infoSpy = vi.spyOn(toast, 'info')
+  it('renders Colophon with a link to the privacy page, and the guide and report link only when offered', async () => {
     const openGuide = vi.fn()
     const { rerender } = render(
       <I18nProvider initial="zh-TW">
@@ -344,10 +342,7 @@ describe('Vedute shell primitives', () => {
     expect(screen.getByText('ΣΩΚΡΑΤΟΥΣ ΔΙΑΤΡΙΒΗ · 2026')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '回報問題' })).toHaveAttribute('href', '/complaint')
     expect(screen.queryByRole('button', { name: '使用說明' })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: '紀錄與隱私' }))
-    expect(infoSpy).toHaveBeenCalledWith('你發現了神秘頁面，敬請期待。')
-    expect(infoSpy).toHaveBeenCalledTimes(1)
-    infoSpy.mockRestore()
+    expect(screen.getByRole('link', { name: '紀錄與隱私' })).toHaveAttribute('href', '/privacy')
 
     rerender(
       <I18nProvider initial="zh-TW">
