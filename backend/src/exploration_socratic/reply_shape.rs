@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.9.1";
+const DIALOGUE_VERSION: &str = "G6.9.2";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -416,13 +416,13 @@ mod tests {
         assert_rules(&["ask for its reason in plain words"]);
     }
 
-    /// 2026-12-29 試 G6.9.0：學生順著討論說出的想法，也一直被問「你怎麼知道」。
+    /// 需求方 2026-12-29：「詢問理由是必要的」。同一個說法不問第二次。
     #[test]
-    fn a_plain_thought_is_not_asked_for_its_ground() {
+    fn a_reason_is_asked_for_once_per_view() {
         assert_rules(&[
             "Ask for the reason of one claim once",
-            "Ask for no ground when the claim is plainly possible",
-            "Take it as said, and tell a story in which it makes a difference",
+            "whenever the student says something new without a reason, you may ask for it once",
+            "take it as their view and tell a story in which it makes a difference",
         ]);
     }
 
