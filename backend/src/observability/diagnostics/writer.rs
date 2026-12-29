@@ -431,22 +431,15 @@ impl AiActivity {
     }
 }
 
-#[cfg(test)]
-mod flush_tests {
-    use super::*;
+#[doc(hidden)]
+pub struct PendingWriteGuard(PendingWrite);
 
-    #[tokio::test]
-    async fn flushing_does_not_reserve_capacity_for_new_writes() {
-        let first = PENDING_WRITES.try_acquire().unwrap();
-        let pending = PendingWrite::new();
-        let mut flushing = Box::pin(flush());
-        assert!(futures_util::poll!(flushing.as_mut()).is_pending());
-        let second = PENDING_WRITES
-            .try_acquire()
-            .expect("flushing must not discard a concurrent event by reserving capacity");
-        drop(second);
-        drop(first);
-        drop(pending);
-        flushing.await;
-    }
+#[doc(hidden)]
+pub fn try_acquire_pending_write_for_test() -> Option<tokio::sync::SemaphorePermit<'static>> {
+    PENDING_WRITES.try_acquire().ok()
+}
+
+#[doc(hidden)]
+pub fn begin_pending_write_for_test() -> PendingWriteGuard {
+    PendingWriteGuard(PendingWrite::new())
 }

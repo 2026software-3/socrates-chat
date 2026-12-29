@@ -25,8 +25,10 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(crate) const GOOGLE: &str = "google_books";
-pub(crate) const BRAVE: &str = "brave_search";
+#[doc(hidden)]
+pub const GOOGLE: &str = "google_books";
+#[doc(hidden)]
+pub const BRAVE: &str = "brave_search";
 
 pub(crate) fn name(id: &str) -> Option<&'static str> {
     match id {
@@ -39,7 +41,8 @@ pub(crate) fn name(id: &str) -> Option<&'static str> {
 type WebSearch = (Arc<dyn BookWebSearch>, Option<Arc<dyn BookWebSearch>>);
 type Rotation = HashMap<(Option<Uuid>, &'static str), Arc<AtomicUsize>>;
 #[derive(Default)]
-pub(crate) struct Rotations(Mutex<Rotation>);
+#[doc(hidden)]
+pub struct Rotations(Mutex<Rotation>);
 
 struct Slot {
     key: UsableKey,
@@ -51,7 +54,8 @@ struct Group {
     cursor: Arc<AtomicUsize>,
 }
 #[derive(Default)]
-pub(super) struct Plan {
+#[doc(hidden)]
+pub struct Plan {
     groups: HashMap<&'static str, Vec<Group>>,
     /// Services with stored keys, including keys that are cooling down.
     configured: HashSet<&'static str>,
@@ -79,7 +83,8 @@ impl Plan {
         .await
     }
 
-    pub(super) async fn resolve(
+    #[doc(hidden)]
+    pub async fn resolve(
         pool: &PgPool,
         cipher: &crate::teacher_keys::crypto::KeyCipher,
         rotations: &Rotations,
@@ -153,7 +158,8 @@ impl Plan {
         plan
     }
 
-    pub(super) fn has(&self, service: &str) -> bool {
+    #[doc(hidden)]
+    pub fn has(&self, service: &str) -> bool {
         self.groups.get(service).is_some_and(|groups| {
             groups
                 .iter()
@@ -171,16 +177,31 @@ impl Plan {
             config.openai(),
         ))
     }
-    pub(super) async fn run<F: Future>(self, f: F) -> F::Output {
+    #[doc(hidden)]
+    pub fn web_search_with_fallback(
+        &self,
+        enabled: bool,
+        openai: Option<(String, String)>,
+    ) -> Option<WebSearch> {
+        self.web_search(&SearchFallback {
+            enabled,
+            backup: None,
+            openai,
+        })
+    }
+    #[doc(hidden)]
+    pub async fn run<F: Future>(self, f: F) -> F::Output {
         SEARCH.scope(self, f).await
     }
 }
 
-pub(super) fn available(service: &str) -> bool {
+#[doc(hidden)]
+pub fn available(service: &str) -> bool {
     SEARCH.try_with(|plan| plan.has(service)).unwrap_or(false)
 }
 
-struct Attempt {
+#[doc(hidden)]
+pub struct Attempt {
     slot: Arc<Slot>,
     teacher: bool,
     pool: PgPool,
@@ -188,10 +209,17 @@ struct Attempt {
     service: &'static str,
 }
 impl Attempt {
-    fn secret(&self) -> &str {
+    #[doc(hidden)]
+    pub fn secret(&self) -> &str {
         self.slot.key.secret()
     }
-    async fn finish(&self, operation: &str, status: Option<KeyStatus>, retry: Option<Duration>) {
+    #[doc(hidden)]
+    pub async fn finish(
+        &self,
+        operation: &str,
+        status: Option<KeyStatus>,
+        retry: Option<Duration>,
+    ) {
         if status.is_some_and(|s| s != KeyStatus::Ok) {
             self.slot.failed.store(true, Ordering::Relaxed);
         }
@@ -209,7 +237,8 @@ impl Attempt {
 }
 
 // Only advance a tier's cursor when that tier is actually reached.
-fn attempts(service: &'static str, teacher: bool) -> Vec<Attempt> {
+#[doc(hidden)]
+pub fn attempts(service: &'static str, teacher: bool) -> Vec<Attempt> {
     SEARCH
         .try_with(|plan| {
             let pool = plan.pool.as_ref()?;
@@ -367,7 +396,8 @@ async fn timed_send(
     result
 }
 
-pub(super) async fn lookup(
+#[doc(hidden)]
+pub async fn lookup(
     request: reqwest::RequestBuilder,
     service: &'static str,
     operation: &'static str,
@@ -452,6 +482,3 @@ pub(crate) async fn check(
         KeyCheck::ConnectionFailed
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -44,6 +44,23 @@ pub struct MainTreeClient {
 }
 
 impl MainTreeClient {
+    #[doc(hidden)]
+    pub fn for_test(
+        http: reqwest::Client,
+        base_url: String,
+        key: String,
+        model: String,
+        reasoning_effort: Option<String>,
+    ) -> Self {
+        Self {
+            http,
+            base_url,
+            key,
+            model,
+            reasoning_effort,
+        }
+    }
+
     pub fn from_env() -> Result<Self, TreeError> {
         let model = std::env::var("ANNOTATION_MODEL")
             .map_err(|_| TreeError::Invalid("請設定 ANNOTATION_MODEL".into()))?;
@@ -135,7 +152,8 @@ impl MainTreeClient {
     }
 }
 
-pub(super) fn parse_reasoning_effort(value: Option<&str>) -> Result<Option<String>, TreeError> {
+#[doc(hidden)]
+pub fn parse_reasoning_effort(value: Option<&str>) -> Result<Option<String>, TreeError> {
     match value.map(str::trim).filter(|s| !s.is_empty()) {
         None => Ok(None),
         Some(v @ ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")) => Ok(Some(v.into())),

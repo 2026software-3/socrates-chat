@@ -241,6 +241,7 @@ async fn rewind(
         .bind(target.seq)
         .execute(&mut *tx)
         .await?;
+    crate::exploration_store::repair::rewind(&mut tx, id, target.seq).await?;
     let message: Message = sqlx::query_as(
         "UPDATE messages SET content = $2, source = 'text', created_at = now() WHERE id = $1
          RETURNING id, role, content, source, question_type, created_at",

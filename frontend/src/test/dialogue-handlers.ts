@@ -72,6 +72,16 @@ const shiftedTree = {
   transitions: [{ from_root: 'TREE-H0', to_root: 'TREE-C0', source_round: 2, evidence: shiftQuote, label: '從拉桿改為不拉桿' }],
 }
 
+// 150 個想法、30 個並排、15 層深，原句很長：用來確認大樹仍能操作
+const chain = (depth: number): ArgumentNode[] => depth === 0 ? [] : [
+  thought(depth % 5 === 0 ? 'independent_judgment' : 'premise', depth % 5 === 0 ? 'reflect' : 'support', `往下想的第 ${16 - depth} 層`, 2, `${shiftQuote}\n`.repeat(12), chain(depth - 1)),
+]
+const largeTree = {
+  topic_id: 'TREE', title: '電車難題', node_count: 150, review_status: 'unreviewed',
+  root: { ...treeRoot, children: Array.from({ length: 30 }, (_, i) => thought('premise', 'support', `第 ${i + 1} 個理由${i % 4 === 0 ? '，而且說明寫得比較長，會換成好幾行' : ''}`, 2, shiftQuote,
+    i === 0 ? chain(14) : Array.from({ length: i <= 18 ? 4 : i <= 29 ? 3 : 0 }, (_, j) => thought('precision', 'precision', `補充 ${i + 1}-${j + 1}`, 2, shiftQuote)))) },
+}
+
 function stream(signal: AbortSignal, scenario: string, sent?: ReturnType<typeof makeMessage>) {
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -142,8 +152,8 @@ export const dialogueHandlers = [
     }, messages))
   }),
   http.get('/api/conversations/dialogue-tree-:state/argument-tree', ({ params }) => HttpResponse.json({
-    status: params.state === 'single' ? 'ready' : params.state === 'quota' ? 'missing' : params.state === 'failed' && !sessionStorage.getItem('tree-retried') ? 'failed' : 'pending',
-    tree: params.state === 'single' ? { topic_id: 'TREE', title: '電車難題', node_count: 1, review_status: 'unreviewed', root: { ...treeRoot, children: [] } } : null,
+    status: params.state === 'single' || params.state === 'large' ? 'ready' : params.state === 'quota' ? 'missing' : params.state === 'failed' && !sessionStorage.getItem('tree-retried') ? 'failed' : 'pending',
+    tree: params.state === 'single' ? { topic_id: 'TREE', title: '電車難題', node_count: 1, review_status: 'unreviewed', root: { ...treeRoot, children: [] } } : params.state === 'large' ? largeTree : null,
     prompt_version: null, completed_at: null,
   })),
   http.post('/api/conversations/dialogue-tree-:state/argument-tree', ({ params }) => {

@@ -47,12 +47,18 @@ export function photograph(only: string[]) {
   const studio = { light: new Vector3(), color: (token: string) => styles.getPropertyValue(`--${token}`).trim() }
   const images: Record<string, string> = {}
   const wanted = (id: string) => !only.length || only.includes(id)
-  if (wanted('default')) {
+  if (wanted('default') || wanted('dialogue')) {
     const canvas = document.createElement('canvas')
     const view = createView(canvas)
     view.equip(defaultOutfit)
-    view.draw(512, 768, 0)
-    images['companion-default.webp'] = webp(canvas)
+    if (wanted('default')) {
+      view.draw(512, 768, 0)
+      images['companion-default.webp'] = webp(canvas)
+    }
+    if (wanted('dialogue')) {
+      view.draw(480, 660, 0, { portrait: true })
+      images['companion-default-dialogue.webp'] = webp(canvas)
+    }
     view.dispose()
   }
   for (const slot of slots) {

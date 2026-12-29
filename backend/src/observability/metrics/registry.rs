@@ -17,7 +17,8 @@ use super::series::{
     write_scalar_gauge,
 };
 
-pub(crate) struct InFlightGuard {
+#[doc(hidden)]
+pub struct InFlightGuard {
     gauge: Arc<ShardedGauge>,
 }
 
@@ -29,7 +30,8 @@ impl Drop for InFlightGuard {
 
 /// 借用版進行中請求 RAII 守衛：免 `Arc::clone`，同時保證在 `RequestGuard::disarm()` 後
 /// 即使發生 panic 也會釋放 `http_requests_in_flight`；SSE 串流透過 `into_owned()` 交棒給 `StreamLog`。
-pub(crate) struct InFlightRef<'a> {
+#[doc(hidden)]
+pub struct InFlightRef<'a> {
     metrics: &'a Metrics,
 }
 
@@ -53,7 +55,8 @@ impl Drop for InFlightRef<'_> {
     }
 }
 
-pub(crate) struct BackgroundJobGuard {
+#[doc(hidden)]
+pub struct BackgroundJobGuard {
     metrics: Arc<Metrics>,
     job: &'static str,
     gauge: Option<Arc<AtomicI64>>,
@@ -62,7 +65,8 @@ pub(crate) struct BackgroundJobGuard {
 }
 
 impl BackgroundJobGuard {
-    pub(crate) fn finish(mut self, outcome: &'static str) {
+    #[doc(hidden)]
+    pub fn finish(mut self, outcome: &'static str) {
         self.record(outcome);
     }
 
@@ -157,12 +161,17 @@ impl Metrics {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn track_http_in_flight(&self) -> InFlightGuard {
+    #[doc(hidden)]
+    pub fn track_http_in_flight(&self) -> InFlightGuard {
         self.http_requests_in_flight.fetch_add(1, Ordering::Relaxed);
         InFlightGuard {
             gauge: Arc::clone(&self.http_requests_in_flight),
         }
+    }
+
+    #[doc(hidden)]
+    pub fn http_requests_in_flight_count(&self) -> i64 {
+        self.http_requests_in_flight.load(Ordering::Relaxed)
     }
 
     #[inline]
@@ -175,7 +184,8 @@ impl Metrics {
         self.http_requests_in_flight.fetch_sub(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_http_request(
+    #[doc(hidden)]
+    pub fn record_http_request(
         &self,
         method: &str,
         route: &str,
@@ -215,7 +225,8 @@ impl Metrics {
             .observe(&[function], duration);
     }
 
-    pub(crate) fn track_background_job(self: &Arc<Self>, job: &'static str) -> BackgroundJobGuard {
+    #[doc(hidden)]
+    pub fn track_background_job(self: &Arc<Self>, job: &'static str) -> BackgroundJobGuard {
         let gauge = self.background_jobs_in_flight.get_or_create(&[job]);
         gauge.fetch_add(1, Ordering::Relaxed);
         BackgroundJobGuard {
@@ -503,8 +514,8 @@ impl Metrics {
         out
     }
 
-    #[cfg(test)]
-    pub(crate) fn render_recorded(&self) -> String {
+    #[doc(hidden)]
+    pub fn render_recorded(&self) -> String {
         let mut out = String::new();
         write_scalar_gauge(
             &mut out,
@@ -517,6 +528,11 @@ impl Metrics {
         self.http_requests_aborted_total.render(
             &mut out,
             "socrates_http_requests_aborted_total",
+            "help",
+        );
+        self.http_request_duration_seconds.render(
+            &mut out,
+            "socrates_http_request_duration_seconds",
             "help",
         );
         self.translations_total

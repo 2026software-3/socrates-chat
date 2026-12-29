@@ -19219,6 +19219,7 @@
           "title",
           "language",
           "ended_at",
+          "turn_count",
           "student_user_id",
           "messages"
         ],
@@ -19257,6 +19258,11 @@
           },
           "title": {
             "type": "string"
+          },
+          "turn_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "對話實際回合數，語音接話可能同一回合有多則學生訊息。"
           }
         }
       },

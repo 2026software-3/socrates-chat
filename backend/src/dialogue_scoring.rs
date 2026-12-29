@@ -46,6 +46,10 @@ pub struct Parameters {
     /// 分數照算，只是越後面開的新線越不會把 H 拉回去，對話一定收得了尾。未設定時停用，序列化不變。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub novelty_tau: Option<f64>,
+    /// 把停滯與收尾的判斷接到啟用帳本修復的對話（需求方 2026-12-28）：沒記到事件的回合，只有模型說學生
+    /// 沒有新內容時才算停滯；結果只提示 AI 與學生，不自動結束。預設關閉，序列化不變。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guidance: bool,
 }
 
 impl Default for Parameters {
@@ -72,6 +76,7 @@ impl Default for Parameters {
             settle_answered: false,
             faithful_closing: false,
             novelty_tau: None,
+            guidance: false,
         }
     }
 }
