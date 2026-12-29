@@ -1085,7 +1085,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.5.0");
+    assert_eq!(debug["dialogue_policy"], "G6.6.0");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1512,7 +1512,10 @@ async fn an_off_topic_request_is_answered_by_the_server(pool: PgPool) {
     );
     let schema = &ai.schemas.lock().unwrap()[0].schema;
     let fields: Vec<_> = schema["properties"].as_object().unwrap().keys().collect();
-    assert_eq!(fields[..2], ["student_is_about", "reply"]);
+    assert_eq!(
+        fields[..3],
+        ["student_is_about", "cannot_both_hold", "reply"]
+    );
     assert_eq!(schema["required"][0], "student_is_about");
 }
 
@@ -1953,8 +1956,7 @@ async fn an_answer_is_recorded_when_the_closing_calls_it_an_end(pool: PgPool) {
 
 /// A structured reply whose first field says what the student's message is about.
 fn about(subject: &str, text: &str, b: Value) -> Script {
-    let whole =
-        json!({"student_is_about":subject,"reply":text,"question_type":"reason","exploration":b});
+    let whole = json!({"student_is_about":subject,"cannot_both_hold":null,"reply":text,"question_type":"reason","exploration":b});
     Script::Reply(vec![Box::leak(whole.to_string().into_boxed_str())])
 }
 

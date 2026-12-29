@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.5.0";
+const DIALOGUE_VERSION: &str = "G6.6.0";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -176,7 +176,6 @@ mod tests {
             "Concrete and natural",
             "Not what the student would do",
             "gave the same answer twice and you have already asked about its ground, that idea is settled",
-            "at most twice",
         ]);
     }
 
@@ -204,6 +203,18 @@ mod tests {
             "do not apologize for it, say that they are right or swap its details",
             "If they cannot say or find it too abstract, go back to a story",
             "For a ground question leave out the story",
+        ]);
+    }
+
+    /// 需求方 2026-12-29：「我有破綻不抓，不爽」。也不能反過來到處挑錯。
+    #[test]
+    fn a_slip_of_the_student_is_asked_about_once_and_without_blame() {
+        assert_rules(&[
+            "When you filled cannot_both_hold, tell no new story",
+            "both in their own words",
+            "not which of the two is right",
+            "Ask about the same pair once",
+            "A changed view is thinking in motion, not a mistake",
         ]);
     }
 

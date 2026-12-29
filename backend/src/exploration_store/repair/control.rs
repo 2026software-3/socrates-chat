@@ -216,6 +216,17 @@ mod tests {
             }
         }
     }
+    /// 分數到門檻的那一則，學生說的話正好和自己先前的理由衝突，卻被收尾蓋過去。
+    #[test]
+    fn a_clash_with_their_own_words_comes_before_the_closing() {
+        let note = instruction(&Prompts::built_in(), "zh-TW", &["closing"], "");
+        let check = note
+            .find("If you filled cannot_both_hold, do not close")
+            .unwrap();
+        assert!(check < note.find("OTHERWISE CLOSE NOW").unwrap());
+        assert!(note.contains("before a new story, a question about the ground and closing"));
+    }
+
     /// 2026-12-29 用 Luna 實測：玩笑話被當成真的有危險，直接給電話，回答也沒記到。
     #[test]
     fn an_exaggeration_goes_on_with_the_discussion_unless_they_may_mean_it() {

@@ -115,7 +115,11 @@ pub fn reply_schema(with_strategy: bool) -> crate::ai::ReplySchema {
     }
 }
 
-/// 啟用帳本修復的對話：第一個欄位先判斷這則訊息是不是在談這場討論。
+/// 寫回覆之前先填的第二個欄位：學生先前說過、和這則訊息不能同時成立的話。只寫在規則裡時，
+/// 學生自己露出的矛盾會被收尾或新情境蓋過去（2026-12-29 實測）。
+const CANNOT_BOTH_HOLD: &str = "cannot_both_hold";
+
+/// 啟用帳本修復的對話：先判斷這則訊息是不是在談這場討論、和先前說的話合不合，再寫回覆。
 pub(crate) fn ask_subject_first(schema: &mut Value) {
     use crate::ai::json_reply::{SUBJECT, Subject};
     let mut properties = json!({ SUBJECT: {
@@ -126,6 +130,10 @@ pub(crate) fn ask_subject_first(schema: &mut Value) {
     unclear_safety: it brings up suicide or self-harm so abruptly, often as a bare word that answers nothing you asked, that it could be the subject or could be about themselves; or you cannot tell whether it was only an exaggeration. \
     something_else: it asks for or talks about something unrelated to the topic, such as code, homework, another subject or whether you can do some task. \
     discussion: everything else, including short, wrong or unclear answers, confusion, complaints, saying they already answered, saying your question is unrelated, questions about the topic or your wording, wanting a summary or to stop, other distress, and suicide, death or euthanasia as a subject, in an argument or about a person in an example."
+    }, CANNOT_BOTH_HOLD: {
+        "type":["string","null"],
+        "description":"Decide this before writing the reply too. Take the reason or rule the student gave earlier and apply it to what they say or judge now, with the facts of the case they are judging. If it gives the opposite result, copy the earlier words exactly from the student's own message. Otherwise null. \
+    Null as well when they add a condition or an exception, say that they changed their mind, are unsure, joke, complain or did not understand; when the two only conflict if you guess what they mean; and when you already asked them about this pair. Most messages conflict with nothing."
     }});
     if let (Some(first), Some(rest)) = (
         properties.as_object_mut(),
@@ -135,7 +143,7 @@ pub(crate) fn ask_subject_first(schema: &mut Value) {
     }
     schema["properties"] = properties;
     if let Some(required) = schema["required"].as_array_mut() {
-        required.insert(0, json!(SUBJECT));
+        required.splice(0..0, [json!(SUBJECT), json!(CANNOT_BOTH_HOLD)]);
     }
 }
 
