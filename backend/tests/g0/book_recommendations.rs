@@ -980,7 +980,10 @@ async fn external_failure_has_complete_teacher_reference_list_and_retry_cooldown
     );
     assert_eq!(
         *sources.calls.lock().unwrap(),
-        [("Google Books", "\"正義與社會\" \"合成作者\"".into())]
+        [
+            ("Google Books", r#""正義與社會" "合成作者""#.into()),
+            ("Open Library", r#""正義與社會" "合成作者""#.into())
+        ]
     );
     assert_eq!(
         recommendation(&app, "POST", &conv, Some(&actors.student))
@@ -1610,7 +1613,7 @@ async fn bracketed_derivative_label_reaches_ai_identity_check_and_can_be_rejecte
 }
 
 #[sqlx::test]
-async fn native_language_excludes_english_across_sources_and_editions(pool: PgPool) {
+async fn native_language_boost_keeps_english_works_but_prefers_a_native_edition(pool: PgPool) {
     let sources = Arc::new(Sources {
         google: Some(vec![external("Google Books", "正義與社會", "en")]),
         ..Sources::default()
@@ -1630,9 +1633,11 @@ async fn native_language_excludes_english_across_sources_and_editions(pool: PgPo
     let books = result["recommendations"].as_array().unwrap();
     assert_eq!(
         books.len(),
-        1,
-        "native book excludes both teacher and external English books"
+        3,
+        "distinct English works remain eligible alongside Chinese books"
     );
+    assert_eq!(books[1]["work_id"], teacher.work_id.to_string());
+    assert_eq!(books[2]["source"], "google_books");
     assert_eq!(books[0]["work_id"], native.work_id.to_string());
     assert_eq!(books[0]["editions"].as_array().unwrap().len(), 1);
     assert_eq!(books[0]["editions"][0]["language"], "zh-TW");
@@ -1768,7 +1773,7 @@ async fn five_english_teacher_picks_do_not_preempt_native_external_book(pool: Pg
     finish_dialogue(&app, &actors, &conv).await;
     let result = settled(&app, &actors, &conv).await;
     assert_eq!(result["status"], "ready");
-    assert_eq!(result["recommendations"].as_array().unwrap().len(), 1);
+    assert_eq!(result["recommendations"].as_array().unwrap().len(), 5);
     assert_eq!(result["recommendations"][0]["source"], "google_books");
     assert_eq!(
         result["recommendations"][0]["editions"][0]["language"],
@@ -3420,6 +3425,7 @@ async fn staged_volumes(pool: &PgPool, first: bool, reject: bool, author: &'stat
     use socrates_chat_backend::books::sources::HttpBookSource;
     let calls = Arc::new(Mutex::new(Vec::new()));
     let log = calls.clone();
+    let classic = author == "Aristotle";
     let search = || async {
         let items = (1..=5)
             .map(|n| json!({"id": n.to_string()}))
@@ -3429,18 +3435,20 @@ async fn staged_volumes(pool: &PgPool, first: bool, reject: bool, author: &'stat
     let detail = move |axum::extract::Path(id): axum::extract::Path<String>| {
         log.lock().unwrap().push(id.clone());
         async move {
-            let title = if id == "5" || (first && id == "1") {
+            let title = if classic {
+                "The Nicomachean Ethics of Aristotle"
+            } else if id == "5" || (first && id == "1") {
                 "正義與社會"
             } else {
                 "不同書名"
             };
-            let credit = if id == "1" || author == "合成作者" {
+            let credit = if classic || id == "1" || author == "合成作者" {
                 author
             } else {
                 "大衛・休謨"
             };
             axum::Json(json!({
-                "id":id, "volumeInfo":{"title":title,"authors":[credit],"language":"zh"}
+                "id":id, "volumeInfo":{"title":title,"authors":[credit],"language": if classic {"en"} else {"zh"}}
             }))
         }
     };
@@ -3450,7 +3458,9 @@ async fn staged_volumes(pool: &PgPool, first: bool, reject: bool, author: &'stat
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let handle = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
-    let proposal = if author == "合成作者" {
+    let proposal = if classic {
+        r#"{"picks":[],"proposals":[{"title":"Nicomachean Ethics","author":"Aristotle"}]}"#
+    } else if author == "合成作者" {
         NEEDS_SOURCE
     } else {
         r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"大衛・休謨"}]}"#
@@ -3495,6 +3505,11 @@ async fn staged_volumes(pool: &PgPool, first: bool, reject: bool, author: &'stat
         ai.requests.lock().unwrap().len(),
         if reject { 3 } else { 2 }
     );
+}
+
+#[sqlx::test]
+async fn staged_google_reviews_an_original_with_article_and_author_suffix(pool: PgPool) {
+    staged_volumes(&pool, true, false, "Aristotle").await;
 }
 
 #[sqlx::test]
@@ -3630,14 +3645,16 @@ async fn optimized_equivalent_proposals_are_searched_once(pool: PgPool) {
 #[tokio::test]
 async fn optimized_parallel_details_keep_search_order() {
     use socrates_chat_backend::books::sources::HttpBookSource;
-    let second = Arc::new(tokio::sync::Notify::new());
+    // With two slots, the third request can only start after the second
+    // completes. Keep the first blocked until that happens.
+    let third = Arc::new(tokio::sync::Notify::new());
     let detail = move |axum::extract::Path(id): axum::extract::Path<String>| {
-        let second = second.clone();
+        let third = third.clone();
         async move {
             if id == "one" {
-                second.notified().await;
-            } else {
-                second.notify_one();
+                third.notified().await;
+            } else if id == "three" {
+                third.notify_one();
             }
             axum::Json(json!({"id":id,"volumeInfo":{"title":"書籍","language":"zh"}}))
         }
@@ -3646,7 +3663,7 @@ async fn optimized_parallel_details_keep_search_order() {
         .route(
             "/volumes",
             axum::routing::get(|| async {
-                axum::Json(json!({"items":[{"id":"one"},{"id":"two"}]}))
+                axum::Json(json!({"items":[{"id":"one"},{"id":"two"},{"id":"three"}]}))
             }),
         )
         .route("/volumes/{id}", axum::routing::get(detail));
@@ -3668,7 +3685,7 @@ async fn optimized_parallel_details_keep_search_order() {
             .iter()
             .map(|b| b.book.source_id.as_str())
             .collect::<Vec<_>>(),
-        ["one", "two"]
+        ["one", "two", "three"]
     );
 }
 
@@ -4058,7 +4075,20 @@ async fn original_metadata_retries_public_original_only_after_local_miss(pool: P
     let (app, actors, conv) = fixture(&pool, ai, sources.clone()).await;
     finish_dialogue(&app, &actors, &conv).await;
     let result = settled(&app, &actors, &conv).await;
-    assert!(sources.calls.lock().unwrap()[0].1.contains("實踐倫理學"));
+    let calls = sources.calls.lock().unwrap();
+    assert!(calls[0].1.contains("實踐倫理學"));
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(source, _)| *source == "Google Books")
+            .count(),
+        3,
+        "{calls:?}"
+    );
+    assert_eq!(
+        calls.last().unwrap().1,
+        r#""Practical Ethics" "Peter Singer""#
+    );
     assert_eq!(result["status"], "ready", "{result}");
     assert_eq!(
         result["recommendations"][0]["editions"][0]["title"],
@@ -4146,7 +4176,7 @@ async fn external_invalid_passage_keeps_description(pool: PgPool) {
 #[sqlx::test]
 async fn teacher_translation_search_without_ai_nomination(pool: PgPool) {
     let f=verification_fixture(&pool,VerificationScenario{
-        catalog_choice:REJECT_ALL,lookup:LookupMode::GoogleFirst,
+        catalog_choice:COVERED,lookup:LookupMode::GoogleFirst,
         detail_author:Some("合成作者（David Example）"),
         detail_description:Some("原著 The Synthetic Choice 探討公平與責任。"),
         final_choice:r#"{"picks":[{"id":"0","score":85}],"translation_ids":["0"],"proposals":[]}"#,
@@ -4162,6 +4192,7 @@ async fn teacher_translation_search_without_ai_nomination(pool: PgPool) {
     finish_dialogue(&f.app, &f.actors, &f.conv).await;
     let result = settled(&f.app, &f.actors, &f.conv).await;
     assert_eq!(result["status"], "ready");
+    assert_eq!(result["recommendations"].as_array().unwrap().len(), 1);
     assert_eq!(result["recommendations"][0]["teacher_recommended"], false);
     assert_eq!(result["recommendations"][0]["source"], "google_books");
     assert_eq!(
@@ -4442,6 +4473,297 @@ async fn unusable_nominations_without_catalog_picks_can_be_retried(pool: PgPool)
 }
 
 #[sqlx::test]
+async fn localized_nomination_already_in_catalog_skips_public_queries(pool: PgPool) {
+    let sources = Arc::new(Sources::default());
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([r#"{"picks":[{"id":"0","score":90}],"proposals":[{"title":"合成抉擇","author":"David Example","original_title":"Synthetic Choice","original_author":"David Example"}]}"#].into()),
+        ..Default::default()
+    });
+    let (app, actors, conv) = fixture(&pool, ai, sources.clone()).await;
+    let local = seed_book(&pool, None, "合成抉擇", Some("zh")).await;
+    sqlx::query(
+        "UPDATE books SET authors='作者：大衛・合成（David Example） / 譯者：合成譯者' WHERE id=$1",
+    )
+    .bind(local.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    finish_dialogue(&app, &actors, &conv).await;
+    let result = settled(&app, &actors, &conv).await;
+    assert_eq!(result["recommendations"].as_array().unwrap().len(), 1);
+    assert!(sources.calls.lock().unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn confirmed_translation_reused_by_original_without_new_queries(pool: PgPool) {
+    let mut edition = external("Google Books", "合成抉擇", "zh-TW");
+    edition.authors = Some("David Example".into());
+    edition.description = Some("原著 Synthetic Choice 探討公平。".into());
+    let sources = Arc::new(Sources {
+        google: Some(vec![edition]),
+        ..Default::default()
+    });
+    const LOCAL: &str = r#"{"picks":[],"proposals":[{"title":"合成抉擇","author":"David Example","original_title":"Synthetic Choice","original_author":"David Example"}]}"#;
+    const ORIGINAL: &str =
+        r#"{"picks":[],"proposals":[{"title":"Synthetic Choice","author":"David Example"}]}"#;
+    const TRANSLATION: &str =
+        r#"{"picks":[{"id":"0","score":85}],"translation_ids":["0"],"proposals":[]}"#;
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([LOCAL, TRANSLATION, ORIGINAL, COVERED].into()),
+        ..Default::default()
+    });
+    let (app, actors, conv) = fixture(&pool, ai, sources.clone()).await;
+    finish_dialogue(&app, &actors, &conv).await;
+    assert_eq!(settled(&app, &actors, &conv).await["status"], "ready");
+    assert_eq!(sources.calls.lock().unwrap().len(), 1);
+    let next = start_conversation(&app, &actors).await;
+    seed_student_message(&pool, &next, "合成的另一場討論").await;
+    finish_dialogue(&app, &actors, &next).await;
+    let result = settled(&app, &actors, &next).await;
+    assert_eq!(
+        result["recommendations"][0]["editions"][0]["title"], "合成抉擇",
+        "{result}"
+    );
+    assert_eq!(sources.calls.lock().unwrap().len(), 1);
+}
+
+#[sqlx::test]
+async fn linked_english_edition_does_not_trigger_duplicate_lookup(pool: PgPool) {
+    let sources = Arc::new(Sources::default());
+    let ai=Arc::new(ScriptedAi{choices:Mutex::new([r#"{"picks":[{"id":"0","score":90}],"proposals":[{"title":"Synthetic Choice","author":"David Example"}]}"#].into()),..Default::default()});
+    let (app, actors, conv) = fixture(&pool, ai, sources.clone()).await;
+    let local = seed_book(&pool, None, "合成抉擇", Some("zh")).await;
+    let original = seed_book(&pool, Some(local.work_id), "Synthetic Choice", Some("en")).await;
+    sqlx::query("UPDATE books SET authors='David Example' WHERE id=$1")
+        .bind(original.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    finish_dialogue(&app, &actors, &conv).await;
+    let result = settled(&app, &actors, &conv).await;
+    assert_eq!(
+        result["recommendations"][0]["editions"][0]["title"],
+        "合成抉擇"
+    );
+    assert!(sources.calls.lock().unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn google_failure_still_checks_open_library(pool: PgPool) {
+    check_google_failure(pool, false).await;
+}
+
+#[sqlx::test]
+async fn failed_google_precheck_still_checks_open_library(pool: PgPool) {
+    check_google_failure(pool, true).await;
+}
+
+async fn check_google_failure(pool: PgPool, precheck: bool) {
+    let sources = Arc::new(Sources {
+        ol: Some(vec![external("Open Library", "正義與社會", "zh")]),
+        ..Default::default()
+    });
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([NEEDS_SOURCE, COVERED].into()),
+        ..Default::default()
+    });
+    let (app, actors, conv) = if precheck {
+        register_fixture_pool(&pool);
+        let mut config = scripted_config();
+        config.book_lookup_mode = LookupMode::GoogleFirst;
+        let state = AppState::new(pool.clone(), config, Arc::new(FakeIdentity), ai)
+            .with_book_source(sources.clone())
+            .with_book_web_search(Arc::new(ContentSearch::default()));
+        let app = app(state);
+        let actors = seed_actors(&app).await;
+        let conv = start_conversation(&app, &actors).await;
+        seed_student_message(&pool, &conv, "什麼是公平？").await;
+        (app, actors, conv)
+    } else {
+        fixture(&pool, ai, sources.clone()).await
+    };
+    finish_dialogue(&app, &actors, &conv).await;
+    let saved = settled(&app, &actors, &conv).await;
+    assert_eq!(
+        saved["recommendations"][0]["source"], "open_library",
+        "{saved}"
+    );
+    assert_eq!(sources.calls.lock().unwrap().len(), 2);
+}
+
+#[sqlx::test]
+async fn two_native_google_picks_skip_unresolved_third_lookup(pool: PgPool) {
+    check_google_early_stop(&pool, &["甲書", "乙書", "丙書"]).await;
+}
+
+#[sqlx::test]
+async fn two_native_google_picks_skip_extra_google_variants(pool: PgPool) {
+    check_google_early_stop(&pool, &["甲書", "乙書"]).await;
+}
+
+const THREE_PROPOSALS: &str = r#"{"picks":[],"proposals":[{"title":"甲書","author":"合成作者"},{"title":"乙書","author":"合成作者"},{"title":"丙書","author":"合成作者"}]}"#;
+
+async fn check_google_early_stop(pool: &PgPool, titles: &[&str]) {
+    let sources = Arc::new(Sources {
+        google: Some(
+            titles
+                .iter()
+                .copied()
+                .map(|t| BookCandidate {
+                    source_id: t.into(),
+                    ..external("Google Books", t, "zh")
+                })
+                .collect(),
+        ),
+        ..Default::default()
+    });
+    let picks = r#"{"picks":[{"id":"0","score":80},{"id":"1","score":84}],"proposals":[]}"#;
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([THREE_PROPOSALS, picks].into()),
+        ..Default::default()
+    });
+    let (app, actors, conv) = fixture(pool, ai, sources.clone()).await;
+    finish_dialogue(&app, &actors, &conv).await;
+    let result = settled(&app, &actors, &conv).await;
+    assert_eq!(result["recommendations"].as_array().unwrap().len(), 2);
+    assert_eq!(sources.calls.lock().unwrap().len(), 3);
+    assert!(
+        sources
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(name, _)| *name == "Google Books")
+    );
+}
+
+#[sqlx::test]
+async fn google_retries_short_title_when_first_batch_has_no_matches(pool: PgPool) {
+    let sources = Arc::new(Sources {
+        only_query: Some(r#""丙書""#),
+        google: Some(vec![external("Google Books", "丙書", "zh")]),
+        ol: Some(vec![]),
+        ..Default::default()
+    });
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([THREE_PROPOSALS, COVERED].into()),
+        ..Default::default()
+    });
+    let (app, actors, conv) = fixture(&pool, ai, sources.clone()).await;
+    finish_dialogue(&app, &actors, &conv).await;
+    let result = settled(&app, &actors, &conv).await;
+    assert_eq!(
+        result["recommendations"][0]["editions"][0]["title"], "丙書",
+        "{result}"
+    );
+    let calls = sources.calls.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(name, _)| *name == "Google Books")
+            .count(),
+        6
+    );
+}
+
+#[sqlx::test]
+async fn one_google_match_and_two_short_title_hits_share_a_review(pool: PgPool) {
+    mixed_google_review(&pool, false).await;
+}
+
+#[sqlx::test]
+async fn two_editions_of_one_nomination_still_share_the_continuation_review(pool: PgPool) {
+    mixed_google_review(&pool, true).await;
+}
+
+async fn mixed_google_review(pool: &PgPool, duplicate: bool) {
+    struct Mixed(bool);
+    #[async_trait]
+    impl BookSource for Mixed {
+        fn google_available(&self) -> bool {
+            true
+        }
+        async fn search(&self, _: &str) -> Result<Vec<BookCandidate>, BookSourceError> {
+            unreachable!()
+        }
+        async fn search_recommendations(
+            &self,
+            provider: RecommendationSource,
+            query: &str,
+        ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
+            assert_eq!(provider, RecommendationSource::GoogleBooks);
+            let t = match query {
+                r#""甲書" "合成作者""# => "甲書",
+                r#""乙書""# => "乙書",
+                r#""丙書""# => "丙書",
+                _ => return Ok(vec![]),
+            };
+            let mut hits = vec![RecommendationEdition {
+                work_id: None,
+                book: BookCandidate {
+                    source_id: t.to_owned(),
+                    ..external("Google Books", t, "zh")
+                },
+            }];
+            if self.0 && t == "甲書" {
+                let mut other = hits[0].clone();
+                other.book.source_id = "second".into();
+                other.book.title = "甲書：另一版".into();
+                hits.push(other);
+            }
+            Ok(hits)
+        }
+    }
+    let picks = r#"{"picks":[{"id":"0","score":80},{"id":"1","score":84},{"id":"2","score":85}],"proposals":[]}"#;
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([THREE_PROPOSALS, picks].into()),
+        ..Default::default()
+    });
+    let (app, actors, conv) = fixture(pool, ai.clone(), Arc::new(Mixed(duplicate))).await;
+    finish_dialogue(&app, &actors, &conv).await;
+    let result = settled(&app, &actors, &conv).await;
+    let req = ai.requests.lock().unwrap();
+    assert_eq!(
+        req[1]["candidates"].as_array().unwrap().len(),
+        3 + usize::from(duplicate)
+    );
+    assert_eq!(req.len(), 2);
+    if !duplicate {
+        assert_eq!(result["recommendations"].as_array().unwrap().len(), 3);
+    }
+}
+
+#[sqlx::test]
+async fn separate_nomination_skips_empty_catalog_call(pool: PgPool) {
+    let ai = Arc::new(PhaseAi {
+        catalog: REJECT_ALL,
+        nomination: Some(
+            r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#,
+        ),
+        ..Default::default()
+    });
+    let sources = Arc::new(Sources {
+        google: Some(vec![BookCandidate {
+            authors: Some("合成作者".into()),
+            ..external("Google Books", "正義與社會", "zh")
+        }]),
+        ..Default::default()
+    });
+    let mut config = test_config();
+    config.book_proposal_mode = ProposalMode::Parallel;
+    let (app, actors, conv) = fixture_with_config(&pool, ai.clone(), sources, config).await;
+    finish_dialogue(&app, &actors, &conv).await;
+    let result = settled(&app, &actors, &conv).await;
+    let requests = ai.requests.lock().unwrap();
+    let phases: Vec<_> = requests
+        .iter()
+        .map(|r| r["phase"].as_str().unwrap())
+        .collect();
+    assert_eq!(phases, ["proposals", "external"]);
+    assert_eq!(titles(&result), ["正義與社會"]);
+}
+
+#[sqlx::test]
 async fn unfiltered_catalog_includes_every_eligible_work(pool: PgPool) {
     sqlx::query(
         "INSERT INTO books(title,language) SELECT 'Test ' || i,'en' FROM generate_series(1,45) i",
@@ -4551,6 +4873,18 @@ mod knowledge_and_trace_and_ranking {
         )
         .await
         .unwrap();
+        for separator in [". ", " — ", " – "] {
+            let variant = Proposal {
+                title: original.title.replace('：', separator),
+                ..original.clone()
+            };
+            assert!(find(&pool, "zh-TW", &variant).await.unwrap().is_some());
+        }
+        let different = Proposal {
+            title: "正義 — 其他副標".into(),
+            ..original.clone()
+        };
+        assert!(find(&pool, "zh-TW", &different).await.unwrap().is_none());
         let hit = find(&pool, "zh-TW", &verified).await.unwrap().unwrap();
         assert!(verified.matches(&hit.editions[0].book));
         let other = Proposal {
@@ -5140,6 +5474,7 @@ mod knowledge_and_trace_and_ranking {
         Candidate {
             web_content: Vec::new(),
             source_editions: Vec::new(),
+            alternate_names: Vec::new(),
             identity_review: false,
             proposal: None,
             verification: None,
@@ -5391,14 +5726,14 @@ mod knowledge_and_trace_and_ranking {
         assert_eq!(
             lookup_queries(&resolution, &original, false).unwrap(),
             [
-                r#""《人類理解論》" "John Locke""#,
+                r#""人類理解論" "John Locke""#,
                 r#""人類理解論""#,
                 r#""人类理解论""#
             ]
         );
         assert_eq!(
             lookup_queries(&resolution, &original, true).unwrap(),
-            [r#""《人類理解論》" "John Locke""#, r#""人類理解論""#]
+            [r#""人類理解論" "John Locke""#, r#""人類理解論""#]
         );
         assert!(title_matches("人類理解論", "人类理觧论"));
         assert!(abbreviated_author("John Locke", "洛克；Locke"));
@@ -5444,7 +5779,7 @@ mod knowledge_and_trace_and_ranking {
                 .iter()
                 .map(|b| b.editions[0].title.as_str())
                 .collect::<Vec<_>>(),
-            ["external", "shared", "teacher", "close"]
+            ["translation", "external", "shared", "teacher", "close"]
         );
         assert!(
             serde_json::to_value(&selected).unwrap()[0]
@@ -5586,6 +5921,14 @@ mod knowledge_and_trace_and_ranking {
             let context = json!({"language":lang,"dialogue":[{"role":"assistant","content":assistant},{"role":"student","content":reply}]});
             let req = writing_request(&context, &writing_candidates(&books)).unwrap();
             assert_eq!(req.input["context"], context);
+            assert!(
+                req.system
+                    .contains("specific premise, hesitation or change")
+            );
+            assert!(req.system.contains("Avoid repeated sentence templates"));
+            assert!(req.input["candidates"][0].get("verification").is_none());
+            assert!(req.input["candidates"][0].get("isbn").is_none());
+
             assert_eq!(req.input["candidates"][0]["title"], "B");
             assert_eq!(req.input["candidates"][0]["description"], offered[1][1]);
             assert!(offered[1][1].contains(claim));
@@ -5898,6 +6241,62 @@ mod migrated_digest_and_embedding_tests {
         assert!(events[0][0].as_str().unwrap().contains("First note"));
         assert!(events[0][1].as_str().unwrap().contains("End marker"));
         assert!(events[1][0].as_str().unwrap().contains("New note"));
+        server.abort();
+    }
+
+    #[sqlx::test]
+    async fn existing_catalog_html_is_plain_in_responses_and_selection(pool: PgPool) {
+        let book: Book = sqlx::query_as(
+            "INSERT INTO books(title,language,description)
+             VALUES('Synthetic','en','<p>A &amp; B</p>') RETURNING *",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(serde_json::to_value(&book).unwrap()["description"], "A & B");
+        let work = get_work(&pool, book.work_id).await.unwrap().unwrap();
+        let candidate = Candidate::from_work(work, false, "en").unwrap();
+        assert_eq!(candidate.editions[0].description.as_deref(), Some("A & B"));
+    }
+
+    #[sqlx::test]
+    async fn confirmed_public_description_is_embedded_once_and_conflicts_drop_out(pool: PgPool) {
+        BookOpenAi::seed(&pool).await;
+        let app = Router::new().route(
+            "/",
+            post(|AxumJson(payload): AxumJson<Value>| async move {
+                assert_eq!(
+                    payload["input"],
+                    json!(["Example\nTest Author\nPublic book text"])
+                );
+                AxumJson(json!({
+                    "model": "synthetic-model",
+                    "data": [{"index": 0, "embedding": vec![1.0; DIMENSIONS]}],
+                    "usage": {"total_tokens": 7}
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Embeddings::synthetic(format!("http://{}/", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        sqlx::query("INSERT INTO external_book_knowledge(title_key,author_key,verified_title_key,verified_author_key,language,name,editions,identities)
+            VALUES ('example','test author','example','test author','en',$1,$2,ARRAY['source:synthetic'])")
+            .bind(sqlx::types::Json(json!({"title":"Example","author":"Test Author"})))
+            .bind(sqlx::types::Json(json!([{"book":{"description":"<p>Public book text</p>"}}])))
+            .execute(&pool).await.unwrap();
+        // The catalog indexer visits each supported language. The one English
+        // document should be requested exactly once across all passes.
+        let first = index_catalog(&pool, &client).await.unwrap();
+        assert_eq!((first.indexed, first.calls), (1, 1));
+        let second = index_catalog(&pool, &client).await.unwrap();
+        assert_eq!((second.indexed, second.calls), (0, 0));
+        // Clear its vector so a stale cache cannot hide a broken conflict filter.
+        sqlx::query("UPDATE external_book_knowledge SET conflicted=true, name=name-'retrieval'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let last = index_catalog(&pool, &client).await.unwrap();
+        assert_eq!((last.indexed, last.calls), (0, 0));
         server.abort();
     }
 }
