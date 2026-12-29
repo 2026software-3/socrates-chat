@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import {
-  ACTIVITY_CURSOR, ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM,
+  ACTIVITY_CURSOR, ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM, CLOSING_ACTIVITIES,
 } from '../../src/test/e2e-classroom-activities-data'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
@@ -149,6 +149,36 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
       await control.click({ trial: true })
     }
   }
+})
+
+test('E31 lists the activities closing soon and extends one from the card', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, detail, 'closing')
+  const card = page.getByRole('region', { name: '待處理' })
+  const titles = card.getByRole('heading', { level: 3 })
+  const [first, second, third, fourth] = CLOSING_ACTIVITIES.map(([title]) => title)
+  await expect(titles).toHaveText([first!, second!, third!])
+  await expect(card.getByText('今天 上午 9:30 截止')).toBeVisible()
+  await expect(card.getByText(/還有 3 天$/)).toBeVisible()
+  const extend = button(card, `延長截止：${first}`)
+  await expect(extend).toBeEnabled()
+  for (const control of [extend, card.getByRole('link', { name: `查看活動：${first}` })]) await expect44(control)
+  await expectNoA11yViolations(page)
+  await screenshot(page, 'activities-closing-soon')
+  const size = page.viewportSize()!
+  await page.setViewportSize({ width: 320, height: size.height })
+  await expectNoOverflow(page.locator('html'))
+  await expectNoOverflow(card)
+  await page.setViewportSize(size)
+
+  await extend.click()
+  const form = page.getByRole('dialog', { name: '編輯活動' })
+  const end = form.getByLabel('結束時間（選填）')
+  await expect(end).toBeFocused()
+  await end.fill('2026-11-20T18:00')
+  await button(form, '儲存').click()
+  await expect(form).toHaveCount(0)
+  await expect(titles).toHaveText([second!, third!, fourth!])
 })
 
 test('E31 status tabs load their own list and follow a status change', async ({ page, loginAs }) => {
