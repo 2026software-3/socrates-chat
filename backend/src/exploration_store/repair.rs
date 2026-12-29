@@ -38,6 +38,7 @@ pub(super) fn eligible(c: &Context) -> bool {
 /// message. The caller holds the conversation lock and has already deleted every later
 /// message, which cascades to their evaluations and jobs but not to the stored registry.
 /// Jobs of earlier turns stay queued; they were built on the state restored here.
+/// Applies to every dynamic conversation, with or without the background repair.
 pub(crate) async fn rewind(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
@@ -45,16 +46,15 @@ pub(crate) async fn rewind(
 ) -> Result<(), sqlx::Error> {
     let prior: Option<Json<Registry>> = sqlx::query_scalar(
         "SELECT state FROM exploration_states WHERE conversation_id=$1
-           AND repair_enabled AND mode='dynamic' AND prompt_version=$2 FOR UPDATE",
+           AND mode='dynamic' FOR UPDATE",
     )
     .bind(id)
-    .bind(LOCAL_PROMPT_VERSION)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(Json(old)) = prior else {
         return Ok(());
     };
-    if !old.local_autonomy || old.strategy.is_some() || old.strategy_ab.is_some() {
+    if !old.local_autonomy {
         return Ok(());
     }
     let kept: Option<(i64, Option<Json<Registry>>)> = sqlx::query_as(
@@ -76,6 +76,10 @@ pub(crate) async fn rewind(
             let mut fresh = Registry::new(old.parameters.clone())
                 .map_err(|_| sqlx::Error::Protocol("invalid rewind parameters".into()))?;
             fresh.local_autonomy = true;
+            fresh.strategy = old
+                .strategy
+                .map(|s| crate::exploration_strategy::State::new(s.policy));
+            fresh.strategy_ab = old.strategy_ab;
             if let Some((revision, _)) = unknown {
                 fresh.revision = revision as u64;
                 fresh.partial = true;
