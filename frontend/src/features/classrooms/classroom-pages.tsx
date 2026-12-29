@@ -398,6 +398,8 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
   )
   const activity = [...(active.data?.items ?? []), ...(archived.data?.items ?? [])].find((a) => a.id === activityId)
   const distribution = dashboard.data?.masked === false ? dashboard.data.activities.find((a) => a.activity_id === activityId) : undefined
+  const topicOrder = activity?.topic_ids ?? []
+  const summaryGroups = groupByTopic(summaries.items ?? [], topicOrder)
   // 從論點分布頁籤的「查看主張與理由」進來時帶 #topic-<id>：資料到了再捲到那一題
   const { hash } = useLocation()
   useEffect(() => {
@@ -450,7 +452,7 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
 
       <section className="space-y-3">
         <div className="flex items-center gap-2">
-          <h2 className="text-lg font-medium">{t('classrooms.studentSummaries')}</h2>
+          <h2 className="type-h2 text-ink">{t('classrooms.studentSummaries')}</h2>
           <InfoHint kind="ai" label={t('common.hint.about', { topic: t('classrooms.studentSummaries') })}>
             {t(isAdmin ? 'teacher.summaries.aiNote' : 'teacher.summaries.privacyNote')}
           </InfoHint>
@@ -459,16 +461,48 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
         {summaries.error ? <ErrorBlock error={summaries.error} onRetry={summaries.reload} /> : null}
         {summaries.items && summaries.items.length === 0 ? <EmptyBlock>{t('teacher.summaries.empty')}</EmptyBlock> : null}
         {summaries.items && summaries.items.length > 0 ? (
-          <ul className="space-y-3">
-            {summaries.items.map((r) => (
-              <SummaryCard key={r.conversation_id} row={r} />
-            ))}
-          </ul>
+          topicOrder.length > 1 || summaryGroups.length > 1 ? (
+            <div className="space-y-6">
+              {summaryGroups.map(({ id, title: topicTitle, rows }) => {
+                const heading = topicTitles.get(id) ?? topicTitle
+                return (
+                  <section key={id} aria-label={t('classrooms.studentSummariesOf', { title: heading })} className="space-y-3">
+                    <h3 className="type-h3 border-b border-ink pb-2 wrap-anywhere text-ink">{heading}</h3>
+                    <SummaryList rows={rows} showTopic={false} />
+                  </section>
+                )
+              })}
+            </div>
+          ) : <SummaryList rows={summaries.items} />
         ) : null}
         <LoadMore hasMore={summaries.hasMore} loading={summaries.loadingMore} error={summaries.moreError} onLoadMore={summaries.loadMore} />
       </section>
     </Page>
   )
+}
+
+function SummaryList({ rows, showTopic }: { rows: TeacherSummary[]; showTopic?: boolean }) {
+  return (
+    <ul className="space-y-3">
+      {rows.map((row) => <SummaryCard key={row.conversation_id} row={row} showTopic={showTopic} />)}
+    </ul>
+  )
+}
+
+/** 同一題的總結放在一起，依活動的題目順序；已刪除的題目排最後（S-04.7）。 */
+function groupByTopic(rows: TeacherSummary[], topicOrder: string[]) {
+  const groups = new Map<string, { id: string; title: string; rows: TeacherSummary[] }>()
+  for (const row of rows) {
+    const id = row.topic_id ?? row.title
+    const group = groups.get(id)
+    if (group) group.rows.push(row)
+    else groups.set(id, { id, title: row.title, rows: [row] })
+  }
+  const rank = (id: string) => {
+    const index = topicOrder.indexOf(id)
+    return index < 0 ? topicOrder.length : index
+  }
+  return [...groups.values()].sort((a, b) => rank(a.id) - rank(b.id))
 }
 
 export function ClassroomStudentPage() {
