@@ -39,12 +39,10 @@ export function MyClassroomsPage() {
   const { lang } = useI18n()
   const { data, loading, error, reload } = useFetch<Available>(`/api/catalog?language=${lang}`)
   const classrooms = groupClassrooms(data?.activities ?? [], lang)
-  const scope = t('student.classrooms.scope')
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title={t('shell.area.student.classrooms')} description={scope} />
-      <p className="type-body text-ink-soft md:hidden">{scope}</p>
+      <PageHeader title={t('shell.area.student.classrooms')} hint={t('student.classrooms.scope')} />
       {error && (
         <Alert kind="error">
           <h2 className="type-h3">{t('student.classrooms.loadError')}</h2>

@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { UsagePanel } from '@/features/keys/usage-panel'
 import { errorText, useI18n, useT, type MessageKey } from '@/i18n'
 import { api, isAbortError } from '@/lib/api'
@@ -144,6 +145,10 @@ export function KeysPage() {
               <FlaskConical aria-hidden />
               {testing === k.id ? t('keys.test.running') : t('keys.test')}
             </Button>
+            {/* 書目搜尋的 key 按下測試會先跳確認，說明在那裡 */}
+            {searchService(k.provider) ? null : (
+              <InfoHint label={t('common.hint.about', { topic: t('keys.test') })} className="my-0">{t('keys.test.notice')}</InfoHint>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -184,7 +189,6 @@ export function KeysPage() {
             </Button>
           </div>
         </div>
-        <p className="text-muted-foreground text-xs">{t(searchService(k.provider) ? 'keys.search.test' : 'keys.test.notice')}</p>
         <div aria-live="polite">
           {result === 'usable' ? (
             <p role="status" className="text-sm text-green-700 dark:text-green-400">
@@ -224,7 +228,7 @@ export function KeysPage() {
   }
 
   return (
-    <Page title={t('keys.title')} description={t('keys.intro')}>
+    <Page title={t('keys.title')} hint={t('keys.intro')}>
       {providers.error ? <ErrorBlock error={providers.error} onRetry={providers.reload} /> : null}
 
       <h2 id="keys-add-title" className="type-h2">{t('keys.search.ai')}</h2>

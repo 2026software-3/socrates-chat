@@ -155,7 +155,7 @@ test('E12 fits long legends and expands the reason list by keyboard', async ({ p
   const columns = await first.getByRole('list', { name: '論點分布' }).evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
   expect(columns).toBe(info.project.name === 'desktop' ? 3 : info.project.name === 'tablet' ? 2 : 1)
   for (const element of [page.locator('html'), chart, groups.first(), reason]) await expectNoOverflow(element)
-  const regroup = first.getByRole('button', { name: '重新分組' })
+  const regroup = first.getByRole('button', { name: '重新分組', exact: true })
   await expect44(regroup)
   await expectNoA11yViolations(page)
   await capture(page, 'distribution-claims')
@@ -194,7 +194,7 @@ test('E13 cancels and submits regrouping for one topic before refreshing the das
   await loginAs('teacher')
   await open(page, activity)
   const first = topic(page)
-  const regroup = first.getByRole('button', { name: '重新分組' })
+  const regroup = first.getByRole('button', { name: '重新分組', exact: true })
   const posts: unknown[] = []
   page.on('request', (request) => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === `${api}/regroup`) posts.push(request.postDataJSON())
@@ -202,7 +202,7 @@ test('E13 cancels and submits regrouping for one topic before refreshing the das
   await regroup.press('Enter')
   const dialog = page.getByRole('alertdialog')
   const cancel = dialog.getByRole('button', { name: '取消' })
-  const confirm = dialog.getByRole('button', { name: '重新分組' })
+  const confirm = dialog.getByRole('button', { name: '重新分組', exact: true })
   await expect(cancel).toBeFocused()
   await expect(dialog).toContainText(title)
   await expect(dialog).toContainText(ACTIVITY_TITLES.published)
@@ -239,16 +239,16 @@ test('shows loading, a retryable error and an empty distribution', async ({ page
   await page.evaluate(() => sessionStorage.setItem('e2e-distribution-read', 'retry'))
   await retry.click()
   await expect(page.getByText('還沒有學生完成對話，完成後這裡會顯示論點分布。')).toBeVisible()
-  await expect(page.getByRole('button', { name: '重新分組' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '重新分組', exact: true })).toHaveCount(0)
 })
 
 test('keeps the request error in the regroup dialog without losing the claims', async ({ page, loginAs }) => {
   await loginAs('teacher')
   await open(page, activity, 'regroup-error')
   const first = topic(page)
-  await first.getByRole('button', { name: '重新分組' }).click()
+  await first.getByRole('button', { name: '重新分組', exact: true }).click()
   const dialog = page.getByRole('alertdialog')
-  await dialog.getByRole('button', { name: '重新分組' }).click()
+  await dialog.getByRole('button', { name: '重新分組', exact: true }).click()
   await expect(dialog).toContainText('AI 用量已達上限')
   await dialog.getByRole('button', { name: '取消' }).click()
   await expect(first.getByTestId('claim-group')).toHaveCount(3)
@@ -259,7 +259,7 @@ test('keeps archived classroom claims readable without regrouping', async ({ pag
   await open(page, `/teacher/classrooms/${ARCHIVED_ACTIVITY_ROOM}/activities/${ARCHIVED_ROOM_ACTIVITY}`)
   const first = topic(page)
   await expect(first.getByText(LONG_REASON, { exact: true })).toBeVisible({ timeout: 15_000 })
-  await expect(page.getByRole('button', { name: '重新分組' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '重新分組', exact: true })).toHaveCount(0)
 })
 
 test('masks the administrator deep link', async ({ page, loginAs }) => {
@@ -267,7 +267,7 @@ test('masks the administrator deep link', async ({ page, loginAs }) => {
   await open(page, activity.replace('/teacher/', '/admin/'))
   await expect(page.getByText(/管理者看不到分析結果/u)).toBeVisible()
   await expect(page.getByTestId('claim-group')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '重新分組' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '重新分組', exact: true })).toHaveCount(0)
 })
 
 test('rejects the student deep link before requesting the dashboard', async ({ page, loginAs }) => {

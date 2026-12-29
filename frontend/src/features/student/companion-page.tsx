@@ -36,7 +36,7 @@ export function CompanionPage({ dressing = false }: { dressing?: boolean }) {
 
   return (
     <>
-      <PageHeader title={t('shell.area.student.companion')} description={t('companion.description')} />
+      <PageHeader title={t('shell.area.student.companion')} />
       {error && (
         <Alert kind="error" className="mb-4">
           <span>{errorText(t, error)}</span>

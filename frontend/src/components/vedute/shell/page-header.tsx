@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { cn } from 'cn'
 import { useT } from '@/i18n'
+import { InfoHint, type InfoHintProps } from '../info-hint'
 import { sites } from '../entry/plan'
 import { HEADER_WASH, type AreaSubTab, type HeaderWash, type ShellArea } from './areas'
 import { CarvedInscription } from './carved-inscription'
@@ -18,6 +19,10 @@ const WASH_CLASS: Record<Exclude<HeaderWash, 'none'>, string> = {
 export type PageHeaderProps = {
   title: ReactNode
   subtitle?: ReactNode
+  /** 背景說明（怎麼計算、為什麼有這個狀態）：收在標題旁的說明圖示。操作前一定要知道的事不要放這裡。 */
+  hint?: string
+  /** 說明圖示的種類；AI 產生的內容用 ai。 */
+  hintKind?: InfoHintProps['kind']
   crumbs?: HeaderCrumb[]
   actions?: ReactNode
   area?: ShellArea
@@ -28,12 +33,15 @@ export type PageHeaderProps = {
 export function PageHeader({
   title,
   subtitle,
+  hint,
+  hintKind,
   crumbs,
   actions,
   area,
   asHeading = true,
   className,
 }: PageHeaderProps) {
+  const t = useT()
   const building = area?.building ?? 'south'
   const plate = PLATES[building]
   const wash = HEADER_WASH[building]
@@ -99,7 +107,10 @@ export function PageHeader({
 
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-1">
-            <TitleTag className="type-h1 wrap-anywhere text-ink">{title}</TitleTag>
+            <div className="flex items-center gap-2">
+              <TitleTag className="type-h1 min-w-0 wrap-anywhere text-ink">{title}</TitleTag>
+              {hint && <InfoHint kind={hintKind} label={typeof title === 'string' ? t('common.hint.about', { topic: title }) : t('common.hint.info')}>{hint}</InfoHint>}
+            </div>
             <CarvedInscription
               text={sites[building].la}
               delayMs={380}

@@ -609,7 +609,14 @@ textarea.vedute-dialogue-input {
 }
 
 .vedute-info-hint {
-  @apply -mx-1.5 -my-3.5 inline-flex size-11 shrink-0 cursor-help items-center justify-center align-middle;
+  @apply -mx-1.5 -my-3.5 inline-flex size-11 shrink-0 cursor-help items-center justify-center;
+  /* 接在文字後面時對齊中文字的中心（基線上 0.38em）；圖示高 16，底邊往下退一半。flex 列裡不受影響。 */
+  vertical-align: calc(0.38em - --spacing(2));
+}
+
+/* 大標題的字在行框裡略低，和標題並排時圖示下移 1px 才置中。 */
+:is(h1, .type-h2, .type-h3) + .vedute-info-hint {
+  @apply translate-y-px;
 }
 
 .vedute-info-hint[data-standalone] {
