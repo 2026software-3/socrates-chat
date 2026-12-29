@@ -1015,12 +1015,30 @@ mod tests {
             let note = parts.turn_state.unwrap();
             assert!(note.contains("engagement end"));
             assert_eq!(note.contains("The score is advisory"), ready);
-            assert!(parts.system.contains("R3.9.2 transcript-first"));
+            assert!(parts.system.contains("R3.9.3 transcript-first"));
             assert!(!parts.system.contains("nearest comparison"));
             assert!(parts.system.contains("Silently predict"));
             assert!(parts.system.contains("a blank line"));
+            assert!(
+                parts
+                    .system
+                    .contains("First acknowledge the latest answer neutrally")
+            );
+            assert!(parts.system.contains("read your last three questions"));
+            assert!(
+                parts
+                    .system
+                    .contains("Every 3 to 5 substantive student answers")
+            );
+            assert!(
+                parts
+                    .system
+                    .contains("connect the next question explicitly")
+            );
+            assert!(note.contains("SAFETY FIRST"));
+            assert!(note.contains("a message that also answers your last question"));
             assert!(parts.system.contains("interpret short replies"));
-            assert!(note.contains("They only ask for a summary"));
+            assert!(note.contains("They ask for a summary"));
             assert!(parts.system.contains("both the judgment and the reason"));
             assert!(note.contains("No question, feedback request or final check"));
             let mut delayed = LocalPrompt {
@@ -1029,7 +1047,7 @@ mod tests {
             };
             Mode::Delayed.adjust(&mut delayed, &c, "Topic", "en", Hints::On);
             let delayed_note = delayed.turn_state.unwrap();
-            assert!(delayed_note.contains("THIS TURN (R3.9.2)"));
+            assert!(delayed_note.contains("THIS TURN (R3.9.3)"));
             assert!(delayed_note.contains("LEDGER_DELAYED"));
             assert!(!delayed_note.contains("The score is advisory"));
             assert!(!parts.system.contains("Stay on it until"));
