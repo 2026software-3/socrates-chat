@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { useLocation } from 'react-router'
 import { toast } from 'sonner'
@@ -24,6 +24,7 @@ import {
   type ConversationWorkspaceMode,
   type ShellHeaderContextValue,
 } from '@/components/vedute/shell'
+import { arrive } from '@/components/vedute/entry/passage'
 import { sites } from '@/components/vedute/entry/plan'
 import { WorkspaceContext } from '@/components/page'
 import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
@@ -86,6 +87,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
 
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const sheetTriggerRef = useRef<HTMLElement | null>(null)
+  const mainRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => arrive(mainRef.current), []) // 剛從入口登入時才有動作
 
   const balance = useFetch<{ balance: number }>(
     role === 'student' && focusConfig === null ? '/api/points' : null,
@@ -248,7 +251,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             />
 
             <div className="vedute-work-main flex min-w-0 flex-1 flex-col bg-surface">
-              <main className="flex min-w-0 flex-1 flex-col">
+              <main ref={mainRef} tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
                 <AiJobsIndicator />
                 <div ref={setHeaderSlot} data-vedute-header-slot="" className="empty:hidden" />
                 {pageHeaderCount === 0 && currentArea && (

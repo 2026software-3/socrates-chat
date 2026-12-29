@@ -5,6 +5,7 @@ import { useT } from '@/i18n'
 import { canMove } from './can-move'
 import './entry.css'
 import { modeOf } from './layout'
+import { leave } from './passage'
 import { places, sites, type Place } from './plan'
 import type { Phase, Story } from './story'
 
@@ -29,6 +30,9 @@ type EntryProps = {
   start: 'story' | 'login'
   /** 正在送出，不能退回故事 */
   busy: boolean
+  /** 登入成功，要進內頁了：先把地圖留在畫面上（passage.ts），再呼叫 onLeave 換頁 */
+  leaving: boolean
+  onLeave: () => void
   /** 頁首的語言切換 */
   actions: ReactNode
   /** 登入表單 */
@@ -39,7 +43,7 @@ type EntryProps = {
  * 產品的入口：捲動時跟著句點走過雅典的阿哥拉，最後停在登入；頁首的按鈕隨時可以直接進登入。
  * 減少動態或沒有 WebGL 時，同一份內容排成一般頁面，表單直接可用。
  */
-export function Entry({ start, busy, actions, children }: EntryProps) {
+export function Entry({ start, busy, leaving, onLeave, actions, children }: EntryProps) {
   const t = useT()
   const [still, setStill] = useState(() => !canMove())
   const [first] = useState(start)
@@ -50,6 +54,12 @@ export function Entry({ start, busy, actions, children }: EntryProps) {
   const loginRef = useRef<HTMLElement>(null)
   const storyRef = useRef<Story | null>(null)
   const early = useRef(false) // 動畫還沒載好就按了登入
+
+  const depart = useEffectEvent(() => {
+    leave(rootRef.current, storyRef.current?.print() ?? null)
+    onLeave()
+  })
+  useEffect(() => { if (leaving) depart() }, [leaving])
 
   const isBusy = useEffectEvent(() => busy)
   const settle = useEffectEvent(() => { if (phase !== 'story') loginRef.current?.scrollIntoView() })
