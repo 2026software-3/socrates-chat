@@ -1,4 +1,4 @@
-import { useAui, useAuiState } from '@assistant-ui/react'
+import { useAui, useAuiEvent, useAuiState } from '@assistant-ui/react'
 import {
   AudioLines, AudioWaveform, CircleAlert, CircleCheck, CircleDashed, CircleHelp, CircleMinus, CircleSlash, Ear, Ellipsis,
   CircleDotDashed, Mic, Repeat, Send, Settings, SlidersHorizontal, Square, Timer, TriangleAlert, Volume2, VolumeX, type LucideIcon,
@@ -193,6 +193,9 @@ export function VoiceControls({
     onSource,
   }
   const v = useVoice(host, reply)
+  useAuiEvent('composer.send', ({ messageId }) => {
+    if (messageId === undefined) v.onComposerSend()
+  })
   const [fellBack, setFellBack] = useState(false)
   const rt = useRealtimeVoice(realtime, true, () => {
     setFellBack(true)

@@ -214,6 +214,11 @@ span:has(> .vedute-switch:disabled) + .vedute-label.type-switch-label {
   transition: background-size var(--vedute-motion);
 }
 
+/* Edge 自帶的顯示密碼按鈕，和我們的重複 */
+.vedute-password::-ms-reveal {
+  display: none;
+}
+
 .vedute-input::placeholder,
 .vedute-input[data-placeholder] {
   @apply text-placeholder;
@@ -620,7 +625,19 @@ textarea.vedute-dialogue-input {
 }
 
 .vedute-info-hint-content {
-  @apply type-note z-50 max-w-xs border border-ink bg-paper px-3 py-2 text-ink;
+  @apply type-note z-50 border border-ink bg-paper px-3 py-2 text-ink;
+  /* 螢幕比 20rem 窄時（例如 320 寬）縮到可用寬度，不超出畫面 */
+  max-width: min(var(--container-xs), var(--radix-tooltip-content-available-width));
+}
+
+/* 純圖示按鈕的名稱提示：外層的上下內距蓋住與按鈕之間的空隙，滑鼠移到提示上時不會中斷。
+   對話框開著時 body 不收指標事件，這裡要自己打開。 */
+.vedute-icon-tooltip {
+  @apply pointer-events-auto z-50 max-w-xs py-1.5;
+}
+
+.vedute-icon-tooltip > span {
+  @apply type-note block border border-ink bg-paper px-2 py-1 text-ink wrap-anywhere;
 }
 
 .vedute-title-link {

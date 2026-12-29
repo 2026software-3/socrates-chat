@@ -1,15 +1,13 @@
 //! Durable public edition evidence. Never reuse a previous student's selection.
 use super::{selection::Proposal, verification::Resolution};
-use crate::books::{sources::RecommendationEdition, verifications::Identity};
+use crate::books::sources::{RecommendationEdition, search_key as collapse_lower};
+use crate::books::verifications::Identity;
 use sqlx::{PgPool, types::Json};
 
-fn normalize(s: &str) -> String {
+#[doc(hidden)]
+pub fn normalize(s: &str) -> String {
     // Keep punctuation and subtitles that distinguish different editions or authors.
-    hanconv::t2s(s)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    collapse_lower(&hanconv::t2s(s))
 }
 
 fn keys(proposal: &Proposal) -> (String, String) {
@@ -39,10 +37,27 @@ fn title_variants(title: &str) -> Vec<String> {
 }
 
 fn colon_variants(title: &str) -> Vec<String> {
-    let Some((main, sub)) = title.split_once([':', '：']) else {
+    let Some((main, sub)) = title
+        .split_once([':', '：'])
+        .or_else(|| title.split_once(" — "))
+        .or_else(|| title.split_once(" – "))
+        .or_else(|| {
+            title
+                .split_once(". ")
+                .filter(|(head, _)| head.chars().count() >= 2)
+        })
+    else {
         return vec![title.to_owned()];
     };
     let mut titles = vec![title.to_owned()];
+    for separator in [". ", " — ", " – "] {
+        titles.push(format!(
+            "{}{}{}",
+            main.trim_end(),
+            separator,
+            sub.trim_start()
+        ));
+    }
     for colon in [":", "："] {
         for left in ["", " "] {
             for right in ["", " "] {
@@ -110,7 +125,8 @@ fn bilingual_parts<'a>(local: &'a str, latin: &'a str) -> Option<(&'a str, &'a s
 
 // Some providers list the transliterated surname alongside a full name.
 // Its presence in a contributor list does not make the surname a new alias.
-fn surname_only(stored: &str, query: &str) -> bool {
+#[doc(hidden)]
+pub fn surname_only(stored: &str, query: &str) -> bool {
     author_key(stored)
         .split(['(', '（', ';', '；', ',', '，'])
         .any(|part| {
@@ -122,7 +138,12 @@ fn surname_only(stored: &str, query: &str) -> bool {
 
 // Use only full names attested by this edition. Do not split a Latin name at
 // a comma or take a contributor listed after a translator/editor credit.
-fn edition_author(names: &str, query: &str) -> bool {
+pub(super) fn matches_credit(names: &str, author: &str) -> bool {
+    edition_author(names, &author_key(&normalize(author)))
+}
+
+#[doc(hidden)]
+pub fn edition_author(names: &str, query: &str) -> bool {
     let names = normalize(names);
     // A verified page may join the same bilingual credits with a comma.
     // Require both complete names in order, never a subset or a role credit.
@@ -244,7 +265,8 @@ struct StoredIdentity {
     entry: Identity,
 }
 
-pub(super) async fn find(
+#[doc(hidden)]
+pub async fn find(
     pool: &PgPool,
     language: &str,
     proposal: &Proposal,
@@ -260,12 +282,7 @@ pub(super) async fn find(
     aliases.extend(titles.iter().map(hanconv::s2t));
     // Preserve the source spelling too. A traditional-to-simplified round
     // trip can change characters in an edition label.
-    let spelling = proposal
-        .title
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
+    let spelling = collapse_lower(&proposal.title);
     aliases.extend(title_variants(&spelling));
     let rows = sqlx::query_as::<_, StoredIdentity>(
         "SELECT title_key,author_key,verified_title_key,verified_author_key,conflicted,
@@ -360,7 +377,30 @@ pub(super) async fn find(
     }))
 }
 
-pub(super) async fn remember(
+// Reuse the public edition under the attested original name as well as its
+// translated title. Do not attach other editions from the provider's batch.
+pub(super) async fn remember_translation(
+    pool: &PgPool,
+    language: &str,
+    original: &Proposal,
+    resolution: &Resolution,
+    edition: &RecommendationEdition,
+) -> Result<(), sqlx::Error> {
+    if find(pool, language, original).await?.is_none() {
+        remember(
+            pool,
+            language,
+            original,
+            resolution,
+            std::slice::from_ref(edition),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+#[doc(hidden)]
+pub async fn remember(
     pool: &PgPool,
     language: &str,
     proposal: &Proposal,
@@ -395,254 +435,4 @@ pub(super) async fn remember(
     .execute(pool)
     .await?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::books::sources::BookCandidate;
-
-    #[test]
-    fn edition_alias_excludes_partial_names_and_other_roles() {
-        assert!(surname_only("麦可．桑德尔（michael j. sandel）", "桑德尔"));
-        assert!(!surname_only(
-            "麦可．桑德尔（michael j. sandel）",
-            "michael j. sandel"
-        ));
-        for (names, bad) in [
-            ("Synthetic Author", "Author"),
-            (
-                "Synthetic Author; 譯者：Example Translator",
-                "Example Translator",
-            ),
-            ("Synthetic Author; 編者：Example Editor", "Example Editor"),
-            ("Author; Edited by Example Editor", "Example Editor"),
-            ("王小明", "王"),
-            ("Synthetic Author", "Someone Else"),
-        ] {
-            assert!(!edition_author(names, &normalize(bad)));
-        }
-    }
-
-    #[sqlx::test]
-    async fn verified_full_edition_name_reuses_exact_bilingual_credits(pool: PgPool) {
-        let original = Proposal {
-            title: "正義：合成討論".into(),
-            author: "合成作者".into(),
-            ..Default::default()
-        };
-        let verified = Proposal {
-            title: "正義: 合成討論【台灣新版】".into(),
-            author: "合成作者, Synthetic Author".into(),
-            ..Default::default()
-        };
-        let edition = RecommendationEdition {
-            work_id: None,
-            book: BookCandidate {
-                title: verified.title.clone(),
-                authors: Some("合成作者; Synthetic Author".into()),
-                source: "Google Books".into(),
-                source_id: "synthetic".into(),
-                language: Some("zh".into()),
-                isbn: None,
-                description: None,
-                publication_year: None,
-                source_url: None,
-            },
-        };
-        remember(
-            &pool,
-            "zh-TW",
-            &original,
-            &Resolution::original(original.clone()),
-            &[edition],
-        )
-        .await
-        .unwrap();
-        let hit = find(&pool, "zh-TW", &verified).await.unwrap().unwrap();
-        assert!(verified.matches(&hit.editions[0].book));
-        let other = Proposal {
-            author: "合成作者, Another Author".into(),
-            ..verified
-        };
-        assert!(find(&pool, "zh-TW", &other).await.unwrap().is_none());
-    }
-
-    #[sqlx::test]
-    async fn full_alias_only_returns_the_attesting_edition(pool: PgPool) {
-        let proposal = Proposal {
-            title: "正義".into(),
-            author: "合成作者".into(),
-            ..Default::default()
-        };
-        let edition = |id: &str, name: &str| RecommendationEdition {
-            work_id: None,
-            book: BookCandidate {
-                source: "Google Books".into(),
-                source_id: id.into(),
-                title: format!("正義：版本{id}"),
-                authors: Some(format!("合成作者; {name}")),
-                language: Some("zh".into()),
-                isbn: None,
-                publication_year: None,
-                description: None,
-                source_url: None,
-            },
-        };
-        remember(
-            &pool,
-            "zh-TW",
-            &proposal,
-            &Resolution::original(proposal.clone()),
-            &[edition("1", "First Author"), edition("2", "Second Author")],
-        )
-        .await
-        .unwrap();
-        let mut query = Proposal {
-            title: "正義: 版本1".into(),
-            author: "Second Author".into(),
-            ..Default::default()
-        };
-        assert!(find(&pool, "zh-TW", &query).await.unwrap().is_none());
-        query.author = "First Author".into();
-        let result = find(&pool, "zh-TW", &query).await.unwrap().unwrap();
-        assert_eq!(result.editions.len(), 1);
-        assert_eq!(result.editions[0].book.source_id, "1");
-    }
-
-    #[sqlx::test]
-    async fn reuse_matches_title_punctuation_and_attested_author_aliases(pool: PgPool) {
-        let original = Proposal {
-            title: "正義：一場思辨之旅".into(),
-            author: "邁可・桑德爾（Michael J. Sandel）".into(),
-            ..Default::default()
-        };
-        let edition = RecommendationEdition {
-            work_id: None,
-            book: BookCandidate {
-                source: "Google Books".into(),
-                source_id: "edition".into(),
-                title: original.title.clone(),
-                authors: Some(original.author.clone()),
-                language: Some("zh".into()),
-                isbn: None,
-                publication_year: None,
-                description: None,
-                source_url: None,
-            },
-        };
-        remember(
-            &pool,
-            "zh-TW",
-            &original,
-            &Resolution::original(original.clone()),
-            std::slice::from_ref(&edition),
-        )
-        .await
-        .unwrap();
-        let mut q = Proposal {
-            title: "《正義: 一場思辨之旅》".into(),
-            author: String::new(),
-            ..Default::default()
-        };
-        for author in [
-            "邁可．桑德爾",
-            "迈可·桑德尔",
-            "Michael J. Sandel",
-            "邁可・桑德爾(Michael J. Sandel)",
-        ] {
-            q.author = author.into();
-            assert!(
-                find(&pool, "zh-TW", &q).await.unwrap().is_some(),
-                "{author}"
-            );
-        }
-        let mut short = q.clone();
-        short.title = "正義".into();
-        short.author = "Michael J. Sandel".into();
-        assert!(find(&pool, "zh-TW", &short).await.unwrap().is_some());
-        short.author = "Sandel".into();
-        assert!(find(&pool, "zh-TW", &short).await.unwrap().is_none());
-        short.author = "Michael J. Sandel".into();
-        short.title = "正義：另一個副標".into();
-        assert!(find(&pool, "zh-TW", &short).await.unwrap().is_none());
-        for author in ["桑德爾", "Sandel", "另一位作者"] {
-            q.author = author.into();
-            assert!(find(&pool, "zh-TW", &q).await.unwrap().is_none());
-        }
-        q.author = "邁可．桑德爾".into();
-        let mut other = edition;
-        other.book.source_id = "different".into();
-        remember(
-            &pool,
-            "zh-TW",
-            &q,
-            &Resolution::original(q.clone()),
-            &[other],
-        )
-        .await
-        .unwrap();
-        assert!(find(&pool, "zh-TW", &q).await.unwrap().is_none());
-        short.title = "正義".into();
-        assert!(find(&pool, "zh-TW", &short).await.unwrap().is_none());
-        q.title = "正義：別的作品".into();
-        assert!(find(&pool, "zh-TW", &q).await.unwrap().is_none());
-    }
-
-    #[sqlx::test]
-    async fn knowledge_distinguishes_author_language_and_conflicting_isbns(pool: PgPool) {
-        let proposal = Proposal {
-            title: "《正義》".into(),
-            author: "A B".into(),
-            ..Default::default()
-        };
-        let res = Resolution::original(proposal.clone());
-        let edition = |isbn: &str| RecommendationEdition {
-            work_id: None,
-            book: BookCandidate {
-                source: "Google Books".into(),
-                source_id: "same-source".into(),
-                title: "正义".into(),
-                authors: Some("A B".into()),
-                isbn: Some(isbn.into()),
-                language: Some("zh".into()),
-                publication_year: None,
-                description: None,
-                source_url: None,
-            },
-        };
-        remember(&pool, "zh-TW", &proposal, &res, &[edition("9780306406157")])
-            .await
-            .unwrap();
-        let mut alternate = proposal.clone();
-        alternate.title = "正義（第二版）".into();
-        let mut revised = edition("9780140449334");
-        revised.book.title = alternate.title.clone();
-        remember(
-            &pool,
-            "zh-TW",
-            &alternate,
-            &Resolution::original(alternate.clone()),
-            &[revised],
-        )
-        .await
-        .unwrap();
-        alternate.title = "正義(第二版)".into();
-        assert!(find(&pool, "zh-TW", &alternate).await.unwrap().is_some());
-        alternate.title = "正義(第三版)".into();
-        assert!(find(&pool, "zh-TW", &alternate).await.unwrap().is_none());
-        let mut other = Proposal {
-            title: "正义".into(),
-            author: "a  b".into(),
-            ..Default::default()
-        };
-        assert!(find(&pool, "zh-TW", &other).await.unwrap().is_some());
-        assert!(find(&pool, "es", &other).await.unwrap().is_none());
-        other.author = "Others".into();
-        assert!(find(&pool, "zh-TW", &other).await.unwrap().is_none());
-        remember(&pool, "zh-TW", &proposal, &res, &[edition("9780140449334")])
-            .await
-            .unwrap();
-        assert!(find(&pool, "zh-TW", &proposal).await.unwrap().is_none());
-    }
 }

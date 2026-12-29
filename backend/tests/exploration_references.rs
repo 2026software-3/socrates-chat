@@ -137,6 +137,7 @@ fn versioned_alias_parsing_preserves_unknown_references_and_rejects_readding_an_
         student_id: Uuid::new_v4(),
         student_text: "rules".into(),
         previous_question_heard: true,
+        prompts: socrates_chat_backend::exploration_socratic::prompts::Prompts::built_in(),
     };
     let raw = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[{"branch":"B1","kind":"NEW_REASON","proposition":"Fair rules support equal treatment","evidence":"rules","previous_question_id":null}],"debt_operations":[],"progress_class":"NEW_REASON","engagement":"answer","next_question":null,"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false});
     let decoded = exploration_store::parse_batch(&context, &raw).unwrap();
@@ -202,6 +203,7 @@ fn new_prompt_demonstrates_creating_and_binding_a_real_debt_atomically() {
         student_id: Uuid::new_v4(),
         student_text: "I prefer not to pull".into(),
         previous_question_heard: true,
+        prompts: socrates_chat_backend::exploration_socratic::prompts::Prompts::built_in(),
     };
     let prompt = exploration_store::local_prompt(&c, "Synthetic topic", "en");
     let text = prompt

@@ -63,10 +63,11 @@ test('dresses, saves and still sees the outfit after reloading', async ({ page, 
   await expect(page.getByText('目前穿戴：休閒西裝、涼鞋、復古圓框眼鏡和橄欖枝頭冠')).toBeVisible()
   await expect(page.getByText('尚未儲存')).toBeVisible()
   await expect(page.getByRole('slider', { name: /蘇格拉底/ })).toBeInViewport()
+  // 先捲回頂端：頁籤被頂部固定列遮住一半時，axe 會誤判成觸控範圍太小。
+  await page.evaluate(() => window.scrollTo(0, 0))
   await expectNoA11yViolations(page)
   await suit.getByRole('button').blur()
   await page.mouse.move(0, 0)
-  await page.evaluate(() => window.scrollTo(0, 0))
   await expectScreenshot(page, 'student-dressing.png')
 
   await save.click()
@@ -94,6 +95,8 @@ test('clears the outfit, undoes it and asks before leaving unsaved changes', asy
   await page.getByRole('button', { name: '儲存' }).click()
   await expect(page.locator('.vedute-toast')).toContainText('e2e-outfit-save')
   await expect(page.getByText('尚未儲存')).toBeVisible()
+  // 先捲回頂端：頁籤被頂部固定列遮住一半時，axe 會誤判成觸控範圍太小。
+  await page.evaluate(() => window.scrollTo(0, 0))
   await expectNoA11yViolations(page)
 
   await page.getByRole('link', { name: '退出' }).click()
@@ -171,6 +174,7 @@ test('asks before leaving unsaved changes by any way out and puts focus back', a
   await dialog.getByRole('button', { name: '不儲存' }).click()
   await expect(page).toHaveURL(/\/companion(\?look=1)?$/)
   await expect(page.getByRole('list', { name: '目前穿戴' }).getByRole('listitem').first()).toHaveText('衣服古典長袍')
+  await page.evaluate(() => window.scrollTo(0, 0)) // 返回時還原的捲動位置會讓「編輯」被頁首蓋住一半
   await expectNoA11yViolations(page)
 })
 

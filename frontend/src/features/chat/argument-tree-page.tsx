@@ -4,14 +4,14 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { treeLanguage } from '@/features/chat/argument-tree'
-import { ArgumentTreeOutline } from '@/features/chat/argument-tree-panel'
+import { ArgumentTreeExplorer } from '@/features/chat/argument-tree-explorer'
 import { useArgumentTree } from '@/features/chat/use-argument-tree'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
 import type { ConversationDetail } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
-/** 學生自己已結束對話的邏輯樹。樹的正式畫面由 F-12.2.2 起接上，目前沿用彈窗的清單。 */
+/** 學生自己已結束對話的邏輯樹。 */
 export function ArgumentTreePage() {
   const { id = '' } = useParams()
   const t = useT()
@@ -114,13 +114,13 @@ function TreeState({ detail, keepFocus }: { detail: ConversationDetail; keepFocu
       return <ErrorNotice error={state.error} onRetry={keepFocus(check)} />
     }
     case 'ready':
-      return <ArgumentTreeOutline tree={state.tree} labelLang={treeLanguage(state.promptVersion)} />
+      return <ArgumentTreeExplorer tree={state.tree} labelLang={treeLanguage(state.promptVersion)} />
   }
 }
 
 function Notice({ kind, title, body, children }: { kind?: 'error'; title: string; body?: string; children?: ReactNode }) {
   return (
-    <Alert kind={kind}>
+    <Alert kind={kind} className="max-w-190">
       <p className="type-body">{title}</p>
       {body ? <p className="type-note">{body}</p> : null}
       {children ? <div className="mt-3">{children}</div> : null}
