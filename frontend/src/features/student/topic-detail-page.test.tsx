@@ -174,6 +174,7 @@ describe('student topic detail page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: '倫理學第一次討論' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'Trolley problem' })).toBeInTheDocument()
     expect(screen.getByText('討論題目')).toBeInTheDocument()
+    expect(screen.getAllByText('活動詳細')).toHaveLength(1)
     expect(screen.getByText('哲學概論 A 班')).toBeInTheDocument()
     expect(screen.getByText('進行中')).toBeInTheDocument()
     expect(screen.getByText('發布人：林老師')).toBeInTheDocument()

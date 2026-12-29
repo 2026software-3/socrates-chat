@@ -20,7 +20,6 @@ import { useTopicStart } from './use-topic-start'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
 
-
 function activityStatusInfo(activity: StudentActivity, status: StudentActivityStatus) {
   if (activity.completed) {
     return { tone: 'inactive' as const, labelKey: 'student.available.completed' as const, icon: CircleCheck, ended: true }
@@ -37,7 +36,7 @@ function activityStatusInfo(activity: StudentActivity, status: StudentActivitySt
 /**
  * 教室活動・活動詳細與題目詳情頁（S-04.8、F-41.17.1 R02）：
  * - 從教室活動進來時帶 `?activity=<id>`：頁首為活動名稱，內容區不使用底色大卡，
- *   依序呈現「教室活動 › 活動詳細」路徑、狀態標籤＋「討論題目」、題目大字（22/18）、圖示資訊、細線、
+ *   依序呈現狀態標籤＋「討論題目」、題目大字（22/18）、圖示資訊、細線、
  *   活動說明／引導問題／教師推薦書籍與動作列。
  * - 從個人練習題庫進來時（`/practice/:topicId`，不帶 `activity`）：顯示題目標題、引導問題與開始練習按鈕。
  */
@@ -167,20 +166,9 @@ export function TopicDetailPage() {
       }
     >
       <div className="flex max-w-3xl flex-col gap-6">
-        {/* R02 內容區頂部路徑：「教室活動 › 活動詳細」 */}
-        {activity && (
-          <nav aria-label={t('student.detail.breadcrumb')} className="type-note flex flex-wrap items-center gap-1.5 text-ink-soft">
-            <Link to={back.to} className="inline-flex min-h-11 items-center text-ink-soft underline-offset-4 hover:text-chalk hover:underline">
-              {t('student.available.activities')}
-            </Link>
-            <span aria-hidden="true">›</span>
-            <span aria-current="page" className="text-ink">{t('student.detail.breadcrumb')}</span>
-          </nav>
-        )}
-
         {/* R02 狀態標籤＋「討論題目」→ 題目大字（桌機 22，手機 18） */}
-        <div className="space-y-2">
-          {(statusInfo || activity) && (
+        {activity ? (
+          <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2.5">
               {statusInfo && (
                 <StatusChip tone={statusInfo.tone} icon={statusInfo.icon}>
@@ -188,26 +176,21 @@ export function TopicDetailPage() {
                 </StatusChip>
               )}
               <span className="type-note text-ink-soft">{t('student.detail.discussionTopic')}</span>
-              {(topic.title_pending || activity?.title_pending) && (
+              {(topic.title_pending || activity.title_pending) && (
                 <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>
               )}
             </div>
-          )}
-
-          {!activity && topic.title_pending && (
-            <div>
-              <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>
-            </div>
-          )}
-
-          {activity && (
             <h2 className="type-h3 md:type-h2 wrap-anywhere text-ink">{topic.title}</h2>
-          )}
-        </div>
+          </div>
+        ) : topic.title_pending ? (
+          <div>
+            <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>
+          </div>
+        ) : null}
 
-        {/* R02 圖示資訊列（發布、截止，若有發布人亦顯示）＋細線 */}
+        {/* R02 圖示資訊列（發布、截止，若有發布人亦顯示）；細線由下面各區塊自己的上緣畫，缺少任何一塊都不會連續兩條 */}
         {activity && (
-          <div className="type-note flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-ink-faint pb-4 text-ink-soft">
+          <div className="type-note flex flex-wrap items-center gap-x-5 gap-y-2 text-ink-soft">
             <span>{activity.classroom_name}</span>
             {publisherLabel && (
               <Meta icon={User} variant="bibliographic" value={publisherLabel} />
@@ -223,7 +206,7 @@ export function TopicDetailPage() {
 
         {/* 教師填寫的活動說明（DESIGN.md：不用底色大卡，直接在內容區排） */}
         {activity?.description && (
-          <section aria-labelledby="activity-description-heading" className="space-y-2">
+          <section aria-labelledby="activity-description-heading" className="space-y-2 border-t border-ink-faint pt-5">
             <div className="flex flex-wrap items-baseline gap-2">
               <h2 id="activity-description-heading" className="type-h3 text-ink">
                 {t('student.detail.activityDescription')}
