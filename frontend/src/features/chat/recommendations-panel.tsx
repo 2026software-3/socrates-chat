@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useMemo } from 'react'
 import { BookOpen, Calendar, CircleAlert, FileText, Languages, User } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'
 import { Alert } from '@/components/vedute/alert'
@@ -7,13 +7,15 @@ import { Button } from '@/components/vedute/button'
 import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { useRecommendations, type RecommendationTiming } from '@/features/chat/use-recommendations'
 import { recommendationCoverUrl } from '@/features/chat/recommendation-cover'
-import { errorText, useI18n, useT } from '@/i18n'
+import { useOnDeviceTranslation, type OnDeviceTranslations } from '@/lib/use-on-device-translation'
+import { errorText, useI18n } from '@/i18n'
 import { isApiError } from '@/lib/api'
 import type { BookRecommendation, RecommendationReference } from '@/lib/types'
 
-type Props = { conversationId: string } & RecommendationTiming
+type Props = { conversationId: string; sourceLanguage?: string; translations?: OnDeviceTranslations } & RecommendationTiming
 const bookGrid = 'grid grid-cols-1 gap-4 @2xl:grid-cols-2'
 
 export function RecommendationsPanel(props: Props) {
@@ -22,8 +24,33 @@ export function RecommendationsPanel(props: Props) {
   return <StudentRecommendations key={props.conversationId} {...props} />
 }
 
-function StudentRecommendations({ conversationId, ...timing }: Props) {
-  const t = useT()
+// S-06.3：理由和思考題也要保留版本書名。先匹配長書名，避免只保護共同的前綴。
+function prepareTranslation(books: BookRecommendation[]) {
+  const titles = new Set(books.flatMap(book => book.editions.map(edition => edition.title)).filter(Boolean))
+  const alternatives = [...titles].sort((a, b) => b.length - a.length).map(title => {
+    // 拉丁書名只匹配完整單字，例如 It 不應切開 Italy。中文書名可緊鄰其他漢字。
+    const start = /^[\p{Script=Latin}\d]/u.test(title) ? '(?<![\\p{Script=Latin}\\d])' : ''
+    const end = /[\p{Script=Latin}\d]$/u.test(title) ? '(?![\\p{Script=Latin}\\d])' : ''
+    return start + title.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&') + end
+  })
+  const pattern = new RegExp('(' + ['\\[(?:EMAIL|PHONE|NATIONAL_ID|STUDENT_ID)\\]', ...alternatives].join('|') + ')', 'u')
+  const texts: string[] = []
+  const fields = books.flatMap(({ reason, question }) => [reason, question]).map(field => {
+    const parts = field.split(pattern)
+    return parts.map((part, index) => {
+      if (index % 2 === 1 || !/\p{L}/u.test(part)) return part
+      return texts.push(part) - 1
+    })
+  })
+  return {
+    texts,
+    restore: (translated: string[]) => fields.map(parts =>
+      parts.map(part => typeof part === 'number' ? translated[part] : part).join('')),
+  }
+}
+
+function StudentRecommendations({ conversationId, sourceLanguage, translations, ...timing }: Props) {
+  const { t, lang } = useI18n()
   const titleId = useId()
   const referenceId = useId()
   const { state, check, request, retrying, retryError, coolingDown } = useRecommendations(conversationId, timing)
@@ -31,11 +58,18 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
   const data = error ? undefined : state.data
   const failed = data?.status === 'failed' || data?.status === 'interrupted'
   const showBooks = !state.timedOut && data?.status === 'ready' && data.recommendations.length > 0
+  const books = showBooks ? data.recommendations : undefined
+  const prepared = useMemo(() => books && prepareTranslation(books), [books])
+  const translated = useOnDeviceTranslation(sourceLanguage, lang, prepared?.texts, translations)
+  const texts = translated && prepared?.restore(translated)
   return (
     <section aria-labelledby={titleId} className="@container min-w-0 space-y-6">
-      <h2 id={titleId} className="type-body-strong text-ink">
-        {t('chat.recommendations.title')}
-      </h2>
+      <div className="flex items-center gap-2">
+        <h2 id={titleId} className="type-body-strong text-ink">
+          {t('chat.recommendations.title')}
+        </h2>
+        {showBooks && <InfoHint label={t('common.hint.about', { topic: t('chat.recommendations.title') })}>{t('chat.recommendations.purpose')}</InfoHint>}
+      </div>
       <div aria-live="polite" className="space-y-4">
         {error !== undefined ? (
           <Alert kind="error" className="space-y-2">
@@ -100,11 +134,10 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
                 <ul role="list" aria-labelledby={titleId} className={bookGrid}>
                   {data.recommendations.map((book, index) => (
                     <li key={book.work_id ?? index} className="flex min-w-0 flex-col">
-                      <RecommendationBook book={book} />
+                      <RecommendationBook book={texts ? { ...book, reason: texts[2 * index]!, question: texts[2 * index + 1]! } : book} />
                     </li>
                   ))}
                 </ul>
-                <p className="type-note text-ink-soft">{t('chat.recommendations.purpose')}</p>
               </>
             )}
           </>
@@ -112,8 +145,10 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
         {data?.status === 'pending' && !state.timedOut ? <p className="type-note text-ink-soft">{t('chat.recommendations.background')}</p> : null}
         {data?.teacher_reference_list.length ? (
           <section aria-labelledby={referenceId} className="space-y-3 border-t border-ink-faint pt-4">
-            <h3 id={referenceId} className="type-h3">{t('chat.recommendations.references')}</h3>
-            <p className="type-note text-ink-soft">{t('chat.recommendations.referenceNote')}</p>
+            <div className="flex items-center gap-2">
+              <h3 id={referenceId} className="type-h3">{t('chat.recommendations.references')}</h3>
+              <InfoHint label={t('common.hint.about', { topic: t('chat.recommendations.references') })}>{t('chat.recommendations.referenceNote')}</InfoHint>
+            </div>
             <div className={bookGrid}>
               {data.teacher_reference_list.map((book, index) => <RecommendationBook key={book.work_id ?? index} book={book} />)}
             </div>

@@ -47,6 +47,7 @@ genai = "=0.7.7"
 # hanconv（MIT，字典為 OpenCC 的 Apache-2.0）檢查繁體中文回覆是否混入簡體字。
 lingua = { version = "1.8", default-features = false, features = ["chinese", "english", "spanish"] }
 hanconv = "0.6"
+html5gum = "0.9.2"
 
 [dev-dependencies]
 # start_paused：重試測試用虛擬時鐘，不靠真實等待

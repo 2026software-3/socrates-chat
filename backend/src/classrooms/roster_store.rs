@@ -28,7 +28,7 @@ pub async fn find_import_account(
     conn: &mut PgConnection,
     student_number: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    sqlx::query_scalar("SELECT id FROM users WHERE student_id = $1 FOR UPDATE")
+    sqlx::query_scalar("SELECT id FROM users WHERE student_id = $1 FOR NO KEY UPDATE")
         .bind(student_number)
         .fetch_optional(conn)
         .await
@@ -174,7 +174,7 @@ pub async fn user_belongs_only_to_owner(
 }
 
 /// 教室名單上的學生與帳號狀態，依帳號 UUID 排序，從 `after`（不含）之後取 `limit` 筆；
-/// `search` 為 `ILIKE` 樣式（見 `pagination::like_pattern`），只比對電子郵件與顯示名稱。
+/// `search` 為 `ILIKE` 樣式（見 `pagination::like_pattern`），只比對電子郵件、學號與顯示名稱。
 pub async fn list_students(
     pool: &PgPool,
     classroom_id: Uuid,
@@ -197,6 +197,7 @@ pub async fn list_students(
          WHERE e.classroom_id = $1 AND ($2::uuid IS NULL OR u.id > $2)
            AND ($4::text IS NULL
                 OR u.email ILIKE $4 ESCAPE '\\'
+                OR u.student_id ILIKE $4 ESCAPE '\\'
                 OR ",
         display_name_sql!("u"),
         " ILIKE $4 ESCAPE '\\')
@@ -258,6 +259,7 @@ pub async fn count_students_matching(
          WHERE e.classroom_id = $1
            AND ($2::text IS NULL
                 OR u.email ILIKE $2 ESCAPE '\\'
+                OR u.student_id ILIKE $2 ESCAPE '\\'
                 OR ",
         display_name_sql!("u"),
         " ILIKE $2 ESCAPE '\\')"

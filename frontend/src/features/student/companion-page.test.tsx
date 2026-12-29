@@ -111,6 +111,26 @@ describe('the outfit in use', () => {
     expect(await screen.findByRole('tab', { name: '造型 2' })).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('changes the avatar at the top right after choosing or saving an outfit', async () => {
+    backend({ 2: { hat: 'olive_wreath' } })
+    renderApp(null, { route: '/companion' })
+    const avatar = (id: string) => screen.getByRole('banner').querySelector(`[data-slot="avatar"] img[src*="companion-avatars/${id}"]`)
+    await screen.findByRole('list', { name: '目前穿戴' })
+    await waitFor(() => expect(avatar('robe_classic')).toBeInTheDocument())
+    expect(avatar('olive_wreath')).toBeNull()
+
+    await tab('造型 2')
+    await waitFor(() => expect(avatar('olive_wreath')).toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('link', { name: '編輯' }))
+    await screen.findByRole('button', { name: '儲存' })
+    await tab('配件')
+    await press('復古圓框眼鏡', '配戴')
+    expect(avatar('round')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+    await waitFor(() => expect(avatar('round')).toBeInTheDocument())
+  })
+
   it('opens first in the dressing room unless the address names another outfit', async () => {
     backend()
     const { unmount } = renderApp(null, { route: '/companion' })
@@ -317,6 +337,8 @@ describe('dressing', () => {
         await act(() => router.navigate(delta))
         await userEvent.click(within(await dialog()).getByRole('button', { name: '不儲存' }))
         await waitFor(() => expect(path()).toBe(to))
+        // 網址先變、畫面後換；換裝頁離開畫面之前仍會攔下導覽
+        await waitFor(() => expect(screen.queryByRole('button', { name: '儲存' })).not.toBeInTheDocument())
         if (delta === 1) {
           await act(() => router.navigate(-1))
           await screen.findByRole('button', { name: '儲存' })
@@ -364,7 +386,7 @@ describe('dressing', () => {
       await dialog()
       answer()
       await waitFor(() => expect(path()).toBe('/parts'))
-      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()) // the address changes before the page does
     })
 
     it('does not hold back a sign-out', async () => {

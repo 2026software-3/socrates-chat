@@ -11,10 +11,12 @@ const ROWS: Row[] = [
   ['clothes', 2, 'robe_trim', '金邊禮袍', 'Gold-trimmed robe', 'Túnica con ribete dorado'],
   ['clothes', 3, 'top_06', '休閒西裝', 'Casual suit', 'Traje informal'],
   ['clothes', 21, 'doctor_coat', '醫師袍', "Doctor's coat", 'Bata de médico'],
+  ['clothes', 22, 'santa_suit', '聖誕裝', 'Santa suit', 'Traje de Papá Noel'],
   ['shoes', 1, 'sandals', '涼鞋', 'Sandals', 'Sandalias'],
   ['shoes', 2, 'sneakers', '運動鞋', 'Sneakers', 'Zapatillas deportivas'],
   ['shoes', 3, 'boots', '長靴', 'Tall boots', 'Botas altas'],
   ['shoes', 21, 'doctor_shoes', '黑色醫師鞋', "Doctor's shoes", 'Zapatos de médico'],
+  ['shoes', 22, 'santa_boots', '聖誕靴', 'Santa boots', 'Botas de Papá Noel'],
   ['accessory', 1, 'round', '復古圓框眼鏡', 'Vintage round glasses', 'Gafas redondas retro'],
   ['accessory', 2, 'sunglasses', '經典墨鏡', 'Classic sunglasses', 'Gafas de sol clásicas'],
   ['accessory', 3, 'hoop', '圓圈耳環', 'Hoop earrings', 'Pendientes de aro'],
@@ -22,6 +24,7 @@ const ROWS: Row[] = [
   ['hat', 1, 'olive_wreath', '橄欖枝頭冠', 'Olive wreath', 'Corona de olivo'],
   ['hat', 2, 'mortarboard', '學士帽', 'Graduation cap', 'Birrete'],
   ['hat', 3, 'straw_hat', '草帽', 'Straw hat', 'Sombrero de paja'],
+  ['hat', 21, 'santa_hat', '聖誕帽', 'Santa hat', 'Gorro de Papá Noel'],
 ]
 const PARTS = ROWS.map(([category, sort_order, id, name_zh_tw, name_en, name_es]) => {
   const free = sort_order === 1

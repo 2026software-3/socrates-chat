@@ -1,6 +1,6 @@
-import { BufferGeometry, Float32BufferAttribute, type Group } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Vector3, type Group } from 'three'
 import { eyes } from './figure'
-import { cord, group, mesh, oval, ring, sides, stroke, type Triple } from './shapes'
+import { cord, group, mesh, oval, ring, sides, stroke, turned, type Triple } from './shapes'
 
 const lensSize = 0.9 + 0.1 * eyes.size
 
@@ -35,6 +35,19 @@ export function hoops(part: Group) {
     oval(stud, 'gold', [0, 0, 0], [0.051, 0.051, 0.051])
     ring(stud, 'gold', 0.11, 0.023, { position: [0.025 * s, -0.13, 0], rotation: [0, 0.28 * s, 0] })
   }
+}
+
+/** A paintbrush tucked over the wearer's right ear, below the brim of every hat. */
+export function earBrush(part: Group) {
+  const end = new Vector3(-1.24, 0.12, -0.54)
+  const tip = new Vector3(-0.89, 0.39, 0.54)
+  const brush = group(part, { position: end.toArray() })
+  // The brush is turned around its own Y axis, from the end of the handle to the tip.
+  brush.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), tip.sub(end).normalize())
+  turned(brush, 'strap', [[0, 0], [0.022, 0.01], [0.034, 0.12], [0.046, 0.5], [0.036, 0.74], [0.034, 0.76]], {}, 14)
+  turned(brush, 'gold', [[0.034, 0.74], [0.043, 0.745], [0.052, 0.9], [0.045, 0.91]], {}, 14)
+  turned(brush, 'leather', [[0.045, 0.9], [0.066, 0.97], [0.063, 1.04], [0.05, 1.08]], {}, 14)
+  turned(brush, 'cinnabar', [[0.05, 1.03], [0.066, 1.035], [0.055, 1.1], [0.028, 1.17], [0, 1.21]], {}, 14)
 }
 
 const maskHalf = 0.7

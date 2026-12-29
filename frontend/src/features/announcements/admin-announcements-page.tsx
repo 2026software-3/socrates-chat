@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { LengthNote } from '@/components/vedute/length-note'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { errorText, useI18n, useT, type MessageKey } from '@/i18n'
 import { api } from '@/lib/api'
 import { LIMITS, overLimit } from '@/lib/limits'
@@ -66,10 +67,10 @@ function MaintenanceSection() {
 
   return (
     <section className="space-y-3 rounded-md border p-4" aria-labelledby="maintenance-heading">
-      <h2 id="maintenance-heading" className="text-lg font-medium">
-        {t('admin.maintenance.title')}
-      </h2>
-      <p className="text-muted-foreground text-sm">{t('admin.maintenance.desc')}</p>
+      <div className="flex items-center gap-2">
+        <h2 id="maintenance-heading" className="text-lg font-medium">{t('admin.maintenance.title')}</h2>
+        <InfoHint label={t('common.hint.about', { topic: t('admin.maintenance.title') })} className="translate-y-px">{t('admin.maintenance.desc')}</InfoHint>
+      </div>
       {loading && !data ? <LoadingBlock /> : null}
       {error ? <ErrorBlock error={error} onRetry={reload} /> : null}
       {data ? (
@@ -107,7 +108,7 @@ function MaintenanceSection() {
           ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={saving}>{t('common.cancel')}</AlertDialogCancel>
-            <Button variant="destructive" disabled={saving} onClick={() => void set(true)}>
+            <Button type="button" variant="destructive" disabled={saving} onClick={() => void set(true)}>
               {t('admin.maintenance.confirm')}
             </Button>
           </AlertDialogFooter>
@@ -288,10 +289,10 @@ export function AdminAnnouncementsPage() {
                           <LengthNote value={editing.text} limit={LIMITS.announcement} saved={a.text_zh_tw} />
                           <p className="text-muted-foreground text-xs">{t('admin.announcements.editNote')}</p>
                           <div className="flex gap-2">
-                            <Button size="sm" disabled={saving || !editing.text.trim()} onClick={() => void saveEdit()}>
+                            <Button type="button" size="sm" disabled={saving || !editing.text.trim()} onClick={() => void saveEdit()}>
                               {saving ? t('admin.announcements.saving') : t('admin.announcements.save')}
                             </Button>
-                            <Button size="sm" variant="outline" disabled={saving} onClick={() => setEditing(undefined)}>
+                            <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => setEditing(undefined)}>
                               {t('common.cancel')}
                             </Button>
                           </div>
@@ -312,6 +313,7 @@ export function AdminAnnouncementsPage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-xs text-amber-700 dark:text-amber-400">{t('admin.announcements.pending', { languages: pending })}</p>
                           <Button
+                            type="button"
                             variant="outline"
                             size="sm"
                             aria-label={t('admin.announcements.retranslate', { text: label })}
@@ -325,6 +327,7 @@ export function AdminAnnouncementsPage() {
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       <Button
+                        type="button"
                         variant="outline"
                         size="sm"
                         aria-label={t(a.enabled ? 'admin.announcements.disable' : 'admin.announcements.enable', { text: label })}
@@ -333,6 +336,7 @@ export function AdminAnnouncementsPage() {
                         {a.enabled ? t('admin.announcements.disableAction') : t('admin.announcements.enableAction')}
                       </Button>
                       <Button
+                        type="button"
                         variant="ghost"
                         size="icon"
                         aria-label={t('admin.announcements.edit', { text: label })}
@@ -340,7 +344,7 @@ export function AdminAnnouncementsPage() {
                       >
                         <Pencil aria-hidden />
                       </Button>
-                      <Button variant="ghost" size="icon" aria-label={t('admin.announcements.delete', { text: label })} onClick={() => setToDelete(a)}>
+                      <Button type="button" variant="ghost" size="icon" aria-label={t('admin.announcements.delete', { text: label })} onClick={() => setToDelete(a)}>
                         <Trash2 aria-hidden />
                       </Button>
                     </div>
@@ -360,7 +364,7 @@ export function AdminAnnouncementsPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>{t('common.cancel')}</AlertDialogCancel>
-            <Button variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>
+            <Button type="button" variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>
               {deleting ? t('admin.announcements.deleting') : t('admin.announcements.deleteConfirm')}
             </Button>
           </AlertDialogFooter>

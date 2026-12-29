@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { E2E_EMAIL_WITHOUT_DISPLAY_NAME_KEY } from '../../src/test/e2e-accounts'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 test.describe('Vedute work shell across roles and viewports', () => {
@@ -96,6 +97,11 @@ test.describe('Vedute work shell across roles and viewports', () => {
       await expect(tabBar.getByRole('link', { name: /學生總結/ })).toBeVisible()
     }
 
+    // 頁籤底線比頁籤列多出 1px；頁籤列只能左右捲，不能因此冒出垂直捲軸。
+    const subTabs = page.getByRole('navigation', { name: '區域分頁' })
+    await expect(subTabs.getByRole('link', { name: 'API key' })).toBeVisible()
+    await expect(subTabs).toHaveCSS('overflow-y', 'hidden')
+
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'shell-teacher.png')
   })
@@ -144,6 +150,36 @@ test.describe('Vedute work shell across roles and viewports', () => {
     if (testInfo.project.name === 'tablet') {
       await expect(banner.getByRole('button', { name: '開啟導覽' })).toHaveCSS('cursor', 'pointer')
     }
+  })
+
+  test('topbar truncates a long account email before the dropdown chevron', async ({ page, loginAs }, testInfo) => {
+    test.skip(testInfo.project.name === 'mobile', 'The label is visually hidden on mobile')
+    const email = 'syntheticlongaccount1234567890@example.test'
+    await page.addInitScript(({ key, email }) => sessionStorage.setItem(key, email), {
+      key: E2E_EMAIL_WITHOUT_DISPLAY_NAME_KEY,
+      email,
+    })
+    await loginAs('admin')
+
+    const account = page.getByRole('banner').getByRole('button', { name: email, exact: true })
+    const label = account.getByText(email, { exact: true })
+    await expect(label).toHaveCSS('overflow', 'hidden')
+    await expect(label).toHaveCSS('white-space', 'nowrap')
+    await expect(label).toHaveCSS('text-overflow', 'ellipsis')
+    expect(await label.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+
+    const chevron = account.locator('svg')
+    await expect(chevron).toBeInViewport({ ratio: 1 })
+    const labelRight = await label.evaluate(el => el.getBoundingClientRect().right)
+    const chevronLeft = await chevron.evaluate(el => el.getBoundingClientRect().left)
+    expect(labelRight).toBeLessThan(chevronLeft)
+
+    await account.click()
+    await expect(page.getByRole('button', { name: '登出' })).toBeVisible()
+    // 頂欄省略的名稱，在選單裡要讀得到全部
+    const fullName = page.getByRole('region', { name: '帳號選單' }).getByText(email, { exact: true })
+    expect(await fullName.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(fullName).not.toHaveCSS('text-overflow', 'ellipsis')
   })
 
   test('focus shell on conversation page shows its page name and a content round count without work navigation', async ({

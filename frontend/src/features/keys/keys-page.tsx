@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { UsagePanel } from '@/features/keys/usage-panel'
 import { errorText, useI18n, useT, type MessageKey } from '@/i18n'
 import { api, isAbortError } from '@/lib/api'
@@ -134,6 +135,7 @@ export function KeysPage() {
           </div>
           <div className="flex shrink-0 flex-wrap gap-1">
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               aria-label={t('keys.test.label', { provider: nameOf(k.provider), mask: k.mask })}
@@ -143,7 +145,12 @@ export function KeysPage() {
               <FlaskConical aria-hidden />
               {testing === k.id ? t('keys.test.running') : t('keys.test')}
             </Button>
+            {/* 書目搜尋的 key 按下測試會先跳確認，說明在那裡 */}
+            {searchService(k.provider) ? null : (
+              <InfoHint label={t('common.hint.about', { topic: t('keys.test') })} className="my-0">{t('keys.test.notice')}</InfoHint>
+            )}
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               aria-label={t('keys.usage.label', { provider: nameOf(k.provider), mask: k.mask })}
@@ -154,6 +161,7 @@ export function KeysPage() {
               {usageOf === k.id ? t('keys.usage.hide') : t('keys.usage')}
             </Button>
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               aria-label={t('keys.replace.label', { provider: nameOf(k.provider), mask: k.mask })}
@@ -167,6 +175,7 @@ export function KeysPage() {
               {t('keys.replace')}
             </Button>
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               aria-label={t('keys.delete.label', { provider: nameOf(k.provider), mask: k.mask })}
@@ -180,7 +189,6 @@ export function KeysPage() {
             </Button>
           </div>
         </div>
-        <p className="text-muted-foreground text-xs">{t(searchService(k.provider) ? 'keys.search.test' : 'keys.test.notice')}</p>
         <div aria-live="polite">
           {result === 'usable' ? (
             <p role="status" className="text-sm text-green-700 dark:text-green-400">
@@ -220,7 +228,7 @@ export function KeysPage() {
   }
 
   return (
-    <Page title={t('keys.title')} description={t('keys.intro')}>
+    <Page title={t('keys.title')} hint={t('keys.intro')}>
       {providers.error ? <ErrorBlock error={providers.error} onRetry={providers.reload} /> : null}
 
       <h2 id="keys-add-title" className="type-h2">{t('keys.search.ai')}</h2>
@@ -333,7 +341,7 @@ export function KeysPage() {
           ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>{t('common.cancel')}</AlertDialogCancel>
-            <Button variant="destructive" disabled={deleting} onClick={() => void onDelete()}>
+            <Button type="button" variant="destructive" disabled={deleting} onClick={() => void onDelete()}>
               {deleting ? t('keys.delete.deleting') : t('keys.delete.confirm')}
             </Button>
           </AlertDialogFooter>

@@ -1,4 +1,5 @@
 operation	outsider	student	teacher	admin
+POST /api/admin/students/{id}/points	-	-	-	yes
 GET /api/achievements	-	yes	-	-
 GET /api/activities	-	-	yes	yes
 POST /api/activities	-	-	yes	yes

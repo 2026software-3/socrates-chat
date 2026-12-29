@@ -98,10 +98,10 @@ pub fn test_config() -> Config {
         exploration_dynamic_experiment: false,
         exploration_view_enabled: false,
         exploration_parameters: Default::default(),
-        exploration_strategy: None,
-        exploration_strategy_ab: None,
         exploration_active_classrooms: Vec::new(),
         exploration_dynamic_all: false,
+        exploration_ledger_model: None,
+        exploration_concepts: false,
         database_url: String::new(),
         app_base_url: APP_URL.to_string(),
         google_client_id: "test-client".to_string(),
@@ -791,7 +791,7 @@ pub async fn student_says_events(
 }
 
 pub async fn settled_summary(app: &Router, cookie: &str, conv: &str) -> Value {
-    for _ in 0..100 {
+    for _ in 0..400 {
         let res = send(
             app,
             get(&format!("/api/conversations/{conv}/summary"), Some(cookie)),

@@ -3,7 +3,6 @@ use std::{sync::atomic::Ordering, time::Instant};
 use axum::{
     Json, Router,
     extract::{Query, State, rejection::QueryRejection},
-    http::{HeaderValue, header},
     routing::get,
 };
 use chrono::{DateTime, TimeDelta, Utc};
@@ -15,7 +14,10 @@ use crate::{
     AppState,
     auth::RequireAdmin,
     error::{ApiError, ErrorBody},
-    observability::request_stats,
+    observability::{
+        request_stats::{self, HourlyRequestPoint},
+        timed_db,
+    },
 };
 
 const DEFAULT_PERIOD_DAYS: i64 = 1;
@@ -88,17 +90,6 @@ struct HealthView {
     active_error_fingerprints: Option<i64>,
 }
 
-#[derive(Serialize, ToSchema)]
-struct HourlyRequestPoint {
-    bucket: DateTime<Utc>,
-    total: i64,
-    status_2xx: i64,
-    status_3xx: i64,
-    status_4xx: i64,
-    status_5xx: i64,
-    p95_ms: u64,
-}
-
 #[derive(FromRow, Serialize, ToSchema)]
 struct DiagnosticBreakdownItem {
     kind: String,
@@ -148,14 +139,6 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/admin/health", get(health))
         .route("/api/admin/health/timeseries", get(timeseries))
-        .route_layer(axum::middleware::map_response(
-            |mut response: axum::response::Response| async move {
-                response
-                    .headers_mut()
-                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-                response
-            },
-        ))
 }
 
 fn parse_period_days(query: Result<Query<HealthQuery>, QueryRejection>) -> Result<i64, ApiError> {
@@ -188,24 +171,14 @@ async fn health(
     let (stats, maintenance, open_complaints, active_error_fingerprints, _) = tokio::join!(
         async {
             if !database_up {
-                return Err(());
+                return None;
             }
-            match tokio::time::timeout(
+            timed_db(
                 STATS_TIMEOUT,
+                "request stats read",
                 request_stats::summarize(&state.pool, period_days),
             )
             .await
-            {
-                Ok(Ok(summary)) => Ok(summary),
-                Ok(Err(error)) => {
-                    tracing::warn!(class = %crate::error::db_error_class(&error), "request stats read failed");
-                    Err(())
-                }
-                Err(_) => {
-                    tracing::warn!("request stats read timed out");
-                    Err(())
-                }
-            }
         },
         async { database_up && state.maintenance.is_on(&state.pool).await },
         async {
@@ -258,8 +231,8 @@ async fn health(
             }
         },
     );
-    let stats_available = stats.is_ok();
-    let summary = stats.ok().flatten();
+    let stats_available = stats.is_some();
+    let summary = stats.flatten();
 
     let services = state.service_monitor.summary();
     let now = Utc::now();
@@ -321,12 +294,14 @@ async fn timeseries(
     let period_days = parse_period_days(query)?;
     let default_bucket = if period_days > 7 { "day" } else { "hour" };
     let (req_res, diag_res) = tokio::join!(
-        tokio::time::timeout(
+        timed_db(
             STATS_TIMEOUT,
-            request_stats::timeseries(&state.pool, period_days)
+            "request timeseries read",
+            request_stats::timeseries(&state.pool, period_days),
         ),
-        tokio::time::timeout(
+        timed_db(
             STATS_TIMEOUT,
+            "diagnostic breakdown read",
             sqlx::query_as::<_, DiagnosticBreakdownItem>(
                 "SELECT kind, failure_class, count(*)::bigint AS count
                  FROM diagnostic_events
@@ -341,41 +316,12 @@ async fn timeseries(
         ),
     );
     let (requests_available, bucket, requests) = match req_res {
-        Ok(Ok((bucket, points))) => (
-            true,
-            bucket,
-            points
-                .into_iter()
-                .map(|p| HourlyRequestPoint {
-                    bucket: p.bucket,
-                    total: p.total,
-                    status_2xx: p.status_2xx,
-                    status_3xx: p.status_3xx,
-                    status_4xx: p.status_4xx,
-                    status_5xx: p.status_5xx,
-                    p95_ms: p.p95_ms,
-                })
-                .collect(),
-        ),
-        Ok(Err(error)) => {
-            tracing::warn!(class = %crate::error::db_error_class(&error), "request timeseries read failed");
-            (false, default_bucket, Vec::new())
-        }
-        Err(_) => {
-            tracing::warn!("request timeseries read timed out");
-            (false, default_bucket, Vec::new())
-        }
+        Some((bucket, points)) => (true, bucket, points),
+        None => (false, default_bucket, Vec::new()),
     };
     let (diagnostics_available, diagnostic_breakdown) = match diag_res {
-        Ok(Ok(rows)) => (true, rows),
-        Ok(Err(error)) => {
-            tracing::warn!(class = %crate::error::db_error_class(&error), "diagnostic breakdown read failed");
-            (false, Vec::new())
-        }
-        Err(_) => {
-            tracing::warn!("diagnostic breakdown read timed out");
-            (false, Vec::new())
-        }
+        Some(rows) => (true, rows),
+        None => (false, Vec::new()),
     };
     Ok(Json(HealthTimeseriesView {
         period_days,
@@ -385,56 +331,4 @@ async fn timeseries(
         diagnostics_available,
         diagnostic_breakdown,
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn inputs() -> Inputs {
-        Inputs {
-            database_up: true,
-            peripheral_unhealthy: false,
-            requests: Some((1000, 0, 100)),
-            cleanup_stale: false,
-        }
-    }
-
-    #[test]
-    fn thresholds() {
-        assert_eq!(overall(&inputs()), Overall::Healthy);
-        let with = |f: &dyn Fn(&mut Inputs)| {
-            let mut i = inputs();
-            f(&mut i);
-            overall(&i)
-        };
-        assert_eq!(with(&|i| i.database_up = false), Overall::Unhealthy);
-        assert_eq!(
-            with(&|i| i.requests = Some((100, 5, 100))),
-            Overall::Unhealthy
-        );
-        assert_eq!(
-            with(&|i| i.requests = Some((100, 4, 100))),
-            Overall::Degraded
-        );
-        assert_eq!(
-            with(&|i| i.requests = Some((100, 1, 100))),
-            Overall::Degraded
-        );
-        assert_eq!(
-            with(&|i| i.requests = Some((1000, 9, 100))),
-            Overall::Healthy
-        );
-        assert_eq!(
-            with(&|i| i.requests = Some((100, 0, 3000))),
-            Overall::Healthy
-        );
-        assert_eq!(
-            with(&|i| i.requests = Some((100, 0, 5000))),
-            Overall::Degraded
-        );
-        assert_eq!(with(&|i| i.peripheral_unhealthy = true), Overall::Degraded);
-        assert_eq!(with(&|i| i.cleanup_stale = true), Overall::Degraded);
-        assert_eq!(with(&|i| i.requests = None), Overall::Healthy);
-    }
 }

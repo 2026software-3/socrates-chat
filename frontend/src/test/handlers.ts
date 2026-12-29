@@ -51,6 +51,13 @@ export const defaultHandlers = [
       diagnostic_breakdown: [],
     })
   }),
+  http.get('/api/book-works', () => HttpResponse.json([])),
+  http.get('/api/admin/system-ai', () =>
+    HttpResponse.json({
+      source: 'env', routing_enabled: true, encryption_configured: true, setting: null, host_model: 'synthetic',
+      off_topic_enabled: false, off_topic_model: null, providers: [], keys: [],
+    }),
+  ),
   http.get('/api/admin/audit-logs', () => HttpResponse.json({ items: [], next_cursor: null })),
   http.get('/api/admin/ai-jobs', () =>
     HttpResponse.json({

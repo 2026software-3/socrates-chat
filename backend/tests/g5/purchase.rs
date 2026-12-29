@@ -14,7 +14,7 @@ async fn seed(pool: &PgPool, price: i32, enabled: bool) {
         .bind(price).bind(enabled).execute(pool).await.unwrap();
 }
 
-/// 沒有 `body` 時與目前商店前端送出的請求相同：沒有本文，也沒有 Content-Type。
+/// 模擬舊客戶端的空請求：沒有本文，也沒有 Content-Type。
 fn buy(part: &str, cookie: Option<&str>, body: Option<Value>) -> Request<Body> {
     let bare = body.is_none();
     let path = format!("/api/parts/{part}/purchase");
@@ -23,6 +23,10 @@ fn buy(part: &str, cookie: Option<&str>, body: Option<Value>) -> Request<Body> {
         req.headers_mut().remove(header::CONTENT_TYPE);
     }
     req
+}
+
+fn buy_at(part: &str, student: &str, price: i32) -> Request<Body> {
+    buy(part, Some(student), Some(json!({"expected_price": price})))
 }
 
 async fn catalog(app: &axum::Router, student: &str) -> Vec<Value> {
@@ -140,6 +144,7 @@ async fn purchase_rejects_an_invalid_confirmed_price(pool: PgPool) {
     assert_json_error(res, StatusCode::BAD_REQUEST, "invalid_request").await;
     // 有本文就必須帶價格，打錯欄位名稱不能被當成「沒有確認價格」而照扣
     for body in [
+        json!([30]),
         json!({"expected_price": 1.5}),
         json!({"expected_price": "30"}),
         json!({"expected_price": null}),
@@ -154,9 +159,9 @@ async fn purchase_rejects_an_invalid_confirmed_price(pool: PgPool) {
     assert_nothing_bought(&pool, user_id).await;
 }
 
-/// 只要送了本文，就不能因為標頭或格式不對而當成「沒有確認價格」照扣。
+/// 沒有 Content-Type 仍須驗證本文，空本文不得扣點。
 #[sqlx::test]
-async fn a_sent_body_is_never_ignored(pool: PgPool) {
+async fn purchase_requires_a_body_even_without_content_type(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
     let user_id = student_with_points(&pool, 50).await;
@@ -168,6 +173,8 @@ async fn a_sent_body_is_never_ignored(pool: PgPool) {
     };
     let student = Some(a.student.as_str());
 
+    let res = raw(student, "").await;
+    assert_json_error(res, StatusCode::BAD_REQUEST, "bad_request").await;
     // 沒有 Content-Type
     let res = raw(student, r#"{"expected_price": 30}"#).await;
     assert_json_error(res, StatusCode::CONFLICT, "price_changed").await;
@@ -242,9 +249,9 @@ async fn purchasing_with_sufficient_balance_unlocks_part_and_achievement_once(po
     sqlx::query("INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id) VALUES ($1, 50, 'test', 'admin_adjustment', 'synthetic')").bind(user_id).execute(&pool).await.unwrap();
     let part = listed(&app, &a.student, "synthetic_part").await;
     assert_eq!(part["owned"], false);
-    let first = send(&app, buy("synthetic_part", Some(&a.student), None)).await;
+    let first = send(&app, buy_at("synthetic_part", &a.student, 30)).await;
     assert_eq!(first.status(), StatusCode::OK);
-    let again = send(&app, buy("synthetic_part", Some(&a.student), None)).await;
+    let again = send(&app, buy_at("synthetic_part", &a.student, 30)).await;
     assert_eq!(again.status(), StatusCode::CONFLICT);
     assert_eq!(json_body(again).await["error"]["code"], "part_owned");
     let entries: Vec<(String, i32)> = sqlx::query_as(
@@ -276,7 +283,7 @@ async fn insufficient_disabled_and_other_user_requests_do_not_purchase(pool: PgP
             .await
             .unwrap();
     seed(&pool, 30, true).await;
-    let attempt = send(&app, buy("synthetic_part", Some(&a.student), None)).await;
+    let attempt = send(&app, buy_at("synthetic_part", &a.student, 30)).await;
     assert_eq!(attempt.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(attempt).await["error"]["code"],
@@ -286,7 +293,7 @@ async fn insufficient_disabled_and_other_user_requests_do_not_purchase(pool: PgP
         .execute(&pool)
         .await
         .unwrap();
-    let attempt = send(&app, buy("synthetic_part", Some(&a.student), None)).await;
+    let attempt = send(&app, buy_at("synthetic_part", &a.student, 30)).await;
     assert_eq!(attempt.status(), StatusCode::NOT_FOUND);
     for (cookie, status) in [
         (None, StatusCode::UNAUTHORIZED),
@@ -316,8 +323,8 @@ async fn simultaneous_purchases_cannot_spend_the_same_balance_twice(pool: PgPool
     seed(&pool, 30, true).await;
     sqlx::query("INSERT INTO store_parts (id, category, sort_order, name_zh_tw, name_en, name_es, price, enabled) VALUES ('second', 'hat', 102, '二號', 'Second', 'Segunda', 30, true)").execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id) VALUES ($1, 30, 'test', 'admin_adjustment', 'synthetic')").bind(user_id).execute(&pool).await.unwrap();
-    let left = send(&app, buy("synthetic_part", Some(&a.student), None));
-    let right = send(&app, buy("second", Some(&a.student), None));
+    let left = send(&app, buy_at("synthetic_part", &a.student, 30));
+    let right = send(&app, buy_at("second", &a.student, 30));
     let (left, right) = tokio::join!(left, right);
     let mut statuses = [left.status(), right.status()];
     statuses.sort();
@@ -439,7 +446,7 @@ async fn free_purchase_is_recorded_and_owned_part_remains_visible_after_disable(
             .unwrap();
     seed(&pool, 0, true).await;
     assert_eq!(
-        send(&app, buy("synthetic_part", Some(&a.student), None))
+        send(&app, buy_at("synthetic_part", &a.student, 0))
             .await
             .status(),
         StatusCode::OK
@@ -472,7 +479,7 @@ async fn failed_achievement_unlock_rolls_back_purchase(pool: PgPool) {
             .unwrap();
     seed(&pool, 0, true).await;
     sqlx::raw_sql("CREATE FUNCTION reject_part_achievement() RETURNS trigger AS $$ BEGIN IF NEW.achievement_id = 'first_character_part' THEN RAISE EXCEPTION 'synthetic error'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql; CREATE TRIGGER reject_part_achievement BEFORE INSERT ON achievement_unlocks FOR EACH ROW EXECUTE FUNCTION reject_part_achievement();").execute(&pool).await.unwrap();
-    let response = send(&app, buy("synthetic_part", Some(&a.student), None)).await;
+    let response = send(&app, buy_at("synthetic_part", &a.student, 0)).await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let request_id = response.headers()["x-request-id"]
         .to_str()
@@ -517,23 +524,32 @@ async fn migration_preserves_existing_audit_actions_and_records() {
 }).await;
 }
 
-/// 商店清單（S-07.1 第 3 節與 3.1 節的主題部件）：類別、同類排序、識別碼、價格。
-const STORE_PARTS: &[(&str, i64, &str, i64)] = &[
+/// 上架的全部部件（S-07.1 第 3 節）：類別、同類排序、識別碼、價格。
+const CATALOG: [(&str, i64, &str, i64); 24] = [
     ("clothes", 1, "robe_classic", 0),
     ("clothes", 2, "robe_trim", 30),
     ("clothes", 3, "top_06", 30),
+    ("clothes", 11, "lunar_gown", 30),
+    ("clothes", 12, "painter_smock", 30),
     ("clothes", 21, "doctor_coat", 30),
+    ("clothes", 22, "santa_suit", 30),
     ("shoes", 1, "sandals", 0),
     ("shoes", 2, "sneakers", 30),
     ("shoes", 3, "boots", 30),
+    ("shoes", 11, "embroidered_shoes", 30),
     ("shoes", 21, "doctor_shoes", 30),
+    ("shoes", 22, "santa_boots", 30),
     ("accessory", 1, "round", 0),
     ("accessory", 2, "sunglasses", 30),
     ("accessory", 3, "hoop", 30),
+    ("accessory", 11, "ear_brush", 30),
     ("accessory", 21, "face_mask", 30),
     ("hat", 1, "olive_wreath", 0),
     ("hat", 2, "mortarboard", 30),
     ("hat", 3, "straw_hat", 30),
+    ("hat", 11, "fortune_hat", 30),
+    ("hat", 12, "beret", 30),
+    ("hat", 21, "santa_hat", 30),
 ];
 const FREE_PARTS: [&str; 4] = ["robe_classic", "sandals", "round", "olive_wreath"];
 
@@ -559,7 +575,7 @@ async fn students_browse_the_parts_by_category_and_own_the_free_ones(pool: PgPoo
             )
         })
         .collect();
-    assert_eq!(shown, STORE_PARTS);
+    assert_eq!(shown, CATALOG);
     for part in &parts {
         assert_eq!(part["enabled"], true);
         for name in ["name_zh_tw", "name_en", "name_es"] {
@@ -629,8 +645,7 @@ async fn administrators_see_parts_in_the_same_order(pool: PgPool) {
         .iter()
         .map(|part| part["id"].as_str().unwrap())
         .collect();
-    let expected: Vec<_> = STORE_PARTS.iter().map(|(_, _, id, _)| *id).collect();
-    assert_eq!(ids, expected);
+    assert_eq!(ids, CATALOG.map(|(_, _, id, _)| id));
 }
 
 #[sqlx::test]

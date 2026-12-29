@@ -1,0 +1,170 @@
+name: Test the app image
+description: Smoke test and scan the locally loaded image socrates-chat:ci-test. Needs no write permission.
+
+inputs:
+  reused-digest:
+    description: Digest of the reused image; empty when the image was just built
+    default: ""
+  trivy-image:
+    description: Trivy image, pinned by digest (v0.77.0)
+    default: ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+outputs:
+  image-id:
+    description: ID of the image that was tested
+    value: ${{ steps.tested.outputs.id }}
+
+runs:
+  using: composite
+  steps:
+    # 之後只推送這個 ID，測試途中 tag 被移動也不會換掉要發布的映像
+    - name: Record the image under test
+      id: tested
+      shell: bash
+      run: echo "id=$(docker image inspect -f '{{.Id}}' socrates-chat:ci-test)" >> "$GITHUB_OUTPUT"
+
+    - name: Smoke test distroless runtime and scan compose stack
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        # Confirm the final runtime image is genuinely shell-less distroless
+        if docker run --rm --entrypoint /bin/sh socrates-chat:ci-test -c id >/dev/null 2>&1; then
+          echo "::error::distroless image must not contain /bin/sh"
+          exit 1
+        fi
+
+        export SCAN_APP_IMAGE=socrates-chat:ci-test
+        docker compose -f docker-compose.scan.yml up -d
+
+        ready=false
+        for _ in $(seq 1 30); do
+          body=$(curl -sS -w '\n%{http_code}' http://127.0.0.1:3080/ready || true)
+          code=$(printf '%s\n' "$body" | tail -n1)
+          payload=$(printf '%s\n' "$body" | sed '$d')
+          if [[ "$code" == "200" && "$payload" == *'"status":"ok"'* ]]; then
+            ready=true
+            break
+          fi
+          sleep 2
+        done
+
+        if [[ "$ready" != "true" ]]; then
+          echo "::error::scan stack did not become ready within 60s"
+          exit 1
+        fi
+
+        # 語音引擎要真的啟用：確認執行中的 app 行程已載入 ONNX Runtime。
+        app_pid=$(docker inspect -f '{{.State.Pid}}' "$(docker compose -f docker-compose.scan.yml ps -q app)")
+        if ! sudo grep -q 'libonnxruntime\.so' "/proc/$app_pid/maps"; then
+          echo "::error::app did not load ONNX Runtime; the voice engine is not enabled"
+          exit 1
+        fi
+        echo "ONNX Runtime is loaded in the app process"
+
+        proxy_health_code=$(curl -s -o /tmp/proxy_health.txt -w '%{http_code}' http://127.0.0.1:3080/proxy-health)
+        echo "GET /proxy-health -> $proxy_health_code"
+        [[ "$proxy_health_code" == "200" ]]
+        grep -qx 'ok' /tmp/proxy_health.txt
+
+        health_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3080/health)
+        echo "GET /health -> $health_code"
+        [[ "$health_code" == "200" ]]
+
+        root_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3080/)
+        echo "GET / -> $root_code"
+        [[ "$root_code" == "200" ]]
+
+        # INTERNAL_LISTEN_ADDR=0.0.0.0:3001 removes /internal/cascade/* from the public router;
+        # with FRONTEND_DIR=/app/dist, GET falls through to SPA index.html (200 text/html, not 401 JSON)
+        # and POST is rejected with 405 by static file fallback (not 401 from cascade::chat).
+        internal_get=$(curl -s -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:3080/internal/cascade/v1/models)
+        echo "GET /internal/cascade/v1/models -> $internal_get"
+        [[ "$internal_get" == "200 text/html"* ]]
+
+        internal_post_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3080/internal/cascade/v1/chat/completions \
+          -H 'Authorization: Bearer test')
+        echo "POST /internal/cascade/v1/chat/completions -> $internal_post_code"
+        [[ "$internal_post_code" == "405" ]]
+
+        csrf_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3080/api/auth/login \
+          -H 'Content-Type: application/json' \
+          -d '{"account":"scan-admin@example.test","password":"ScanAdminPass123!"}')
+        echo "POST /api/auth/login (no Origin) -> $csrf_code"
+        [[ "$csrf_code" == "403" ]]
+
+        login_headers=/tmp/login_headers.txt
+        login_code=$(curl -s -D "$login_headers" -o /dev/null -w '%{http_code}' \
+          -X POST http://127.0.0.1:3080/api/auth/login \
+          -H 'Content-Type: application/json' \
+          -H 'Origin: http://127.0.0.1:3080' \
+          -d '{"account":"scan-admin@example.test","password":"ScanAdminPass123!"}')
+        echo "POST /api/auth/login (with Origin) -> $login_code"
+        [[ "$login_code" == "200" ]]
+        grep -qi '^set-cookie:.*sid=' "$login_headers"
+
+    - name: Show scan stack logs
+      if: failure()
+      shell: bash
+      run: docker compose -f docker-compose.scan.yml logs --no-color --timestamps
+
+    - name: Tear down smoke test stack
+      if: always()
+      shell: bash
+      run: docker compose -f docker-compose.scan.yml down -v
+
+    # 掃描器只拿到映像的 tar 檔
+    - name: Export the image for scanning
+      env:
+        IMAGE_ID: ${{ steps.tested.outputs.id }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/scan"
+        docker save "$IMAGE_ID" -o "$RUNNER_TEMP/scan/image.tar"
+        chmod 0644 "$RUNNER_TEMP/scan/image.tar"
+
+    # 兩步共用同一份漏洞資料庫（trivy-cache），結果才對得起來
+    - name: List HIGH and CRITICAL vulnerabilities without a fix (does not block)
+      env:
+        TRIVY_IMAGE: ${{ inputs.trivy-image }}
+      shell: bash
+      run: |
+        set -uo pipefail
+        {
+          echo "### Trivy: HIGH, CRITICAL without a fix (listed only)"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        status=0
+        docker run --rm -v "$RUNNER_TEMP/scan:/scan:ro" \
+          -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+          "$TRIVY_IMAGE" image --input /scan/image.tar \
+          --severity HIGH,CRITICAL --ignore-status fixed --exit-code 0 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+        echo '```' >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"
+
+    # 沿用的映像：建置之後才公布的漏洞只警告，不擋正式部署（要更新就在 staging 以 rebuild 重建）
+    - name: Fail on HIGH and CRITICAL vulnerabilities with a fix
+      env:
+        REUSED: ${{ inputs.reused-digest }}
+        TRIVY_IMAGE: ${{ inputs.trivy-image }}
+      shell: bash
+      run: |
+        set -uo pipefail
+        {
+          echo "### Trivy: HIGH, CRITICAL with a fix (blocks)"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        status=0
+        docker run --rm -v "$RUNNER_TEMP/scan:/scan:ro" \
+          -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+          "$TRIVY_IMAGE" image --input /scan/image.tar \
+          --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+        echo '```' >> "$GITHUB_STEP_SUMMARY"
+        if [[ "$status" != "0" && -n "$REUSED" ]]; then
+          echo "::warning::Trivy reported a problem in the reused image; run this workflow on staging with rebuild=true"
+          exit 0
+        fi
+        if [[ "$status" != "0" ]]; then
+          echo "::error::Trivy found HIGH/CRITICAL vulnerabilities with a fix, or could not finish the scan; see the table above"
+        fi
+        exit "$status"
