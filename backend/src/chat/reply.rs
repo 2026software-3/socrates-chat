@@ -99,13 +99,29 @@ pub(crate) async fn stream(
     }
     Ok(spawn_stream(
         state,
-        cu.user.id,
+        Payer::uncharged(cu.user.id),
         conversation,
         messages,
         None,
         None,
         None,
     ))
+}
+
+/// 這條回覆算在誰的 AI 額度上。
+struct Payer {
+    user: Uuid,
+    /// 呼叫端已經扣好的額度；`None` 時由回覆流程開始時扣。
+    charged: Option<std::time::Instant>,
+}
+
+impl Payer {
+    fn uncharged(user: Uuid) -> Self {
+        Self {
+            user,
+            charged: None,
+        }
+    }
 }
 
 /// 學生訊息剛保存、且呼叫端已取得產生權利（`generating_since`）時，開始串流 AI 回覆。
@@ -120,7 +136,38 @@ pub async fn begin_stream(
     let messages = load_history_or_release(&state, conversation.id).await?;
     Ok(spawn_stream(
         state,
+        Payer::uncharged(user),
+        conversation,
+        messages,
+        Some(first),
+        None,
+        None,
+    ))
+}
+
+/// 同 [`begin_stream`]，但呼叫端已用 `charge_ai` 扣好這一次的額度（`slot`），這裡不再扣；
+/// 沒有得到回覆時照樣退回。
+pub(crate) async fn begin_charged_stream(
+    state: AppState,
+    user: Uuid,
+    slot: std::time::Instant,
+    conversation: Conversation,
+    first: Event,
+) -> Result<EventStream, ApiError> {
+    let messages = match load_history_or_release(&state, conversation.id).await {
+        Ok(messages) => messages,
+        Err(e) => {
+            state.refund_ai(user, slot);
+            return Err(e);
+        }
+    };
+    let payer = Payer {
         user,
+        charged: Some(slot),
+    };
+    Ok(spawn_stream(
+        state,
+        payer,
         conversation,
         messages,
         Some(first),
@@ -140,7 +187,7 @@ pub(crate) async fn begin_text_stream(
     let abandoned = Abandoned::default();
     drop(spawn_stream(
         state,
-        user,
+        Payer::uncharged(user),
         conversation,
         messages,
         Some(first),
@@ -152,7 +199,7 @@ pub(crate) async fn begin_text_stream(
 
 fn spawn_stream(
     state: AppState,
-    user: Uuid,
+    Payer { user, charged }: Payer,
     conversation: Conversation,
     messages: Vec<Message>,
     first: Option<Event>,
@@ -171,7 +218,7 @@ fn spawn_stream(
             let mut failed = true;
             let mut job_outcome = "failed";
             let mut released = false;
-            let last = match state.charge_ai(user) {
+            let last = match charged.map_or_else(|| state.charge_ai(user), Ok) {
                 Err(_) => event("error", json!({"code": crate::ai::usage::EXCEEDED_CODE})),
                 Ok(slot) => {
                     let run =

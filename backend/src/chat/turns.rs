@@ -124,7 +124,7 @@ pub(crate) struct EditedMessage {
     path = "/api/conversations/{id}/messages/{message_id}/edit",
     tag = "conversations",
     summary = "編輯先前的學生訊息並以 SSE 串流新的 AI 回覆（回退＝編輯）",
-    description = "刪除所選訊息之後的所有訊息，對話狀態與回合數恢復成送出所選訊息當時，所選訊息改為修改後的內容（時間改為現在、來源改為 text），再串流新的回覆。任何檢查失敗都不刪除訊息。回覆失敗時回退已完成，可用 `GET /api/conversations/{id}/stream` 重試。",
+    description = "刪除所選訊息之後的所有訊息，對話狀態與回合數恢復成送出所選訊息當時，所選訊息改為修改後的內容（時間改為現在、來源改為 text），再串流新的回覆。任何檢查失敗（含 AI 用量已達上限）都不刪除訊息。回覆失敗時回退已完成，可用 `GET /api/conversations/{id}/stream` 重試。",
     params(
         ("id" = Uuid, Path, description = "對話 ID"),
         ("message_id" = Uuid, Path, description = "所選的學生訊息 ID")
@@ -134,7 +134,8 @@ pub(crate) struct EditedMessage {
         (status = 200, description = "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String),
         (status = 400, description = "invalid_message / invalid_language", body = crate::error::ErrorBody),
         (status = 404, description = "not_found：對話或訊息不存在，或不屬於自己", body = crate::error::ErrorBody),
-        (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress / message_not_editable（AI 訊息或功能上線前的訊息）/ conversation_changed（畫面已過期，請重新載入）", body = crate::error::ErrorBody)
+        (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress / message_not_editable（AI 訊息或功能上線前的訊息）/ conversation_changed（畫面已過期，請重新載入）", body = crate::error::ErrorBody),
+        (status = 429, description = "ai_usage_exceeded：AI 用量已達上限", body = crate::error::ErrorBody)
     )
 )]
 pub(crate) async fn edit_message(
@@ -151,8 +152,12 @@ pub(crate) async fn edit_message(
         content,
         language,
     };
-    let (conversation, first) = rewind(&state, cu.user.id, id, edit).await?;
-    reply::begin_stream(state, cu.user.id, conversation, first).await
+    let Rewound {
+        conversation,
+        first,
+        slot,
+    } = rewind(&state, cu.user.id, id, edit).await?;
+    reply::begin_charged_stream(state, cu.user.id, slot, conversation, first).await
 }
 
 struct Edit<'a> {
@@ -173,15 +178,25 @@ struct RewindTarget {
     rewind_turn_count: Option<i32>,
 }
 
+/// 回退完成、可以開始產生新的回覆。
+struct Rewound {
+    /// 已反映恢復後狀態的對話
+    conversation: Conversation,
+    /// 串流的第一個事件：改寫好的學生訊息
+    first: Event,
+    /// 已經扣好的 AI 額度，由回覆流程接手；沒有得到回覆時退回
+    slot: std::time::Instant,
+}
+
 /// 回退＝編輯（S-02.5）：在同一個交易內取得產生回覆的權利、刪除所選訊息之後的所有訊息、
-/// 恢復送出所選訊息當時的對話狀態與回合數，並改寫所選訊息。回傳已反映恢復後狀態的對話，
-/// 與串流的第一個事件（改寫好的學生訊息）。任何檢查失敗都整個回滾，不刪除訊息、也不佔住回覆。
+/// 恢復送出所選訊息當時的對話狀態與回合數，並改寫所選訊息。
+/// 任何檢查失敗（含 AI 額度用完）都整個回滾，不刪除訊息、也不佔住回覆。
 async fn rewind(
     state: &AppState,
     user: Uuid,
     id: Uuid,
     edit: Edit<'_>,
-) -> Result<(Conversation, Event), ApiError> {
+) -> Result<Rewound, ApiError> {
     let mut tx = state.pool.begin().await?;
     let mut conversation = crate::classrooms::writable_conversation(&mut tx, user, id).await?;
     if conversation.status != "active" {
@@ -269,7 +284,6 @@ async fn rewind(
     .bind(edit.language)
     .fetch_one(&mut *tx)
     .await?;
-    tx.commit().await?;
     let first = reply::event(
         "message",
         serde_json::to_value(SentMessage {
@@ -282,7 +296,17 @@ async fn rewind(
     conversation.converge_ready = converge_ready;
     conversation.turn_count = turn;
     conversation.language = language;
-    Ok((conversation, first))
+    // 提交前才扣額度：用完時上面的刪除全部回滾，學生不會少了後面的對話又得不到新回覆
+    let slot = state.charge_ai(user)?;
+    if let Err(e) = tx.commit().await {
+        state.refund_ai(user, slot);
+        return Err(e.into());
+    }
+    Ok(Rewound {
+        conversation,
+        first,
+        slot,
+    })
 }
 
 pub(crate) enum Submitted {

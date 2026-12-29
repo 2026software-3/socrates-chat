@@ -4,6 +4,7 @@ mod common;
 use axum::{Router, http::StatusCode};
 use common::*;
 use serde_json::{Value, json};
+use socrates_chat_backend::config::Config;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -571,6 +572,82 @@ impl Unchanged<'_> {
         );
         assert_eq!(rows(self.pool, self.conv).await, self.rows);
     }
+}
+
+// ── AI 使用額度：先扣到額度才刪除 ──
+
+/// 每人只有 `max` 次 AI 呼叫的服務。
+fn limited_app(pool: &PgPool, ai: std::sync::Arc<FakeAi>, max: usize) -> Router {
+    let config = Config {
+        ai_usage_max: max,
+        ..test_config()
+    };
+    test_app_with_config(pool.clone(), ai, config)
+}
+
+async fn used(app: &Router, a: &Actors) -> u64 {
+    let res = send(app, get("/api/me/usage", Some(&a.student))).await;
+    json_body(res).await["used"].as_u64().unwrap()
+}
+
+#[sqlx::test]
+async fn editing_without_ai_quota_left_deletes_nothing(pool: PgPool) {
+    let ai = FakeAi::with(replies(3));
+    let app = limited_app(&pool, ai.clone(), 2);
+    let a = seed_actors(&app).await;
+    // 兩輪對話剛好用完額度
+    let (conv, _, last, before) = two_rounds(&pool, &app, &a).await;
+    let state = conversation_state(&pool, &conv).await;
+    let asked = ai.request_count();
+    let check = Unchanged {
+        pool: &pool,
+        conv: &conv,
+        rows: before.clone(),
+    };
+
+    let sent = edit(&app, &a.student, &conv, before[0].0, "我不會轉向。", last).await;
+    check
+        .rejected(sent, StatusCode::TOO_MANY_REQUESTS, "ai_usage_exceeded")
+        .await;
+    // 回合數與階段也不變，而且沒有佔住「正在回覆」
+    assert_eq!(conversation_state(&pool, &conv).await, state);
+    assert_eq!(ai.request_count(), asked);
+    assert_eq!(used(&app, &a).await, 2);
+}
+
+#[sqlx::test]
+async fn an_edit_is_charged_once_and_may_use_the_last_of_the_quota(pool: PgPool) {
+    let app = limited_app(&pool, FakeAi::with(replies(3)), 3);
+    let a = seed_actors(&app).await;
+    let (conv, selected, last, _) = two_rounds(&pool, &app, &a).await;
+
+    let (status, events) = edit(&app, &a.student, &conv, selected, "我改變主意了。", last).await;
+    assert_eq!(status, StatusCode::OK);
+    let events = events.unwrap();
+    assert!(event(&events, "done").is_some(), "{events:?}");
+    assert_eq!(used(&app, &a).await, 3);
+}
+
+#[sqlx::test]
+async fn an_edit_that_gets_no_reply_is_not_charged(pool: PgPool) {
+    let mut scripts = replies(2);
+    scripts.extend([Script::Fail, Script::Fail]);
+    let app = limited_app(&pool, FakeAi::with(scripts), 3);
+    let a = seed_actors(&app).await;
+    let (conv, selected, last, before) = two_rounds(&pool, &app, &a).await;
+
+    // 被拒絕的編輯
+    let stale = before[1].0;
+    let (status, _) = edit(&app, &a.student, &conv, selected, "我改變主意了。", stale).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(used(&app, &a).await, 2);
+
+    // 編輯成功，但 AI 沒有回覆
+    let (status, events) = edit(&app, &a.student, &conv, selected, "我改變主意了。", last).await;
+    assert_eq!(status, StatusCode::OK);
+    let events = events.unwrap();
+    assert_eq!(event(&events, "error").unwrap()["code"], "ai_unavailable");
+    assert_eq!(used(&app, &a).await, 2);
 }
 
 // ── 授權（F-43.3）：每個被擋下的情境都不能刪到任何一則訊息 ──
