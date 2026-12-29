@@ -16,6 +16,7 @@ import { SwitchedPage } from '@/features/auth/switched-page'
 import { chatFeature } from '@/features/chat'
 import { complaintsFeature } from '@/features/complaints'
 import { dashboardFeature } from '@/features/dashboard'
+import { PrivacyPage } from '@/features/privacy/privacy-page'
 import { studentFeature } from '@/features/student'
 import { MyClassroomsPage } from '@/features/student/my-classrooms-page'
 import { teacherFeature } from '@/features/teacher'
@@ -123,6 +124,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
       <Route element={<Shell />}>
         <Route index element={<Home />} />
         {features.flatMap((f) =>

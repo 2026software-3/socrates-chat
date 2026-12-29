@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { cn } from 'cn'
 import { Button } from '@/components/vedute/button'
+import { InfoHint } from '@/components/vedute/info-hint'
 import type { HourlyRequestPoint } from '@/features/admin/service-health-model'
 import { useMeasured } from '@/hooks/use-measured'
 import { useI18n, useT, type MessageKey } from '@/i18n'
@@ -109,9 +110,12 @@ export function RequestChart({ points, bucket }: { points: HourlyRequestPoint[];
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-start justify-between gap-x-4">
-        <p className="type-note min-h-11 min-w-0 flex-1 basis-48 text-ink tabular-nums">
-          {active === null ? t('admin.charts.hint', { total: number.format(sum) }) : describe(points[active]!)}
-        </p>
+        <div className="flex min-h-11 min-w-0 flex-1 basis-48 items-start gap-2">
+          <p className="type-note min-w-0 text-ink tabular-nums">
+            {active === null ? t('admin.charts.hint', { total: number.format(sum) }) : describe(points[active]!)}
+          </p>
+          <InfoHint label={t('common.hint.about', { topic: t('admin.charts.requestTrendTitle') })} className="-mt-3">{t('admin.charts.howTo')}</InfoHint>
+        </div>
         <Button
           type="button"
           variant="link"

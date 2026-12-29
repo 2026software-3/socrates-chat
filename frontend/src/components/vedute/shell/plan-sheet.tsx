@@ -138,7 +138,6 @@ export function PlanSheet({ open, areas, currentArea, onClose, returnFocusTo }: 
               onSelectArea={handleSelectArea}
             />
           </div>
-          <p className="type-note text-ink-soft">{t('shell.plan.hint')}</p>
           <LegendList
             areas={areas}
             currentAreaId={currentArea?.id}

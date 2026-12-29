@@ -152,7 +152,7 @@ export function TasksPage() {
 
   return (
     <>
-      <PageHeader title={title} description={t('tasks.description')} />
+      <PageHeader title={title} />
       <Tabs value={activeTab} onValueChange={setActiveTab} className="max-w-5xl gap-5 md:-mx-1 lg:-mx-2 lg:-mt-3 lg:gap-3">
         <div className="flex flex-wrap items-center justify-between gap-x-3">
           {hasTabs && (

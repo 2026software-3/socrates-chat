@@ -103,11 +103,9 @@ export function TracesPage() {
     <div className="space-y-6">
       <PageHeader
         title={t('admin.trace.title')}
-        description={t('admin.trace.intro')}
+        hint={t('admin.trace.intro')}
         actions={<AutoRefreshControl loading={list.loading} onRefresh={list.reload} />}
       />
-
-      <p className="type-note border-l border-caeruleum py-1 pl-3 text-ink-soft">{t('admin.trace.retention')}</p>
 
       <nav aria-label={t('admin.diag.related')} className="flex flex-wrap gap-2">
         <Button asChild variant="quiet">

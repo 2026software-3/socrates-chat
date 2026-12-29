@@ -208,7 +208,6 @@ describe('TopicsPage', () => {
     expect(within(rows[1]!).getByText('已停用')).toBeInTheDocument()
     expect(within(rows[1]!).getByRole('button', { name: '啟用「Topic 2」' })).toBeInTheDocument()
     expect(screen.getByText('共 2 個題目')).toBeInTheDocument()
-    expect(screen.getByText(/已經開始的對話不受影響/)).toBeInTheDocument()
   })
 
   it('saves a manual English title without changing the source or other translations', async () => {

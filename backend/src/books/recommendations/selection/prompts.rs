@@ -324,6 +324,8 @@ pub fn make_request(
         return Err(INVALID_OUTPUT);
     }
     Ok(StructuredRequest {
+        // Anthropic rejects numeric bounds and maxItems. Keep the limits in
+        // the prompts and enforce them in materialize and use_passages.
         name: "book_recommendations".into(),
         system: selection_prompt(phase, mode),
         input,
@@ -332,11 +334,11 @@ pub fn make_request(
             "properties": {
                 "picks": { "type": "array", "items": {
                     "type": "object", "additionalProperties": false,
-                    "properties": { "id": {"type":"string"}, "score":{"type":"integer","minimum":0,"maximum":100} },
+                    "properties": { "id": {"type":"string"}, "score":{"type":"integer"} },
                     "required":["id","score"]
                 }},
                 "verified_ids":{"type":"array","items":{"type":"string"}},
-                "content_requests": {"type":"array","maxItems":5,"items":{"type":"string"}},
+                "content_requests": {"type":"array","items":{"type":"string"}},
                 "proposals": { "type": "array", "items": {
                     "type": "object", "additionalProperties": false,
                     "properties": {"title": {"type":"string"}, "author": {"type":"string"},
@@ -414,8 +416,7 @@ pub(super) fn offer_passages(req: &mut StructuredRequest) -> Vec<Vec<String>> {
     }
     if offered.iter().any(|v| !v.is_empty()) {
         let pick = &mut req.schema["properties"]["picks"]["items"];
-        pick["properties"]["passage_ids"] =
-            json!({"type":"array","maxItems":3,"items":{"type":"integer","minimum":0}});
+        pick["properties"]["passage_ids"] = json!({"type":"array","items":{"type":"integer"}});
         pick["required"]
             .as_array_mut()
             .expect("pick schema")

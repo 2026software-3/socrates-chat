@@ -154,7 +154,7 @@ export function AuditLogsPage() {
     <div className="space-y-6">
       <PageHeader
         title={t('admin.audit.title')}
-        description={t('admin.audit.intro')}
+        hint={t('admin.audit.intro')}
         actions={<AutoRefreshControl loading={list.loading} onRefresh={list.reload} />}
       />
 
