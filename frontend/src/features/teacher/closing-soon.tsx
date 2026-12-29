@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { cn } from 'cn'
 import { ArrowRight, CalendarClock, Timer } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/vedute/button'
@@ -58,23 +59,31 @@ export function ClosingSoonCard({ activities, now, detailBase, canExtend, onExte
       : t('teacher.activities.closingSoon.inDays', { date: formatShortDate(closesAt, lang, now), time, days })
   }
 
+  // 只有一個時照 Figma E31 放大、按鈕在下方；多個時排成緊湊的列，桌機的按鈕在右側
+  const single = activities.length === 1
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-3 border border-ochra bg-ochra-wash p-4 text-ink md:p-6">
-      <h2 id={headingId} className="type-note flex items-center gap-1 text-ink-soft">
-        <Timer aria-hidden="true" size={14} strokeWidth={1.5} absoluteStrokeWidth />
+    <section
+      aria-labelledby={headingId}
+      className="flex flex-col gap-2.5 border border-ochra-graphic bg-ochra-wash px-6 py-5 text-ink md:px-10 md:py-6"
+    >
+      <h2 id={headingId} className="type-note flex items-center gap-2 text-ochra">
+        <Timer aria-hidden="true" size={18} strokeWidth={1.5} absoluteStrokeWidth />
         {t('teacher.activities.closingSoon.heading')}
       </h2>
-      <ul role="list" className="flex flex-col divide-y divide-ochra">
+      <ul role="list" className="flex flex-col divide-y divide-ochra-graphic">
         {activities.map((activity) => {
           const title = activity.translations?.[lang]?.title ?? activity.title
           const named = (action: string) => t('teacher.activities.closingSoon.actionNamed', { action, title })
           const view = t('teacher.activities.closingSoon.view')
           const extend = t('teacher.activities.closingSoon.extend')
           return (
-            <li key={activity.id} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex min-w-0 flex-col gap-1">
-                <h3 className="type-h3 wrap-anywhere">{title}</h3>
-                <div className="flex flex-wrap gap-x-4 gap-y-1">
+            <li
+              key={activity.id}
+              className={cn('flex flex-col gap-4 py-6 first:pt-0 last:pb-0', !single && 'lg:flex-row lg:items-center lg:justify-between lg:gap-8')}
+            >
+              <div className="flex min-w-0 flex-col gap-2.5">
+                <h3 className={cn('wrap-anywhere', single ? 'type-h2' : 'type-h3')}>{title}</h3>
+                <div className="flex flex-wrap gap-x-5 gap-y-1.5">
                   <Meta variant="bibliographic" icon={CalendarClock} value={timeLeft(activity.closes_at!)} />
                   <Participation activity={activity} />
                 </div>
