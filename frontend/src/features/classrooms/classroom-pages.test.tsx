@@ -125,8 +125,8 @@ describe('student summary detail', () => {
       summary, { ...summary, conversation_id: 'c2', title: '自由意志', claim: '保留選擇' },
     ])))
     renderAt(`/teacher/classrooms/${ROOM_A}/students/${STUDENT}`)
-    const cards = await screen.findAllByRole('heading', { name: '學習總結' })
-    expect(cards).toHaveLength(2)
+    const list = await screen.findByRole('region', { name: '學習總結' })
+    expect(within(list).getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['電車難題', '自由意志'])
     expect(screen.getByRole('link', { name: '返回學生總結' })).toHaveAttribute('href', '/teacher/summaries')
     expect(screen.getByRole('link', { name: '返回學生總結' })).toHaveClass('vedute-button')
     expect(screen.getByText('保留選擇')).toBeVisible()

@@ -519,11 +519,14 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
         empty={summaries.items?.length === 0 ? t('classrooms.studentEmpty') : undefined}
       />
       {summaries.items && summaries.items.length > 0 ? (
-        <ul className="space-y-3">
-          {summaries.items.map((r) => (
-            <SummaryCard key={r.conversation_id} row={r} linkStudent={false} />
-          ))}
-        </ul>
+        <section aria-labelledby="student-learning" className="space-y-3">
+          <h2 id="student-learning" className="type-h2 text-ink">{t('teacher.summaries.learning')}</h2>
+          <ul className="space-y-3">
+            {summaries.items.map((r) => (
+              <SummaryCard key={r.conversation_id} row={r} linkStudent={false} />
+            ))}
+          </ul>
+        </section>
       ) : null}
       <SummaryFeedback loading={summaries.loadingMore} error={summaries.moreError} onRetry={summaries.loadMore} />
       {summaries.hasMore && !summaries.moreError && (

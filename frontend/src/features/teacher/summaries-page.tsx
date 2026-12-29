@@ -116,28 +116,34 @@ export function SummaryCard({ row, linkStudent = true, linkState }: { row: Teach
     }
   }
 
+  const endedAt = row.ended_at ? (
+    <Meta icon={CalendarDays} variant="bibliographic" value={t('teacher.summaries.endedAt', { date: formatDate(row.ended_at, lang) })} />
+  ) : null
+
   return (
     <li className="min-w-0 space-y-3 border border-ink bg-surface px-4 py-5 wrap-anywhere sm:px-6">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0 max-w-full space-y-1">
-          {linkStudent ? (
+      {linkStudent ? (
+        <div className="flex flex-col gap-x-6 gap-y-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 space-y-1">
             <p className="type-h3 text-ink">
               <Link to={`${base}/${row.classroom_id}/students/${row.student_user_id}`} state={linkState} className="vedute-title-link">
                 {row.student_name ?? t('teacher.summaries.unnamed')}
               </Link>
             </p>
-          ) : (
-            <h2 className="type-h2 text-ink">{t('teacher.summaries.learning')}</h2>
-          )}
-          {linkStudent && <p className="type-note text-ink-soft">{row.student_email}</p>}
-          {linkStudent && row.student_number && <Meta icon={IdCard} value={row.student_number} variant="bibliographic" />}
+            <p className="type-note text-ink-soft">{row.student_email}</p>
+            {row.student_number && <Meta icon={IdCard} value={row.student_number} variant="bibliographic" />}
+          </div>
+          <div className="min-w-0 space-y-1 sm:text-right">
+            <p className="type-body-strong text-ink">{row.title}</p>
+            {endedAt}
+          </div>
         </div>
-        <div className="min-w-0 space-y-1 sm:text-right">
-          <p className="type-body-strong text-ink">{row.title}</p>
-          {row.ended_at && <Meta icon={CalendarDays} variant="bibliographic"
-            value={t('teacher.summaries.endedAt', { date: formatDate(row.ended_at, lang) })} />}
+      ) : (
+        <div className="space-y-1">
+          <h3 className="type-h3 text-ink">{row.title}</h3>
+          {endedAt}
         </div>
-      </div>
+      )}
       {row.claim && <p className="type-body-strong border-l-3 border-ink bg-paper p-4 text-ink">{row.claim}</p>}
       <dl className="space-y-4">
         <SummaryField icon={ShieldCheck} label={t('teacher.summaries.stance')} value={visible.stance} />
