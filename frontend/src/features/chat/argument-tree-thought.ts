@@ -1,6 +1,7 @@
 import { ArrowLeftRight, ArrowUp, CircleHelp, Flag, Lightbulb, MessageSquarePlus, Scan, Sparkle, type LucideIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { rebuttedLater, type KeyedNode, type ReadTree } from '@/features/chat/argument-tree'
+import { TURN } from '@/features/chat/olive-scene'
 import type { MessageKey } from '@/i18n'
 
 const ICONS: Record<KeyedNode['kind'], LucideIcon> = {
@@ -14,6 +15,7 @@ const LOOKS: Partial<Record<KeyedNode['kind'], string>> = {
 
 /** 一張卡要顯示的內容；清單與鏡頭共用。 */
 export type Thought = {
+  key: string
   icon: LucideIcon
   name: MessageKey
   label: string
@@ -27,6 +29,7 @@ export type Thought = {
 export function thoughtOf(node: KeyedNode): Thought {
   const rebutted = rebuttedLater(node)
   return {
+    key: node.key,
     icon: ICONS[node.kind],
     name: node.root ? `chat.tree.${node.root}` : `chat.tree.kind.${node.kind}`,
     label: node.label,
@@ -42,7 +45,7 @@ export function thoughtOf(node: KeyedNode): Thought {
 
 export function turnThought(transition: NonNullable<ReadTree['transition']>): Thought {
   return {
-    icon: ArrowUp, name: 'chat.tree.turn', label: transition.label, round: transition.source_round, quote: transition.evidence,
+    key: TURN, icon: ArrowUp, name: 'chat.tree.turn', label: transition.label, round: transition.source_round, quote: transition.evidence,
     bySocrates: false, rebutted: false,
   }
 }

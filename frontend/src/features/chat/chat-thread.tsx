@@ -16,6 +16,7 @@ import { Button as VeduteButton } from '@/components/vedute/button'
 import { DialogueBubble, DialogueInput } from '@/components/vedute/dialogue'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useReplyPresentation } from './use-reply-presentation'
+import { InRound, type MarkedRound } from './round-mark'
 import { StudentMessage } from './message-edit'
 import './dialogue.css'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
@@ -39,6 +40,7 @@ export function ChatThread({
   footer,
   viewport,
   onRealtimeLiveChange,
+  round,
 }: {
   /** 蘇格拉底的開場白：只顯示、不存成訊息，也不算回合（S-04.8） */
   opening: string
@@ -54,6 +56,8 @@ export function ChatThread({
   viewport: RefObject<HTMLDivElement | null>
   /** 即時語音開始與結束：頁首的隱私鎖頭據此多顯示語音那一段。 */
   onRealtimeLiveChange?: (live: boolean) => void
+  /** 從邏輯樹跳回來時要標出的回合。 */
+  round?: MarkedRound
 }) {
   const t = useT()
   const latest = useAuiState((s) => s.thread.messages.at(-1))
@@ -79,6 +83,8 @@ export function ChatThread({
         </div>
       <ThreadPrimitive.Viewport
         ref={viewport}
+        // 停在標出的回合，之後版面改變也不捲到底
+        autoScroll={round ? false : undefined}
         scrollToBottomOnRunStart={!showComposer}
         scrollToBottomOnInitialize={showComposer}
         onScroll={(event) => {
@@ -100,7 +106,7 @@ export function ChatThread({
               <p className="whitespace-pre-wrap">{opening}</p>
             </DialogueBubble>
           </div>
-          <ThreadPrimitive.Messages>{() => <ChatMessage active={showComposer} replyId={reply?.id} replay={showComposer ? replay : undefined} replayLocked={busy}
+          <ThreadPrimitive.Messages>{() => <ChatMessage round={round} active={showComposer} replyId={reply?.id} replay={showComposer ? replay : undefined} replayLocked={busy}
             editLocked={busy || voiceActive || composerDisabled || replay?.playing !== undefined} presentation={presentation} animateInk={animateInk} showUnanswered={showUnanswered} />}</ThreadPrimitive.Messages>
         </div>
       </ThreadPrimitive.Viewport>
@@ -128,14 +134,14 @@ const PlainText: TextMessagePartComponent = ({ text }) => <p className="break-wo
 
 type ReplyPresentation = ReturnType<typeof useReplyPresentation>
 
-function ChatMessage({ active, replyId, replay, replayLocked, editLocked, presentation, animateInk, showUnanswered }: {
-  active: boolean; replyId?: string; replay?: ReplayControl; replayLocked: boolean; editLocked: boolean; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
+function ChatMessage({ round, active, replyId, replay, replayLocked, editLocked, presentation, animateInk, showUnanswered }: {
+  round?: MarkedRound; active: boolean; replyId?: string; replay?: ReplayControl; replayLocked: boolean; editLocked: boolean; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
 }) {
   const role = useAuiState((s) => s.message.role)
   const id = useAuiState((s) => s.message.id)
-  return role === 'user' ? <StudentMessage locked={editLocked} /> : (
+  return <InRound round={round} id={id}>{role === 'user' ? <StudentMessage locked={editLocked} /> : (
     <AiMessage id={id} active={active} replay={replay} replayLocked={replayLocked} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} showUnanswered={showUnanswered} />
-  )
+  )}</InRound>
 }
 
 function useStatusErrorText(): string | undefined {
