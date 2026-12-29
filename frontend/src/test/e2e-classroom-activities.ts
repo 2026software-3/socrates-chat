@@ -26,7 +26,8 @@ export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
     title: ACTIVITY_TITLES[state], description: state === 'long' ? '合成說明'.repeat(35) : '',
     topic_ids: topics.slice(0, state === 'long' ? 5 : index + 1).map(({ id }) => id),
     status: state === 'archived' || state === 'long' ? 'draft' : state,
-    is_archived: state === 'archived', opens_at: null, closes_at: null, created_at: created,
+    is_archived: state === 'archived', opens_at: null, created_at: created,
+    closes_at: scenario === 'expires' && state === 'closed' ? '2026-11-02T02:00:00Z' : null,
     students_participating: PARTICIPATING[state], students_total: 28,
   }))
   activities.push({ ...activities[0]!, id: '00000000-0000-4000-8000-000000000339', classroom_id: ARCHIVED_ACTIVITY_ROOM })

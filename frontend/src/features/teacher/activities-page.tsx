@@ -45,6 +45,13 @@ function ActivityError({ error, onRetry }: { error: unknown; onRetry: () => void
 
 const LIFECYCLE_ACTION = { draft: 'publish', published: 'close', closed: 'reopen' } as const
 
+/** 結束時間已過時，開放活動後學生仍無法開始對話，要先改時間。 */
+function lifecycleAction(a: Activity) {
+  const action = LIFECYCLE_ACTION[a.status]
+  const expired = a.closes_at !== null && new Date(a.closes_at).getTime() <= Date.now()
+  return action !== 'close' && expired ? 'expired' : action
+}
+
 const activityDialogLayout = 'max-h-dvh min-w-0 overflow-y-auto bg-surface sm:max-w-lg sm:p-6 lg:max-w-xl'
 
 type Values = { title: string; description: string; topicIds: string[]; opensAt: string; closesAt: string }
@@ -357,7 +364,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
   const showArchived = view === 'archived'
   const [deleting, setDeleting] = useState<Activity>()
   const [creating, setCreating] = useState(false)
-  const [confirming, setConfirming] = useState<{ activity: Activity; kind: 'publish' | 'close' | 'reopen' | 'archive' }>()
+  const [confirming, setConfirming] = useState<{ activity: Activity; kind: 'publish' | 'close' | 'reopen' | 'expired' | 'archive' }>()
   const listParams = new URLSearchParams()
   if (classroomId) listParams.set('classroom_id', classroomId)
   if (showArchived) listParams.set('archived', 'true')
@@ -516,7 +523,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
                       busy={busyIds.has(a.id) || !writableRoomIds.has(a.classroom_id)}
                       error={rowError?.id === a.id ? rowError.message : undefined}
                       onEdit={() => { setExtending(false); setEditing(a) }}
-                      onToggle={() => setConfirming({ activity: a, kind: LIFECYCLE_ACTION[a.status] })}
+                      onToggle={() => setConfirming({ activity: a, kind: lifecycleAction(a) })}
                       onArchive={() => (a.is_archived ? void archive(a) : setConfirming({ activity: a, kind: 'archive' }))}
                       onDelete={() => setDeleting(a)}
                     />
@@ -536,6 +543,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
 
       {confirming ? (
         <ConfirmDialog
+          key={confirming.kind}
           open
           onOpenChange={(o) => !o && setConfirming(undefined)}
           title={
@@ -548,8 +556,18 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
           destructive={confirming.kind === 'archive'}
           onConfirm={() => {
             const { activity, kind } = confirming
+            // 確認視窗開著時也可能剛好截止。
+            if ((kind === 'publish' || kind === 'reopen') && lifecycleAction(activity) === 'expired') {
+              setConfirming({ activity, kind: 'expired' })
+              return
+            }
             setConfirming(undefined)
-            void (kind === 'archive' ? archive(activity) : toggle(activity))
+            if (kind === 'expired') {
+              setExtending(true)
+              setEditing(activity)
+            } else {
+              void (kind === 'archive' ? archive(activity) : toggle(activity))
+            }
           }}
         >
           {confirming.kind !== 'archive' ? (
@@ -560,6 +578,11 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
               </ConfirmFact>
               {confirming.kind !== 'publish' ? (
                 <ConfirmFact label={t('teacher.activities.fact.state')}>{t(`teacher.activities.status.${confirming.activity.status}`)}</ConfirmFact>
+              ) : null}
+              {confirming.kind === 'expired' && confirming.activity.closes_at ? (
+                <ConfirmFact label={t('teacher.activities.fact.closesAt')}>
+                  {new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(confirming.activity.closes_at))}
+                </ConfirmFact>
               ) : null}
             </>
           ) : null}

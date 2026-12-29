@@ -363,6 +363,34 @@ test('the fifteenth turn shows the wrap-up action without stages', async ({ page
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
 })
 
+test('a discussion that can end says what ending does, without covering the conversation', async ({ page }) => {
+  await page.goto('/conversations/dialogue-wrap')
+  const guidance = page.getByTestId('suggest-end')
+  await expect(guidance.getByText('討論得差不多了')).toBeVisible()
+  await expect(guidance.getByText(/AI 會產生總結/)).toBeVisible()
+  await expect(guidance).toBeInViewport({ ratio: 1 })
+  const end = page.getByRole('button', { name: '結束討論' })
+  await expect(end).toHaveAccessibleDescription(/AI 會產生總結/)
+  const log = page.getByRole('log')
+  const box = (await guidance.boundingBox())!
+  expect(box.width).toBeGreaterThan(300) // 整列寬，不擠在標題與按鈕之間
+  expect(box.y + box.height).toBeLessThanOrEqual((await log.boundingBox())!.y)
+  await expect(log.locator('[data-role]').last()).toBeInViewport()
+  await expect(page.getByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'conversation-suggest-end.png')
+
+  const dismiss = guidance.getByRole('button', { name: '關閉收尾提示' })
+  await dismiss.focus()
+  await page.keyboard.press('Enter')
+  await expect(guidance).toHaveCount(0)
+  await expect(end).toBeFocused()
+  await expect(end).toHaveAttribute('data-vedute-variant', 'primary')
+  await expect(log.locator('[data-role]').last()).toBeInViewport()
+  await expectNoA11yViolations(page)
+})
+
 test('interrupted reply retains text and retries through the existing stream endpoint', async ({ page }) => {
   await page.goto('/conversations/dialogue-error')
   const input = page.getByRole('textbox', { name: '訊息輸入' })
