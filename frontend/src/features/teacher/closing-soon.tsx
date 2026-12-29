@@ -64,7 +64,7 @@ export function ClosingSoonCard({ activities, now, detailBase, canExtend, onExte
   return (
     <section
       aria-labelledby={headingId}
-      className="flex flex-col gap-2.5 border border-ochra-graphic bg-ochra-wash px-6 py-5 text-ink md:px-10 md:py-6"
+      className="flex flex-col gap-2.5 border border-ochra-graphic bg-ochra-wash p-5 text-ink md:px-8 md:py-6"
     >
       <h2 id={headingId} className="type-note flex items-center gap-2 text-ochra">
         <Timer aria-hidden="true" size={18} strokeWidth={1.5} absoluteStrokeWidth />
