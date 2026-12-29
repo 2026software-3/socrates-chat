@@ -62,7 +62,7 @@ export function Topbar({
           onClick={onOpenDrawer}
           className="hidden md:inline-flex lg:hidden"
         >
-          <Menu aria-hidden="true" />
+          <Menu aria-hidden="true" data-passage="door" />
         </Button>
 
         <Link
