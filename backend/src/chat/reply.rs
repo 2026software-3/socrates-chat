@@ -372,7 +372,15 @@ fn with_reminders(
     };
     let opening = crate::chat::opening::pick(conv.id, &conv.guiding_questions);
     let topic = crate::exploration_socratic::topic_reminder(&conv.title, opening, closing);
-    format!("{turn_state}\n\n{topic}")
+    let check = (!closing)
+        .then(|| {
+            crate::exploration_socratic::last_check(answered(inputs.history), &context.student_text)
+        })
+        .flatten();
+    match check {
+        Some(check) => format!("{turn_state}\n\n{topic}\n\n{check}"),
+        None => format!("{turn_state}\n\n{topic}"),
+    }
 }
 
 fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiRequest {

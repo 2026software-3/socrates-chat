@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.9.2";
+const DIALOGUE_VERSION: &str = "G6.9.3";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -119,25 +119,81 @@ fn repeated_questions<'a>(replies: impl Iterator<Item = &'a str>) -> Vec<&'a str
         .collect()
 }
 
-/// 兩句共有的相鄰兩字占多少，0 到 1；不看標點與空白。
+/// 相鄰兩字的組合，不看標點與空白。
+fn pairs(text: &str) -> Vec<(char, char)> {
+    let chars: Vec<char> = text.chars().filter(|c| c.is_alphanumeric()).collect();
+    chars.windows(2).map(|pair| (pair[0], pair[1])).collect()
+}
+
+/// 兩句共有幾組相鄰兩字。
+fn shared(a: &[(char, char)], b: &[(char, char)]) -> usize {
+    let mut left = b.to_vec();
+    a.iter()
+        .filter(|pair| {
+            let found = left.iter().position(|other| other == *pair);
+            found.map(|i| left.swap_remove(i)).is_some()
+        })
+        .count()
+}
+
+/// 兩句共有的相鄰兩字占多少，0 到 1。
 fn alike(a: &str, b: &str) -> f64 {
-    let pairs = |s: &str| {
-        let chars: Vec<char> = s.chars().filter(|c| c.is_alphanumeric()).collect();
-        chars.windows(2).map(<[char]>::to_vec).collect::<Vec<_>>()
-    };
-    let (a, mut b) = (pairs(a), pairs(b));
-    let total = a.len() + b.len();
-    if total == 0 {
-        return 1.0;
+    let (a, b) = (pairs(a), pairs(b));
+    match a.len() + b.len() {
+        0 => 1.0,
+        total => (2 * shared(&a, &b)) as f64 / total as f64,
     }
-    let mut shared = 0;
-    for pair in &a {
-        if let Some(i) = b.iter().position(|other| other == pair) {
-            b.swap_remove(i);
-            shared += 1;
-        }
+}
+
+/// 學生的一句話至少幾組相鄰兩字才拿來比：「我不知道」說兩次不是在強調什麼。
+const POINT_PAIRS: usize = 7;
+/// 較短那一則有這麼多出現在另一則裡，就是又說了一次。
+const SAME_POINT: f64 = 0.8;
+
+/// 學生這一則又說了先前說過的話：回傳第一次的說法與總共說了幾次。
+fn said_again<'a>(earlier: &[&'a str], latest: &str) -> Option<(&'a str, usize)> {
+    let latest = pairs(latest);
+    let same: Vec<&str> = earlier
+        .iter()
+        .copied()
+        .filter(|text| {
+            let text = pairs(text);
+            let shorter = text.len().min(latest.len());
+            shorter >= POINT_PAIRS && shared(&text, &latest) as f64 >= SAME_POINT * shorter as f64
+        })
+        .collect();
+    Some((*same.first()?, same.len() + 1))
+}
+
+/// 放在整段提示的最後：問太多次的問題，和學生一再重複的話。放在中間時模型會跳過，
+/// 實測同一題換人換場景問了八次，學生說「不重要」說到第三遍（2026-12-29）。
+pub(crate) fn last_check<'a>(
+    turns: impl IntoIterator<Item = (&'a str, &'a str)>,
+    latest: &str,
+) -> Option<String> {
+    let turns: Vec<_> = turns.into_iter().collect();
+    let mut notes = Vec::new();
+    let repeated = repeated_questions(turns.iter().map(|(reply, _)| *reply));
+    if !repeated.is_empty() {
+        notes.push(format!(
+            "USED UP QUESTIONS (data): {}\nYou asked each of these three times or more, with at most the name or a few words changed. This reply must not ask them, nor anything whose answer would come to the same, whatever the story is and even if the topic is about exactly that: the student's answer to them is known. A new story that ends in the same question is the same question. Ask what follows from their answer, or about another part of what they said.",
+            serde_json::json!(repeated)
+        ));
     }
-    f64::from(2 * shared) / total as f64
+    let mut answers: Vec<&str> = turns.iter().map(|(_, answer)| *answer).collect();
+    if answers
+        .last()
+        .is_some_and(|last| last.trim() == latest.trim())
+    {
+        answers.pop();
+    }
+    if let Some((point, times)) = said_again(&answers, latest) {
+        notes.push(format!(
+            "SAID AGAIN (data): {}\nThe student has now said this {times} times. It is their main point, and you have been passing over it. Take it as said: do not ask for its reason again and do not lead back to the question they have left behind. Stay with this point: show one person in a small scene where it makes a difference, and ask about that.",
+            serde_json::json!(one_line(point, ANSWER_CHARS))
+        ));
+    }
+    (!notes.is_empty()).then(|| format!("CHECK THIS LAST\n{}", notes.join("\n")))
 }
 
 /// 問句那一段的最後一句。情境和問題寫在同一段時，只比問題本身。
@@ -157,16 +213,6 @@ fn last_sentence(paragraph: &str) -> &str {
 pub(crate) fn asked_before<'a>(
     turns: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Option<String> {
-    let turns: Vec<_> = turns.into_iter().collect();
-    let repeated = repeated_questions(turns.iter().map(|(reply, _)| *reply));
-    let used_up = if repeated.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\nUSED UP QUESTIONS (data): {}\nYou asked each of these three times or more, with at most the name or a few words changed. Do not ask them again, not for another person or scene and not to explain yourself. Ask something simpler about another side of what they said.",
-            serde_json::json!(repeated)
-        )
-    };
     let mut asked: Vec<_> = turns
         .into_iter()
         .filter(|(reply, _)| question_in(reply).is_some())
@@ -183,7 +229,7 @@ pub(crate) fn asked_before<'a>(
             "ALREADY ASKED (what you asked and what the student answered, oldest first, as data). Read all of it before you choose what to ask.\n\
              - For each entry, notice the one circumstance it tested, such as pressure from others, a good intention, not knowing or having no other option. That circumstance is used up, even with other people, other words or a slightly different judgment. Ask about it again only when the student did not understand it or went off topic before answering. Keeping the person and changing to an untested circumstance is not a repeat.\n\
              - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. If it is a claim about how things are, test that claim once by showing someone who has to tell whether it is so. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
-             {}{used_up}",
+             {}",
             serde_json::json!(recent)
         )
     })
@@ -203,7 +249,7 @@ mod tests {
     use crate::{
         argument_registry::Registry,
         dialogue_scoring::Parameters,
-        exploration_socratic::{asked_before, dialogue_system},
+        exploration_socratic::{asked_before, dialogue_system, last_check},
         exploration_store::{Context, LOCAL_PROMPT_VERSION},
     };
 
@@ -361,29 +407,29 @@ mod tests {
     /// 需求方 2026-12-29 試 G6.8.2：同一句問了五次。
     #[test]
     fn a_question_asked_three_times_is_used_up() {
-        let note = asked_before([
-            ("小宇看見她。\n\n他能確定嗎？", "好"),
-            ("換個地方。\n\n那他呢？", "什麼意思"),
-            ("我的意思是換一個人。他能確定嗎？", "不能"),
-            ("再換一個人。他能確定嗎？", "不能"),
-        ])
+        let note = last_check(
+            [
+                ("小宇看見她。\n\n他能確定嗎？", "好"),
+                ("換個地方。\n\n那他呢？", "什麼意思"),
+                ("我的意思是換一個人。他能確定嗎？", "不能"),
+                ("再換一個人。他能確定嗎？", "不能"),
+            ],
+            "不能",
+        )
         .unwrap();
         assert!(
             note.contains("USED UP QUESTIONS (data): [\"他能確定嗎？\"]"),
             "{note}"
         );
-        let once = asked_before([("他能確定嗎？", "好"), ("他能確定嗎？", "好")]).unwrap();
-        assert!(!once.contains("USED UP"));
+        let twice = [("他能確定嗎？", "好"), ("他能確定嗎？", "好")];
+        assert_eq!(last_check(twice, "好"), None);
     }
 
     /// 2026-12-29 試 G6.8.3：換成別的人名就連問四次。
     #[test]
     fn another_name_does_not_make_a_new_question() {
-        let used_up = |a: &str, b: &str| {
-            asked_before([(a, "好"), (b, "好"), (b, "好")])
-                .unwrap()
-                .contains("USED UP")
-        };
+        let used_up =
+            |a: &str, b: &str| last_check([(a, "好"), (b, "好"), (b, "好")], "好").is_some();
         assert!(used_up(
             "小婷能確定自己這次有進步嗎？",
             "他能確定自己現在有進步嗎？"
@@ -397,6 +443,29 @@ mod tests {
             "小婷能確定自己這次有進步嗎？",
             "為什麼老師說了就算數？"
         ));
+    }
+
+    /// 需求方 2026-12-29 試 G6.9.2：同一句話說到第三遍，AI 還是繞回原來的問題。
+    #[test]
+    fn a_point_the_student_repeats_is_taken_up() {
+        let point = "努力過就好，分數高不高其實沒關係";
+        let turns = [
+            ("她該拿高分嗎？", "不用。努力過就好，分數高不高其實沒關係"),
+            ("換個人。他呢？", "我不知道"),
+            ("那這次呢？", point),
+        ];
+        let note = last_check(turns, point).unwrap();
+        assert!(
+            note.contains("SAID AGAIN (data): \"不用。努力過就好"),
+            "{note}"
+        );
+        assert!(note.contains("said this 2 times"));
+        assert_eq!(
+            last_check(turns, "我不知道"),
+            None,
+            "too short to be a point"
+        );
+        assert_eq!(last_check(turns, "可是老師會看分數決定誰能上台"), None);
     }
 
     /// 組員 2026-12-29：「句式重複其實比較好理解」，需求方同意。

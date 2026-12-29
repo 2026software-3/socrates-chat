@@ -1149,7 +1149,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.9.2");
+    assert_eq!(debug["dialogue_policy"], "G6.9.3");
     assert!(debug["ledger_version"].is_string());
 }
 
