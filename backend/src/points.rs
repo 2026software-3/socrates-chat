@@ -20,11 +20,14 @@ use crate::{
     pagination::{self, Page, Pagination},
 };
 
+pub(crate) mod admin;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/points", get(mine))
         .route("/api/points/history", get(history))
         .route("/api/points/daily", get(daily))
+        .merge(admin::routes())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

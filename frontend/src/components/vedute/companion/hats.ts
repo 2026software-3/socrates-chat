@@ -1,5 +1,5 @@
-import { BoxGeometry, Matrix4, SphereGeometry, SplineCurve, Vector2, Vector3, type Group } from 'three'
-import { cord, group, mesh, oval, ring, sides, turned, type Triple } from './shapes'
+import { BoxGeometry, Matrix4, SphereGeometry, SplineCurve, Vector2, Vector3, type BufferGeometry, type Group } from 'three'
+import { cord, furBand, group, mesh, oval, pompom, ring, sides, sock, turned, type Triple } from './shapes'
 
 /** Two olive branches that meet over the forehead. The worked example for new parts in README.md. */
 export function oliveWreath(part: Group) {
@@ -92,4 +92,31 @@ export function beret(part: Group) {
   ].map(([r, y]) => new Vector2(r, y))).getPoints(18)
   turned(crown, 'navy', profile.map(({ x, y }): [number, number] => [Math.max(0, x), y]), {}, 44)
   cord(crown, 'navy', 0.04, [[0, 1.15, 0], [0.01, 1.24, 0], [0.05, 1.32, 0.01]])
+}
+
+/** Cloth that folds over lies on the head instead of passing through it. */
+function restOnHead(cloth: BufferGeometry, center: Vector3) {
+  // The head with room for the tilt of the hat.
+  const head = new Vector3(1, 1.03, 0.92).multiplyScalar(1.05)
+  const vertices = cloth.getAttribute('position')
+  const vertex = new Vector3()
+  for (let i = 0; i < vertices.count; i++) {
+    vertex.fromBufferAttribute(vertices, i).sub(center).divide(head)
+    if (vertex.length() >= 1) continue
+    vertex.normalize().multiply(head).add(center)
+    vertices.setXYZ(i, vertex.x, vertex.y, vertex.z)
+  }
+  cloth.computeVertexNormals()
+}
+
+/** A red cap with a fur brim. The tip folds over and hangs beside the wearer's left ear. */
+export function santaHat(part: Group) {
+  const hat = group(part, { position: [0, 0.62, -0.03], rotation: [-0.1, 0, 0] })
+  furBand(hat, 0.93, 0.125, { scale: [1, 1, 0.93] })
+  const cap = sock(hat, 'cinnabar', [
+    [0, 0, 0.95], [0, 0.2, 0.9], [0.04, 0.37, 0.75], [0.2, 0.51, 0.5],
+    [0.54, 0.6, 0.31], [0.9, 0.52, 0.22], [1.14, 0.32, 0.15], [1.25, 0.12, 0.1],
+  ], 0.93)
+  restOnHead(cap.geometry, new Vector3(0, -0.62, 0.03))
+  pompom(hat, 0.18, [1.29, 0.01, 0])
 }

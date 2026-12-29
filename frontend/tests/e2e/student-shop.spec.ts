@@ -126,7 +126,7 @@ test('tries on parts of different categories before unlocking them', async ({ pa
   // The first visit compiles Three.js, which can take longer than an assertion waits.
   await figure.waitFor()
   await page.getByRole('tab', { name: '帽子' }).click()
-  await expect(page.getByRole('heading', { level: 3 })).toHaveText(['橄欖枝頭冠', '學士帽', '草帽'])
+  await expect(page.getByRole('heading', { level: 3 })).toHaveText(['橄欖枝頭冠', '學士帽', '草帽', '聖誕帽'])
   const hat = page.getByRole('region', { name: '草帽' })
   await hat.getByRole('button', { name: '試穿' }).press('Enter')
   await expect(hat.getByRole('button', { name: '卸下' })).toBeFocused()
