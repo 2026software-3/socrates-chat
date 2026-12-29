@@ -131,7 +131,7 @@ async fn students_q_matches_email_or_display_name_across_all_pages(pool: PgPool)
         ),
         ("alice", vec!["s03@example.com", "s11@example.com"]),
         ("%20SYNTH", vec!["s03@example.com", "s11@example.com"]),
-        ("11", vec!["s11@example.com"]),
+        ("s11", vec!["s11@example.com"]),
         ("no-such-text", vec![]),
         ("%25", vec![]),
         ("_", vec![]),
@@ -148,6 +148,34 @@ async fn students_q_matches_email_or_display_name_across_all_pages(pool: PgPool)
     }
     let page = json_body(send(&app, get(&format!("{base}?limit=1"), Some(&a.teacher))).await).await;
     assert_eq!(page["total"], 13);
+}
+
+#[sqlx::test]
+async fn students_q_matches_the_student_number(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    enroll(&app, &a, 3).await;
+    // 只有學號、沒有電子郵件的學生：教師只能用姓名或學號找到他
+    sqlx::query(
+        "UPDATE users SET student_id = '11500004D', email = NULL WHERE email = 's01@example.com'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let base = format!("/api/classrooms/{}/students", a.classroom);
+    for (q, want) in [
+        ("11500004", vec!["11500004D"]),
+        ("11500004d", vec!["11500004D"]),
+        ("%2011500004D%20", vec!["11500004D"]),
+        ("11500004E", vec![]),
+        ("1150000_D", vec![]),
+    ] {
+        let pages = all_pages(&app, &format!("{base}?limit=1&q={q}"), &a.teacher).await;
+        assert_eq!(field(&pages, "student_number"), want, "{q}");
+        for p in &pages {
+            assert_eq!(p["total"], want.len(), "{q}");
+        }
+    }
 }
 
 #[sqlx::test]
