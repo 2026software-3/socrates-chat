@@ -162,6 +162,19 @@ describe('message edit: edit mode', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('does not send an edit over 4000 characters', async () => {
+    mockDetail(makeDetail({}, history))
+    const calls = mockEdit()
+    renderPage()
+    const input = await startEditing('第一個回答')
+    await userEvent.clear(input)
+    await userEvent.paste('字'.repeat(4001))
+    expect(screen.getByText('目前 4001 字，最多 4000 字，請縮短後再送出。')).toBeInTheDocument()
+    await userEvent.keyboard('{Enter}')
+    expect(calls).toHaveLength(0)
+    expect(input).toHaveValue('字'.repeat(4001))
+  })
+
   it('Escape also cancels editing', async () => {
     mockDetail(makeDetail({}, history))
     renderPage()

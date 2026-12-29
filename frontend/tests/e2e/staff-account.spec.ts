@@ -1,3 +1,4 @@
+import { E2E_PASSWORD } from '../../src/test/e2e-accounts'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 test.describe('staff account page (teacher and admin Vedute layout)', () => {
@@ -40,6 +41,51 @@ test.describe('staff account page (teacher and admin Vedute layout)', () => {
     await expectNoA11yViolations(page)
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
+  })
+
+  test('change password dialog explains mistakes, then saves with the right password', async ({ page, loginAs }) => {
+    await loginAs('teacher')
+    await page.goto('/account')
+    const open = page.getByRole('region', { name: '安全設定' }).getByRole('button', { name: '更改密碼' })
+    await open.click()
+    const dialog = page.getByRole('dialog', { name: '更改密碼' })
+    const current = dialog.getByLabel('目前密碼')
+    const confirm = dialog.getByLabel('確認新密碼')
+    const submit = dialog.getByRole('button', { name: '更改密碼' })
+
+    // 焦點時下緣的紅粉筆線；測試預設減少動態，所以直接到位
+    await expect(current).toBeFocused()
+    expect(await current.evaluate((input) => {
+      const { backgroundSize, backgroundImage, transitionDuration } = getComputedStyle(input)
+      return { width: backgroundSize.split(' ')[0], chalk: backgroundImage.includes('rgb(169, 68, 43)'), transitionDuration }
+    })).toEqual({ width: '100%', chalk: true, transitionDuration: '0s' })
+    expect(await dialog.evaluate((el) => getComputedStyle(el).animationName)).toBe('none')
+    await expect(dialog.getByRole('heading', { name: '更改密碼' })).toHaveCSS('font-size', '22px')
+    await page.mouse.move(0, 0)
+    await expectScreenshot(page, 'change-password-dialog.png', { fullPage: false })
+
+    await current.fill('wrong-password')
+    await dialog.getByLabel('新密碼', { exact: true }).fill('new-password-1')
+    await confirm.fill('new-password-2')
+    await submit.click()
+    await expect(dialog.getByRole('alert')).toHaveText('兩次輸入的新密碼不一致。')
+    await expect(confirm).toHaveAttribute('aria-invalid', 'true')
+    await page.mouse.move(0, 0)
+    await expectNoA11yViolations(page)
+    await expectScreenshot(page, 'change-password-dialog-mismatch.png', { fullPage: false })
+
+    await confirm.fill('new-password-1')
+    await submit.click()
+    await expect(dialog.getByRole('alert')).toHaveText('目前密碼不正確。')
+    await current.fill(E2E_PASSWORD)
+    await submit.click()
+    await expect(dialog).toBeHidden()
+    await expect(page.getByText('密碼已更改，其他裝置已登出。').last()).toBeVisible()
+
+    await open.click()
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(open).toBeFocused()
   })
 
   test('admin-only account renders Vedute profile card and security settings with a11y and screenshots', async ({

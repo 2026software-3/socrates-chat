@@ -111,7 +111,7 @@ export function PracticePage() {
           {topics.map(({ topic, numeral }) => {
             const { book_count: bookCount, practice_count: practiceCount } = topic
             return (
-              <li key={topic.id}>
+              <li key={topic.id} data-guide={error || startError || startingId ? undefined : 'topic'}>
                 <DirectoryRow
                   variant="topic"
                   stamp={<Stamp prefix="ΖΗΤ." numeral={numeral} tone="caeruleum" />}

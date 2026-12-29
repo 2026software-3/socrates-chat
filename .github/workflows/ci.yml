@@ -8,8 +8,6 @@ on:
       - "frontend/**"
       - ".github/workflows/ci.yml"
       - ".github/scripts/**"
-  # PR 不在 workflow 層級設 paths，讓 CI Gate 對所有 PR（含純文件 PR）一律回報狀態，
-  # 才能在 Protect main ruleset 設為 required status check 而不卡住文件 PR（S-11.6）。
   pull_request:
 
 permissions:
@@ -69,6 +67,17 @@ jobs:
             echo "scripts=$scripts"
           } >> "$GITHUB_OUTPUT"
 
+  pattern-lint:
+    name: Pattern lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node --test scripts/pattern-lint/lint.test.mjs
+      - run: node scripts/pattern-lint/lint.mjs
+
   backend-lint:
     name: Backend (fmt, clippy)
     needs: changes
@@ -119,7 +128,7 @@ jobs:
       DATABASE_URL: postgres://socrates:socrates@localhost:5432/socrates
     steps:
       # 測試用拋棄式 Postgres：關 fsync、資料放 tmpfs。sqlx::test 每個測試都建一個資料庫並跑全部 migration，
-      # 瓶頸是磁碟同步；services: 無法傳 -c 參數，所以改用步驟啟動。先在背景起來，與下面的工具安裝並行暖機。
+      # 瓶頸是磁碟同步。先在背景起來，與下面的工具安裝並行暖機。
       - name: Start Postgres (no fsync, tmpfs)
         working-directory: .
         run: |
@@ -146,10 +155,10 @@ jobs:
           for i in $(seq 1 60); do docker exec pg pg_isready -U socrates && exit 0; sleep 2; done
           docker logs pg; exit 1
       # 預先在 template1 跑完一次 migration，讓 1,100+ 個 sqlx::test 直接複製 schema，避免重複跑數萬次 migration。
-      # 用 llvm-cov 跑，與下面的測試共用同一份插樁依賴；用一般 cargo run 會另外編一整份依賴。
+      # 用 llvm-cov 跑，與下面的測試共用同一份插樁依賴。
       - name: Prepare test template DB
         run: cargo llvm-cov --no-report run --locked --example prepare_test_template
-      # 取代 `cargo test`：nextest 讓各測試檔並行執行（cargo test 是一個檔案接一個檔案）。
+      # nextest 讓各測試檔並行執行。
       # 整合測試用 sqlx::test，每個測試各自一個資料庫，可安全並行。
       - run: cargo llvm-cov nextest --locked --lcov --output-path lcov.info
       - run: |
@@ -223,15 +232,13 @@ jobs:
           retention-days: 14
 
   # 跨前後端 E2E：真的後端＋PostgreSQL＋瀏覽器，只有 Google 身分與 AI 是假的（backend/examples/e2e_server.rs）。
-  # 刻意不設 needs 前後端 job：它主要花在編譯後端與裝 Chromium，不依賴那些 job 的產物，並行才不會拉長 PR 回饋時間。
-  # 目前 continue-on-error 且不在 CI Gate：新基礎設施還沒累積穩定度。連續 10 次 main／PR 都綠之後，
+  # 目前 continue-on-error 且不在 CI Gate。連續 10 次 main／PR 都綠之後，
   # 拿掉 continue-on-error 並把 e2e 加進下面 gate 的 needs 與檢查清單（待需求方確認，見 docs/specs/decisions.md「仍待決定」）。
   e2e:
     name: E2E (full stack, report only)
     needs: changes
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
-    # 固定 24.04：ubuntu-latest 2026-12-07 換成 26.04 後，`playwright install --with-deps` 找不到
-    # fonts-unifont 等字型套件而失敗。Playwright 支援 26.04 之後再改回 ubuntu-latest。
+    # Playwright 支援 26.04 之後再改回 ubuntu-latest。
     runs-on: ubuntu-24.04
     continue-on-error: true
     timeout-minutes: 30
@@ -299,12 +306,14 @@ jobs:
       - run: .github/scripts/staging-conflict-check.test.sh
       - run: .github/scripts/staging-promote.test.sh
       - run: .github/scripts/staging-bot-mention.test.sh
+      - run: .github/scripts/staging-supersede.test.sh
       - run: .github/scripts/image-reuse.test.sh
       - run: .github/scripts/create-release.test.sh
       - run: .github/scripts/commitlint-config.test.sh
       - run: .github/scripts/maintainers.test.sh
       - run: .github/scripts/report-nightly.test.sh
       - run: .github/scripts/codeql-scan-needed.test.sh
+      - run: .github/scripts/approval.test.sh
       - run: bash scripts/db-access/test-db-access.sh
       - run: python3 -m unittest discover -s scripts/security-scan
 
@@ -313,12 +322,13 @@ jobs:
   gate:
     name: CI Gate
     runs-on: ubuntu-latest
-    needs: [changes, backend-lint, backend-audit, backend, frontend, frontend-e2e, scripts]
+    needs: [changes, pattern-lint, backend-lint, backend-audit, backend, frontend, frontend-e2e, scripts]
     if: always()
     steps:
       - name: Verify all triggered CI jobs succeeded
         env:
           CHANGES: ${{ needs.changes.result }}
+          PATTERN_LINT: ${{ needs.pattern-lint.result }}
           BACKEND_LINT: ${{ needs.backend-lint.result }}
           BACKEND_AUDIT: ${{ needs.backend-audit.result }}
           BACKEND: ${{ needs.backend.result }}
@@ -329,6 +339,7 @@ jobs:
           failed=0
           for pair in \
             "changes=$CHANGES" \
+            "pattern-lint=$PATTERN_LINT" \
             "backend-lint=$BACKEND_LINT" \
             "backend-audit=$BACKEND_AUDIT" \
             "backend=$BACKEND" \

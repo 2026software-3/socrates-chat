@@ -78,7 +78,7 @@ export function PageHeader({
         {crumbs && crumbs.length > 0 && (
           <nav aria-label="breadcrumb" className="type-note flex flex-wrap items-center gap-x-1.5 text-ink-soft">
             {crumbs.map((crumb, idx) => (
-              <span key={`${idx}-${crumb.label}`} className="inline-flex items-center gap-x-1.5">
+              <span key={`${idx}-${crumb.label}`} className="inline-flex min-w-0 items-center gap-x-1.5 wrap-anywhere">
                 {idx > 0 && <span aria-hidden="true">/</span>}
                 {crumb.to ? (
                   <Link
@@ -99,7 +99,7 @@ export function PageHeader({
 
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-1">
-            <TitleTag className="type-h1 text-ink">{title}</TitleTag>
+            <TitleTag className="type-h1 wrap-anywhere text-ink">{title}</TitleTag>
             <CarvedInscription
               text={sites[building].la}
               delayMs={380}
@@ -130,7 +130,7 @@ export function PageTitle({ title, eyebrow, inscription, note, actions, classNam
       <div className="flex min-w-0 flex-col gap-1">
         {eyebrow && <p className="type-note tracking-[0.12em] text-ink-soft">{eyebrow}</p>}
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <h1 className="type-h1 text-ink">{title}</h1>
+          <h1 className="type-h1 min-w-0 wrap-anywhere text-ink">{title}</h1>
           {inscription && (
             <span aria-hidden="true" className="vedute-inscription vedute-inscription-header">
               {inscription}

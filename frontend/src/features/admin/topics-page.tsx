@@ -11,6 +11,7 @@ import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { Field } from '@/components/vedute/field'
+import { LengthNote } from '@/components/vedute/length-note'
 import { MoreMenu } from '@/components/vedute/more-menu'
 import { Pagination } from '@/components/vedute/pagination'
 import { Select } from '@/components/vedute/select'
@@ -22,6 +23,7 @@ import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { translateInBrowser } from '@/lib/browser-translator'
 import { api, isApiError } from '@/lib/api'
+import { LIMITS, overLimit, translationLimit } from '@/lib/limits'
 import type { Topic } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { GuidingQuestionsField } from './guiding-questions-field'
@@ -68,9 +70,16 @@ function TopicForm({
     ...cleanQuestions(v.questions).map((source) => ({ key: `q:${source}`, source, changed: !initial.questions.includes(source) })),
   ].filter((field) => field.source)
 
+  const tooLong = overLimit(v.title, LIMITS.title, initial.title) ||
+    v.questions.some((question) => overLimit(question, LIMITS.guidingQuestion)) ||
+    fields.some((field) => !field.changed && (['en', 'es'] as const).some((language) => overLimit(
+      v.translations?.[language]?.[field.key] ?? '', translationLimit(field.key, field.source),
+      initial.translations?.[language]?.[field.key],
+    )))
+
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (pending || !v.title.trim()) return
+    if (pending || !v.title.trim() || tooLong) return
     setPending(true)
     setError(undefined)
     try {
@@ -80,7 +89,9 @@ function TopicForm({
         const values: Record<string, string> = {}
         const generated = changed.length ? await translateTopicFields(language, changed.map((f) => f.source)) : null
         changed.forEach((field, index) => {
-          if (generated?.[index]) values[field.key] = generated[index]
+          const value = generated?.[index]
+          // 瀏覽器譯文過長時不送，改由後端翻譯；否則整份題目會存不進去
+          if (value && !overLimit(value, translationLimit(field.key, field.source))) values[field.key] = value
         })
         for (const field of fields.filter((f) => !f.changed)) {
           const edited = v.translations?.[language]?.[field.key]?.trim()
@@ -98,7 +109,7 @@ function TopicForm({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3" noValidate>
+    <form onSubmit={submit} className="min-w-0 space-y-3" noValidate>
       <div className="space-y-1.5">
         <Label htmlFor={`${idPrefix}-title`}>{t('admin.topics.titleLabel')}</Label>
         <Input
@@ -108,11 +119,12 @@ function TopicForm({
           aria-invalid={error ? true : undefined}
           onChange={(e) => setV({ ...v, title: e.target.value })}
         />
+        <LengthNote value={v.title} limit={LIMITS.title} saved={initial.title} />
       </div>
       <GuidingQuestionsField idPrefix={idPrefix} value={v.questions} onChange={(questions) => setV({ ...v, questions })} />
       {initial.title && fields.some((field) => field.changed) && <p role="status">{t('admin.topics.overwriteTranslations')}</p>}
       {initial.title && (['en', 'es'] as const).map((language) => (
-        <fieldset key={language} className="space-y-2">
+        <fieldset key={language} className="min-w-0 space-y-2 wrap-anywhere">
           <legend>{language === 'en' ? 'English' : 'Español'}</legend>
           {fields.filter((field) => !field.changed).map((field, index) => (
             <label key={index} className="block">
@@ -123,6 +135,8 @@ function TopicForm({
                 onChange={(e) => setV({ ...v, translations: { ...v.translations,
                   [language]: { ...v.translations?.[language], [field.key]: e.target.value },
                 } })} />
+              <LengthNote value={v.translations?.[language]?.[field.key] ?? ''} limit={translationLimit(field.key, field.source)}
+                saved={initial.translations?.[language]?.[field.key]} />
             </label>
           ))}
         </fieldset>
@@ -347,10 +361,10 @@ export function TopicsPage() {
                         status={<StatusChip tone={topic.is_active ? 'active' : 'inactive'}>{t(topic.is_active ? 'admin.topics.active' : 'admin.topics.inactive')}</StatusChip>}
                         actions={
                           <>
-                            <VeduteButton variant="icon" aria-label={editLabel} title={editLabel} onClick={() => setEditing(topic)}>
+                            <VeduteButton variant="icon" aria-label={editLabel} onClick={() => setEditing(topic)}>
                               <Pencil aria-hidden="true" />
                             </VeduteButton>
-                            <VeduteButton variant="icon" aria-label={toggleLabel} title={toggleLabel}
+                            <VeduteButton variant="icon" aria-label={toggleLabel}
                               disabled={toggling.has(topic.id)} onClick={() => {
                                 confirmedAt.current = { id: topic.id, index }
                                 setConfirming({ topic, next: !topic.is_active })

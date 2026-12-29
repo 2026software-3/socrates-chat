@@ -1,13 +1,16 @@
 import { http, HttpResponse } from 'msw'
+import { makeConversation } from '@/features/chat/test-data'
 
 export const defaultHandlers = [
+  // 學生首頁用它判斷首次使用；預設已有對話，指引不出現
+  http.get('/api/conversations', () => HttpResponse.json({ items: [makeConversation()], next_cursor: null })),
   http.get('/api/conversations/:id/recommendations', () => HttpResponse.json({ status: 'no_results', recommendations: [], teacher_reference_list: [], error_code: null, retry_at: null, can_retry: false })),
   http.get('/api/books/:id/editions', () => HttpResponse.json([])),
   http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: [] })),
   http.get('/api/me/usage', () => HttpResponse.json({ used: 0, limit: 200, window_secs: 86400, resets_in_secs: null })),
   http.get('/api/parts', () => HttpResponse.json([])),
   http.get('/api/outfits', () => HttpResponse.json([1, 2, 3].map((number) => (
-    { number, clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null }
+    { number, active: number === 1, clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null }
   )))),
   http.get('/api/points', () => HttpResponse.json({ balance: 0 })),
   http.get('/api/points/daily', () => HttpResponse.json([])),

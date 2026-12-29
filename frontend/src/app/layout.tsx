@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { cn } from 'cn'
 import { useLocation } from 'react-router'
 import { toast } from 'sonner'
 import { useAuth } from '@/auth/auth-context'
 import type { NavItem } from '@/app/feature'
+import { useOnboarding } from '@/app/onboarding'
 import {
   AREAS_BY_ROLE,
   AreaSubTabs,
@@ -46,6 +48,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const currentArea = resolveCurrentArea(role, pathname, hash)
   const subTabs = resolveAreaSubTabs(currentArea, pathname)
   const focusConfig = resolveFocusConfig(pathname, role)
+
+  const onboarding = useOnboarding(me, role === 'student')
 
   const locationKey = `${pathname}${hash}`
   const isMobile = useMediaQuery('(max-width: 767px)', true)
@@ -152,12 +156,13 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
 
   if (focusConfig) {
     const focusBuilding = sites[focusConfig.building]
-    const isConversation = pathname.startsWith('/conversations/')
+    const isConversation = /^\/conversations\/[^/]+$/.test(pathname)
+    const isArgumentTree = /^\/conversations\/[^/]+\/argument-tree$/.test(pathname)
+    const wideConversation = isConversation && conversationWorkspace !== null
+    const activeConversation = wideConversation && conversationWorkspace === 'active'
     // LOCAL RESEARCH ONLY: exclude this width override from product delivery.
     const localScores = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
       && new URLSearchParams(window.location.search).get('addcDebug') === '1'
-    const wideConversation = isConversation && conversationWorkspace !== null
-    const activeConversation = wideConversation && conversationWorkspace === 'active'
     return (
       <WorkspaceContext.Provider value={workspace}>
         <ShellHeaderContext.Provider value={shellHeaderValue}>
@@ -183,11 +188,12 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
                   ? 'mx-auto flex min-h-0 w-full flex-1 flex-col'
                   : isConversation
                   ? localScores ? 'mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col' : 'mx-auto flex min-h-0 w-full max-w-[760px] flex-1 flex-col'
-                  : 'mx-auto w-full max-w-[760px] flex-1 px-4 py-6 md:px-6 md:py-8'
+                  : cn('mx-auto w-full max-w-[760px] flex-1 px-4 py-6 md:px-6 md:py-8', isArgumentTree && 'lg:max-w-[1200px]')
               }
             >
               {children}
             </main>
+            {onboarding.guide}
           </div>
         </ShellHeaderContext.Provider>
       </WorkspaceContext.Provider>
@@ -220,10 +226,9 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
           />
 
           <div className="flex min-h-0 flex-1">
-            <div className="vedute-sidebar-fixed hidden shrink-0 border-r border-ink-faint bg-paper lg:block">
+            <div data-guide-shell="" className="vedute-sidebar-fixed hidden shrink-0 border-r border-ink-faint bg-paper lg:block">
               <aside className="sticky top-13 h-[calc(100svh-52px)] overflow-x-hidden overflow-y-auto">
                 <Sidebar
-                  role={role}
                   areas={areas}
                   currentArea={currentArea}
                   footerExtra={sidebarExtra}
@@ -236,7 +241,6 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
               open={drawerOpen}
               onClose={handleCloseDrawer}
               returnFocusTo={menuButtonRef}
-              role={role}
               areas={areas}
               currentArea={currentArea}
               footerExtra={sidebarExtra}
@@ -268,7 +272,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
                 </div>
               </main>
 
-              <Colophon showReportLink={showReportLink} />
+              <Colophon showReportLink={showReportLink} onOpenGuide={onboarding.replay} />
             </div>
           </div>
 
@@ -287,6 +291,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             onClose={handleCloseSheet}
             returnFocusTo={sheetTriggerRef}
           />
+          {onboarding.guide}
         </div>
       </ShellHeaderContext.Provider>
     </WorkspaceContext.Provider>

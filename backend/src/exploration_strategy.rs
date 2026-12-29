@@ -1,6 +1,6 @@
 //! Phase A semantic strategy state. Q does not select targets and never controls termination.
 use crate::{
-    argument_registry::{Registry, TurnEvidence},
+    argument_registry::{Registry, TurnEvidence, bounded, id, key, parse_ref_index},
     exploration_events::EventType,
 };
 use serde::{Deserialize, Serialize};
@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const RULE_VERSION: &str = "addc-local-v0.3.0-phase-a";
 /// 新對話的策略組：對照組 `addc-socratic-v3` 的完整提示詞加上有頭尾標記的策略層；規則在系統提示、
-/// 每回合的策略狀態在提醒裡，各有一組標記。評分規則沒變，所以 `RULE_VERSION` 不動。
+/// 每回合的策略狀態在提醒裡，各有一組標記。
 pub const PROMPT_VERSION: &str = "addc-socratic-v3-phase-a";
 /// `addc-socratic-v2` 的策略組。既有對話照原樣保留。
 pub const SOCRATIC_V2_PROMPT_VERSION: &str = "addc-socratic-v2-phase-a";
@@ -230,9 +230,6 @@ impl State {
         }
     }
 }
-fn bounded(s: &str) -> bool {
-    !s.trim().is_empty() && s.chars().count() <= 500
-}
 fn unit(v: f64) -> bool {
     v.is_finite() && (0. ..=1.).contains(&v)
 }
@@ -244,17 +241,11 @@ impl Analysis {
             .and_then(|id| self.candidates.iter().find(|t| t.target_id == *id))
     }
     pub fn repeats_completed_goal(&self, previous: Option<&Analysis>) -> bool {
-        let canonical = |s: &str| {
-            s.split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase()
-        };
         self.local_converged
             && self
                 .selected_target()
                 .zip(previous.and_then(|p| p.selected_target()))
-                .is_some_and(|(new, old)| canonical(&new.objective) == canonical(&old.objective))
+                .is_some_and(|(new, old)| key(&new.objective) == key(&old.objective))
     }
     pub fn map_references(&mut self, mut f: impl FnMut(&str) -> String) {
         if let Some(e) = &mut self.confirmed_event {
@@ -286,16 +277,8 @@ impl Analysis {
             branches
                 .get(s)
                 .cloned()
-                .or_else(|| {
-                    s.strip_prefix("event:")
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .map(|i| crate::argument_registry::id(turn.student_id, "event", i))
-                })
-                .or_else(|| {
-                    s.strip_prefix("debt:")
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .map(|i| crate::argument_registry::id(turn.student_id, "debt", i))
-                })
+                .or_else(|| parse_ref_index(s, "event:").map(|i| id(turn.student_id, "event", i)))
+                .or_else(|| parse_ref_index(s, "debt:").map(|i| id(turn.student_id, "debt", i)))
                 .unwrap_or_else(|| s.into())
         });
         // This is an authoritative ledger value, not a semantic model rating.
@@ -525,7 +508,7 @@ fn prompt_data(context: &crate::exploration_store::Context) -> PromptData {
     }
 }
 
-/// v3 起的歧義規則。舊文字把電車難題的例子寫進每個題目共用的提示，而且要模型問二選一。
+/// v3 起的歧義規則。
 pub const AMBIGUITY_EDIT: (&str, &str) = (
     "When 'more deaths makes pulling acceptable' is ambiguous, ask whether pulling CAUSES more deaths or PREVENTS more deaths; do not assume the socially preferred interpretation.",
     "When a statement can be read in opposite ways (for example, whether something brings an outcome about or prevents it), ask one open question about what the student means; do not list the readings as options and do not assume the socially preferred one.",

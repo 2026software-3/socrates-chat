@@ -76,3 +76,53 @@ async fn responses_http_errors_do_not_expose_provider_body() {
     assert!(!format!("{error:?}").contains("private"));
     task.abort();
 }
+
+#[tokio::test]
+async fn main_argument_tree_responses_http_to_original_tree() {
+    use socrates_chat_backend::summary::main_argument_tree::{
+        MainTreeClient, Transcript, parse_and_build, render_html, sanitized_transcript,
+    };
+    use std::time::Duration;
+
+    let app = Router::new().route("/v1/responses", post(|Json(body): Json<Value>| async move {
+        assert_eq!(body["reasoning"]["effort"], "high");
+        assert_eq!(body["text"]["format"]["type"], "json_schema");
+        let input: Value =
+            serde_json::from_str(body["input"][0]["content"].as_str().unwrap()).unwrap();
+        assert!(input.get("student_name").is_none());
+        assert_eq!(input["rounds"][0]["round"], 1);
+        Json(json!({"status":"completed","model":"mock",
+            "output":[{"type":"reasoning","summary":[]},
+            {"type":"message","role":"assistant","status":"completed","content":[
+                {"type":"output_text","text":include_str!("../../eval/main_argument_tree/fixtures/synthetic_outline.json")}
+            ]}]}))
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let client = MainTreeClient::for_test(
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap(),
+        format!("http://{addr}/v1"),
+        "test".into(),
+        "mock".into(),
+        Some("high".into()),
+    );
+    let mut input: Transcript = serde_json::from_str(include_str!(
+        "../../eval/main_argument_tree/fixtures/synthetic_transcript.json"
+    ))
+    .unwrap();
+    input
+        .extra
+        .insert("student_name".into(), Value::String("PRIVATE".into()));
+    let completion = client.complete(&input).await.unwrap();
+    let (_, tree) =
+        parse_and_build(&sanitized_transcript(&input).unwrap(), &completion.content).unwrap();
+    assert_eq!(tree.node_count, 5);
+    assert!(render_html(&tree).contains("尚無完整檢查遺漏方法"));
+    task.abort();
+}

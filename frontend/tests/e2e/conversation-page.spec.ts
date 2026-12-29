@@ -168,6 +168,41 @@ test('a single line sits in the vertical middle of the message input', async ({ 
   await expectCentered(page)
 })
 
+test('continuous dictation starts a clean transcript after sending', async ({ page }) => {
+  await page.addInitScript(() => {
+    // 模擬瀏覽器每次回傳同一段錄音內的所有已確認結果。
+    class FakeRecognition {
+      results: { 0: { transcript: string }; isFinal: boolean }[] = []
+      onresult: ((event: { results: FakeRecognition['results'] }) => void) | null = null
+      hear = (event: Event) => {
+        this.results.push({ 0: { transcript: (event as CustomEvent<string>).detail }, isFinal: true })
+        this.onresult?.({ results: this.results })
+      }
+      start() { window.addEventListener('dictate', this.hear) }
+      stop() { window.removeEventListener('dictate', this.hear) }
+      abort() { this.stop() }
+    }
+    Object.assign(window, { SpeechRecognition: FakeRecognition })
+  })
+  const say = (text: string) => page.evaluate((detail) => {
+    window.dispatchEvent(new CustomEvent('dictate', { detail }))
+  }, text)
+  await page.goto('/conversations/dialogue-normal')
+  const input = page.getByRole('textbox', { name: '訊息輸入' })
+  const send = page.getByRole('button', { name: '送出', exact: true })
+  await page.getByRole('button', { name: '語音輸入' }).click()
+  await say('我會拉桿')
+  await expect(input).toHaveValue('我會拉桿')
+  await send.click()
+  await expect(page.getByRole('log')).toContainText('我會拉桿')
+  await expect(input).toBeEnabled()
+  await say('因為可以救人')
+  await expect(input).toHaveValue('因為可以救人')
+  const request = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/messages'))
+  await send.click()
+  expect((await request).postDataJSON()).toMatchObject({ content: '因為可以救人', source: 'speech-browser' })
+})
+
 test('the input area is a single row in text and voice mode (#1025)', async ({ page }, testInfo) => {
   // 語音對話需要瀏覽器語音辨識：放一個不會結束的假辨識器
   await page.addInitScript(() => {
@@ -244,9 +279,9 @@ for (const [width, height] of [[1440, 900], [1366, 768], [1280, 600]] as const) 
     }
     const box = (await image.boundingBox())!
     expect(box.height).toBeGreaterThan(0)
-    expect(box.width).toBeLessThanOrEqual(176)
+    expect(box.width).toBeLessThanOrEqual(241)
     expect(box.height).toBeLessThanOrEqual(331)
-    expect(Math.abs(box.width / box.height - 351 / 659)).toBeLessThan(0.02)
+    expect(Math.abs(box.width / box.height - 240 / 330)).toBeLessThan(0.02)
     expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height + 1)
     expect(await sidebar.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
     await expect(page.getByRole('log')).toHaveCSS('scrollbar-width', 'none')

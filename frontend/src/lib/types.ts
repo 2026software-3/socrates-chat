@@ -235,6 +235,7 @@ export type Transcript = {
   title: string
   language: Lang
   ended_at: string
+  turn_count: number
   student_user_id: string
   student_name: string | null
   messages: Message[]
@@ -340,6 +341,8 @@ export type ImportErrorReason = 'missing_fields' | 'invalid_format'
 export type RosterImportResult = {
   added: number
   existing: number
+  /** 格式錯誤的總筆數；`invalid` 只列前 20 筆 */
+  errors: number
   invalid: { line: number; reason: ImportErrorReason }[]
   credentials?: { student_number: string; temporary_password: string }[]
 }

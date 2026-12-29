@@ -268,3 +268,69 @@ async fn data_older_than_30_days_is_hidden_and_purged(pool: PgPool) {
         .unwrap();
     assert_eq!(fingerprints, 1);
 }
+
+#[test]
+fn free_text_never_becomes_a_label() {
+    let fingerprints = Arc::new(ErrorFingerprints::default());
+    let (_logs, _guard) = crate::logs::capture(|_| {
+        tracing_subscriber::registry().with(FingerprintLayer::new(fingerprints.clone()))
+    });
+    tracing::warn!(
+        target: APP,
+        class = "student@example.com",
+        error_code = "has space",
+        "x"
+    );
+    tracing::warn!(target: APP, class = %"timeout", "y");
+
+    let mut rows = fingerprints.pending_snapshot();
+    rows.sort_by_key(|row| row.1);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].3, None, "含 @ 的值不是識別字");
+    assert_eq!(rows[0].4, None, "含空白的值不是識別字");
+    assert_eq!(
+        rows[1].3.as_deref(),
+        Some("timeout"),
+        "Display 寫法也要認得"
+    );
+}
+
+#[tokio::test]
+async fn an_event_inside_a_request_marks_the_trace_for_keeping() {
+    let fingerprints = Arc::new(ErrorFingerprints::default());
+    let collector =
+        Arc::new(socrates_chat_backend::observability::trace_spans::Collector::default());
+    let seen = collector.clone();
+    socrates_chat_backend::observability::trace_spans::scope(collector, async {
+        let (_logs, _guard) = crate::logs::capture(|_| {
+            tracing_subscriber::registry().with(FingerprintLayer::new(fingerprints.clone()))
+        });
+        tracing::warn!(target: APP, "slow dependency");
+    })
+    .await;
+    assert!(seen.failure_seen());
+}
+
+#[test]
+fn zero_fill_trend_produces_dense_hourly_and_daily_buckets() {
+    use chrono::{DateTime, TimeDelta, Utc};
+    use socrates_chat_backend::observability::error_fingerprints::zero_fill_trend_for_test;
+
+    let now = DateTime::parse_from_rfc3339("2026-12-06T12:30:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let from_24h = now - TimeDelta::hours(24);
+    let bucket = DateTime::parse_from_rfc3339("2026-12-05T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let sparse = [("fp", bucket, 5)];
+    let hourly = zero_fill_trend_for_test(&sparse, from_24h, now, false);
+    assert_eq!(hourly.len(), 25);
+    assert_eq!(hourly[0].1, 5);
+    assert!(hourly[1..].iter().all(|(_, count)| *count == 0));
+
+    let from_30d = now - TimeDelta::hours(720);
+    let daily = zero_fill_trend_for_test(&sparse, from_30d, now, true);
+    assert_eq!(daily.len(), 31);
+    assert_eq!(daily.iter().map(|(_, count)| *count).sum::<i64>(), 5);
+}

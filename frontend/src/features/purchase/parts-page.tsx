@@ -185,7 +185,6 @@ export function PartsPage() {
   } else if (code === 'insufficient_points' && currentPart && changedPrice) {
     purchaseMessage = t('parts.changedPrice', { points: numbers.format(currentPart.price) })
   }
-  // 點數不足、已擁有、已停用這類預期中的結果學生看得懂，不需要回報，所以不顯示錯誤代碼；
   // 伺服器或網路問題才附上代碼，方便回報時查詢。
   const expected = isApiError(failure) && failure.status < 500
   if (isApiError(failure) && failure.requestId && !expected) {
@@ -209,7 +208,7 @@ export function PartsPage() {
           ) : (
             <CompanionStill alt={t('companion.base')} className={figure} />
           )}
-          {/* 平板與桌機先留好一行說明與按鈕的高度，開始、結束試穿時版面不變；手機不留，免得角色下方空一塊。 */}
+          {/* 平板與桌機先留好一行說明與按鈕的高度，開始、結束試穿時版面不變；手機不留。 */}
           <div className={`flex flex-col items-center gap-3 md:mt-3 md:min-h-20 ${triedParts.length ? 'mt-3' : ''}`}>
             <p className="type-note text-center text-ink-soft" aria-live="polite">
               {triedParts.length > 0 && t('parts.trying', { parts: new Intl.ListFormat(lang).format(triedParts.map((part) => partName(part, lang))) })}

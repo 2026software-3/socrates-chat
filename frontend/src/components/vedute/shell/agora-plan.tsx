@@ -156,7 +156,7 @@ export function AgoraPlan({
         </g>
       )}
 
-      {/* 北在上；不寫字母，希臘文的北（Β）會和編號 Β 混淆 */}
+      {/* 北在上 */}
       <path transform="translate(204 24)" d="M0 -9 L3 3 L0 1 L-3 3 Z" fill="var(--color-ink)" />
 
       {/* 一百希臘尺（Ρ）約 29.6 公尺，平面圖一格一公尺 */}

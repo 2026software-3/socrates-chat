@@ -167,6 +167,7 @@ fn phase_a_keeps_verified_events_when_strategy_shape_is_invalid_and_binds_server
         student_id: Uuid::new_v4(),
         student_text: "It expresses my autonomy".into(),
         previous_question_heard: true,
+        prompts: socrates_chat_backend::exploration_socratic::prompts::Prompts::built_in(),
     };
     let raw = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[{"kind":"NEW_REASON","branch":"B1","proposition":"Autonomy supports the preference","evidence":"autonomy","previous_question_id":"invented-model-id"}],"debt_operations":[],"progress_class":"NEW_REASON","engagement":"answer","next_question":null,"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":{"input_class":"INVALID_CLASS"}});
     let b = parse_batch(&context, &raw).expect("strategy failure must not discard typed event");
@@ -615,6 +616,7 @@ fn guard_context(r: &Registry) -> socrates_chat_backend::exploration_store::Cont
         student_id: Uuid::new_v4(),
         student_text: "because harm matters".into(),
         previous_question_heard: true,
+        prompts: socrates_chat_backend::exploration_socratic::prompts::Prompts::built_in(),
     }
 }
 

@@ -6,8 +6,8 @@
 # 非機密設定放在進版控的 deploy/staging.env（於 .env.staging 之後載入）；主機端 .env.staging 僅放機密（見 deploy/staging.secrets.example）。
 # 對外：網址 https://staging.se3socrateschat.ntnu.cc，經 Cloudflare for SaaS 進**同一條** tunnel（正式環境的 cloudflared，
 # remote ingress 加 hostname → http://staging-proxy:80）。只有 staging-proxy 加入正式環境的網路（別名 staging-proxy），
-# 讓既有的 cloudflared 連得到；staging-app、staging-db 只在自己的網路。服務名刻意不叫 app／db／proxy，
-# 否則 staging-proxy 同時在兩個網路時，Docker DNS 會把 app 解析到正式環境的容器。
+# 讓既有的 cloudflared 連得到；staging-app、staging-db 只在自己的網路。服務名都加 staging- 前綴，
+# staging-proxy 同時在兩個網路時，Docker DNS 才會解析到 staging 自己的容器。
 # 正式環境（socrates-ntnu）沒在跑時 staging-proxy 起不來（網路不存在）。
 # AI key 在介面設定（系統 AI、教師 key），不再有 .apikeylist；SMTP 與客訴信箱都不設（不寄信）。
 # DEMO_MODE 只在匯入合成資料時用 STAGING_DEMO_MODE=true 開一次（見 docs/ops/ntnu-ops.md），平常保持 false。

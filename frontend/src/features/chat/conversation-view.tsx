@@ -2,15 +2,15 @@ import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { AssistantRuntimeProvider, useAuiState, useLocalRuntime } from '@assistant-ui/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useNavigate } from 'react-router'
-import { ArrowRight, ChartColumn, Eye, Flag } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router'
+import { ArrowRight, ChartColumn, Eye, Flag, Network } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { useConversationWorkspace } from '@/components/vedute/shell/shell-context'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { MoreMenu } from '@/components/vedute/more-menu'
-import companion from '@/assets/dialogue-companion.png'
+import { DialoguePortrait } from '@/features/chat/dialogue-portrait'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { createChatAdapter } from '@/features/chat/chat-adapter'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
@@ -22,7 +22,6 @@ import type { RecognitionSource } from '@/features/chat/voice/recognizer'
 import { ChatThread } from '@/features/chat/chat-thread'
 import { createEditHandoff, MessageEditProvider, useMessageEdit } from '@/features/chat/message-edit-context'
 import { DiscussionCompleted, EndConfirmation } from '@/features/chat/dialogue-end-dialogs'
-import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
 import { RecommendationsPanel } from '@/features/chat/recommendations-panel'
@@ -33,11 +32,15 @@ import { api } from '@/lib/api'
 import { useServerResource } from '@/lib/use-server-resource'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
 
+function showSummary(element: HTMLElement) {
+  element.scrollIntoView?.({ block: 'start' })
+  element.focus({ preventScroll: true })
+}
+
 export type SummaryTiming = { pollMs?: number; maxPollMs?: number }
 
 export function ConversationView({ detail, pollMs, maxPollMs }: { detail: ConversationDetail } & SummaryTiming) {
   const t = useT()
-  // 切換介面語言會重新載入詳情；用新的詳情重建對話串會打斷進行中的回覆，assistant-ui 也找不到原本的訊息而丟錯
   const [loaded] = useState(detail)
   const [status, setStatus] = useState<ConversationStatus>(detail.status)
   const [suggestEnd, setSuggestEnd] = useState(detail.suggest_end)
@@ -208,9 +211,17 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     }
   }
 
+  // 從邏輯樹返回時直接停在總結；只看進頁當下的網址
+  const returning = useRef(useLocation().hash === '#summary' && detail.status === 'ended')
+  const summaryRef = useCallback((element: HTMLElement | null) => {
+    endedSummary.current = element
+    if (!element || !returning.current) return
+    returning.current = false
+    showSummary(element)
+  }, [])
+
   function goToSummary() {
-    endedSummary.current?.scrollIntoView?.({ block: 'start' })
-    endedSummary.current?.focus({ preventScroll: true })
+    if (endedSummary.current) showSummary(endedSummary.current)
   }
 
   function reviewConversation() {
@@ -261,7 +272,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       {desktop && activeFocusActions ? createPortal(endControl, activeFocusActions) : null}
       <div className={ended ? 'min-w-0' : 'contents'}>
       <div className={ended ? 'dialogue-workspace dialogue-ended-workspace min-h-0' : 'dialogue-workspace min-h-0 flex-1'}>
-        <header className="dialogue-topic min-w-0">
+        <header data-guide-shell="" className="dialogue-topic min-w-0">
           <p className="type-note mb-3 hidden text-ink-soft lg:block">{t('chat.design.topic')}</p>
           <div className="dialogue-topic-main flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -272,7 +283,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           </div>
           {!ended && <div className="dialogue-end">{!desktop || !activeFocusActions ? endControl : null}</div>}
           <div className="dialogue-aside hidden min-h-0 flex-1 flex-col gap-4 lg:flex">
-            {/* 進行中對話的思考脈絡（#77）與名詞查詢（#64）還沒有資料，完成後再放回入口 */}
             {ended && (
               <aside aria-label={t('chat.design.overview')} className="dialogue-map-summary flex flex-col gap-3 border border-ink-faint p-4">
                 <div className="flex items-baseline justify-between gap-2">
@@ -282,9 +292,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
                 <p className="type-note text-ink-soft">{t('chat.end.treeLocation')}</p>
               </aside>
             )}
-            <div className="dialogue-portrait mt-auto flex min-h-0 items-end justify-center">
-              <img src={companion} alt="" width={351} height={659} className="h-full w-auto max-w-full object-contain" />
-            </div>
+            <DialoguePortrait desktop={desktop} />
           </div>
         </header>
 
@@ -315,7 +323,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       </div>
         {ended ? (
           <section
-            ref={endedSummary}
+            ref={summaryRef}
             tabIndex={-1}
             aria-label={t('chat.end.summary')}
             className="mx-auto flex w-full max-w-192 scroll-mt-18 flex-col gap-6 px-4 py-6 wrap-anywhere md:px-6 lg:grid lg:max-w-262 lg:grid-cols-[minmax(0,1fr)_--spacing(94)] lg:items-start lg:py-10"
@@ -343,7 +351,9 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
               <VeduteButton variant="quiet" className="whitespace-normal" onClick={reviewConversation}>
                 <Eye aria-hidden />{t('chat.summary.reviewConversation')}
               </VeduteButton>
-              <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
+              <VeduteButton asChild variant="quiet">
+                <Link to={`/conversations/${detail.id}/argument-tree`}><Network aria-hidden />{t('chat.tree.button')}</Link>
+              </VeduteButton>
               {radarDetail ? (
                 <VeduteButton variant="quiet" className="whitespace-normal" onClick={() => {
                   radarDetail.scrollIntoView({ block: 'center' })

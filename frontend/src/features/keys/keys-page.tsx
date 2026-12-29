@@ -134,6 +134,7 @@ export function KeysPage() {
           </div>
           <div className="flex shrink-0 flex-wrap gap-1">
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               aria-label={t('keys.test.label', { provider: nameOf(k.provider), mask: k.mask })}
@@ -144,6 +145,7 @@ export function KeysPage() {
               {testing === k.id ? t('keys.test.running') : t('keys.test')}
             </Button>
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               aria-label={t('keys.usage.label', { provider: nameOf(k.provider), mask: k.mask })}
@@ -154,6 +156,7 @@ export function KeysPage() {
               {usageOf === k.id ? t('keys.usage.hide') : t('keys.usage')}
             </Button>
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               aria-label={t('keys.replace.label', { provider: nameOf(k.provider), mask: k.mask })}
@@ -167,6 +170,7 @@ export function KeysPage() {
               {t('keys.replace')}
             </Button>
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               aria-label={t('keys.delete.label', { provider: nameOf(k.provider), mask: k.mask })}
@@ -333,7 +337,7 @@ export function KeysPage() {
           ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>{t('common.cancel')}</AlertDialogCancel>
-            <Button variant="destructive" disabled={deleting} onClick={() => void onDelete()}>
+            <Button type="button" variant="destructive" disabled={deleting} onClick={() => void onDelete()}>
               {deleting ? t('keys.delete.deleting') : t('keys.delete.confirm')}
             </Button>
           </AlertDialogFooter>

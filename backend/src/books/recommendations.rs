@@ -1,18 +1,25 @@
 //! F-14.1 post-summary reading recommendations and student-only snapshots.
 mod content;
-mod digest;
+#[doc(hidden)]
+pub mod digest;
 pub use digest::BookDigests;
-mod embedding;
+#[doc(hidden)]
+pub mod embedding;
 pub(super) use embedding::schedule;
 pub use embedding::{IndexStats, index_catalog};
 mod experiments;
-mod knowledge;
+#[doc(hidden)]
+pub mod knowledge;
 pub use experiments::{LookupMode, ProposalMode};
-mod selection;
+#[doc(hidden)]
+pub mod selection;
 pub(super) use selection::possible_search_title;
-mod store;
-pub(crate) mod trace;
-mod verification;
+#[doc(hidden)]
+pub mod store;
+#[doc(hidden)]
+pub mod trace;
+#[doc(hidden)]
+pub mod verification;
 
 use axum::{
     Json, Router,
@@ -27,17 +34,21 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    auth::RequireStudent,
+    ai::{AiError, StructuredRequest},
+    auth::{CurrentUser, RequireStudent},
     books::sources::BookCandidate,
     books::store::{self as book_store, Book, BookSourceRef, BookWork},
-    chat::owned_conversation,
+    chat::{Conversation, owned_conversation},
     error::{ApiError, db_error_class},
-    observability::diagnostics,
+    observability::diagnostics::{self, AiActivity, Failure},
 };
-use selection::{Candidate, INVALID_OUTPUT};
+#[doc(hidden)]
+pub use selection::Candidate;
+use selection::{AI_FAILED, INVALID_OUTPUT};
 use store::Snapshot;
 
-const RULES_VERSION: &str = "book-recommendations-v30";
+#[doc(hidden)]
+pub const RULES_VERSION: &str = "book-recommendations-v31";
 const INTERRUPTED: &str = "recommendation_interrupted";
 const BOOKKEEPING_FAILED: &str = "recommendation_unavailable";
 
@@ -82,28 +93,30 @@ enum RecommendationStatus {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
-enum RecommendationCategory {
+#[doc(hidden)]
+pub enum RecommendationCategory {
     TeacherList,
     GoogleBooks,
     OpenLibrary,
 }
 
 #[derive(Clone, Serialize, Deserialize, utoipa::ToSchema)]
-struct Edition {
-    book_id: Option<Uuid>,
-    title: String,
-    authors: Option<String>,
-    language: Option<String>,
-    publication_year: Option<String>,
-    isbn: Option<String>,
-    source_url: Option<String>,
-    external_sources: Vec<BookSourceRef>,
+#[doc(hidden)]
+pub struct Edition {
+    pub book_id: Option<Uuid>,
+    pub title: String,
+    pub authors: Option<String>,
+    pub language: Option<String>,
+    pub publication_year: Option<String>,
+    pub isbn: Option<String>,
+    pub source_url: Option<String>,
+    pub external_sources: Vec<BookSourceRef>,
     #[serde(skip)]
     #[schema(ignore)]
-    description: Option<String>,
+    pub description: Option<String>,
     #[serde(skip)]
     #[schema(ignore)]
-    teacher_note: Option<String>,
+    pub teacher_note: Option<String>,
 }
 
 impl From<Book> for Edition {
@@ -155,7 +168,8 @@ impl Edition {
 }
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
-struct Recommendation {
+#[doc(hidden)]
+pub struct Recommendation {
     // Only used while merging the independent selection batches.
     #[serde(skip)]
     score: u8,
@@ -169,12 +183,12 @@ struct Recommendation {
     #[serde(skip)]
     #[schema(ignore)]
     needs_content: bool,
-    work_id: Option<Uuid>,
-    source: RecommendationCategory,
-    teacher_recommended: bool,
-    editions: Vec<Edition>,
-    reason: String,
-    question: String,
+    pub work_id: Option<Uuid>,
+    pub source: RecommendationCategory,
+    pub teacher_recommended: bool,
+    pub editions: Vec<Edition>,
+    pub reason: String,
+    pub question: String,
 }
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
@@ -230,6 +244,73 @@ impl RecommendationView {
     }
 }
 
+async fn complete_structured<T: serde::de::DeserializeOwned + Send>(
+    state: &AppState,
+    source: &store::Source,
+    operation: &'static str,
+    req: StructuredRequest,
+    trace_events: bool,
+) -> Result<T, &'static str> {
+    let started = std::time::Instant::now();
+    let activity =
+        AiActivity::new(operation, Some(source.user_id), source.classroom_id).statuses(202, 202);
+    let route = state
+        .ai_for_conversation(source.classroom_id, Some(source.id))
+        .await
+        .map_err(|error| {
+            activity.record_unreached(state, &error);
+            if trace_events {
+                trace::record("ai_error", serde_json::json!({"class":error.class}));
+            }
+            AI_FAILED
+        })?;
+    if trace_events {
+        trace::record(
+            "ai_route",
+            serde_json::json!({"configured_model":route.model}),
+        );
+    }
+    activity
+        .run(state, Some(&route.model), 0, async {
+            let completion =
+                tokio::time::timeout(state.config.ai_total_timeout, route.ai.complete_json(req))
+                    .await
+                    .map_err(|_| AiError::classified(Failure::Timeout))??;
+            if trace_events {
+                trace::record(
+                    "ai_response",
+                    serde_json::json!({"model":completion.model,"duration_ms":started.elapsed().as_millis()}),
+                );
+            }
+            serde_json::from_str(&completion.content).map_err(|_| AiError::invalid_output())
+        })
+        .await
+        .map_err(|error| {
+            if trace_events {
+                trace::record(
+                    "ai_error",
+                    serde_json::json!({"class":error.class,"model":error.model,"provider_attempts":error.provider_attempts,"duration_ms":started.elapsed().as_millis()}),
+                );
+            }
+            if error.class == Failure::InvalidOutput {
+                INVALID_OUTPUT
+            } else {
+                AI_FAILED
+            }
+        })
+}
+
+async fn student_owned_conversation(
+    state: &AppState,
+    user: &CurrentUser,
+    id: Uuid,
+) -> Result<Conversation, ApiError> {
+    if user.roles.can_teach() {
+        return Err(ApiError::forbidden("forbidden", "只提供給學生本人"));
+    }
+    owned_conversation(state, user.user.id, id).await
+}
+
 #[utoipa::path(
     get, path = "/api/conversations/{id}/recommendations", tag = "conversations",
     summary = "Read a student's post-summary book recommendations",
@@ -247,10 +328,7 @@ pub(crate) async fn read(
     ),
     ApiError,
 > {
-    if user.roles.can_teach() {
-        return Err(ApiError::forbidden("forbidden", "只提供給學生本人"));
-    }
-    let conversation = owned_conversation(&state, user.user.id, id).await?;
+    let conversation = student_owned_conversation(&state, &user, id).await?;
     let row = store::view(&state.pool, id)
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -310,10 +388,7 @@ pub(crate) async fn retry(
     ),
     ApiError,
 > {
-    if user.roles.can_teach() {
-        return Err(ApiError::forbidden("forbidden", "只提供給學生本人"));
-    }
-    let conversation = owned_conversation(&state, user.user.id, id).await?;
+    let conversation = student_owned_conversation(&state, &user, id).await?;
     let mut tx = state.pool.begin().await?;
     if store::eligible(&mut tx, id).await? {
         let attempt = store::claim_retry(&mut tx, id, &conversation.language).await?;
@@ -400,7 +475,7 @@ fn spawn(state: AppState, id: Uuid, attempt: i64) {
                 trace::record("job_error", serde_json::json!({"class":db_error_class(&error)}));
                 tracing::error!(class = %db_error_class(&error), "recommendation job failed");
                 if let Ok(mut conn) = state.pool.acquire().await {
-                    let _ = store::finish(
+                    crate::error::log_db_failure(store::finish(
                         &mut conn,
                         id,
                         attempt,
@@ -408,7 +483,7 @@ fn spawn(state: AppState, id: Uuid, attempt: i64) {
                         Some(BOOKKEEPING_FAILED),
                         None,
                     )
-                    .await;
+                    .await, "mark book recommendation failed");
                 }
             }
             trace::persisted(&state.pool, id, attempt).await;

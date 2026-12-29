@@ -1,6 +1,6 @@
-use std::{env, fmt};
+use std::fmt;
 
-use crate::config::ConfigError;
+use crate::config::{ConfigError, trimmed_env};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Security {
@@ -47,24 +47,22 @@ impl fmt::Debug for SmtpConfig {
     }
 }
 
-fn var(name: &str) -> Option<String> {
-    env::var(name)
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-}
-
 impl SmtpConfig {
     /// 讀環境變數：`SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURITY`（`starttls`／`tls`／`none`）、`SMTP_USERNAME`、
     /// `SMTP_PASSWORD`、`SMTP_FROM`、`COMPLAINT_TO`（逗號分隔）。缺主機、寄件人或收件信箱就回 `None`；
     /// 有設定但格式錯誤則回錯，讓設定錯誤在啟動時就看得到。
     pub fn from_env() -> Result<Option<Self>, ConfigError> {
-        let (Some(host), Some(from), Some(to_raw)) =
-            (var("SMTP_HOST"), var("SMTP_FROM"), var("COMPLAINT_TO"))
-        else {
+        let (Some(host), Some(from), Some(to_raw)) = (
+            trimmed_env("SMTP_HOST"),
+            trimmed_env("SMTP_FROM"),
+            trimmed_env("COMPLAINT_TO"),
+        ) else {
             return Ok(None);
         };
-        let security = match var("SMTP_SECURITY").as_deref().map(str::to_ascii_lowercase) {
+        let security = match trimmed_env("SMTP_SECURITY")
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+        {
             None => Security::StartTls,
             Some(s) if s == "starttls" => Security::StartTls,
             Some(s) if s == "tls" => Security::Tls,
@@ -75,7 +73,7 @@ impl SmtpConfig {
                 ));
             }
         };
-        let port = match var("SMTP_PORT") {
+        let port = match trimmed_env("SMTP_PORT") {
             None => security.default_port(),
             Some(p) => p
                 .parse()
@@ -90,8 +88,8 @@ impl SmtpConfig {
         let config = Self {
             host,
             port,
-            username: var("SMTP_USERNAME"),
-            password: var("SMTP_PASSWORD"),
+            username: trimmed_env("SMTP_USERNAME"),
+            password: trimmed_env("SMTP_PASSWORD"),
             security,
             from,
             to,
@@ -100,7 +98,7 @@ impl SmtpConfig {
         Ok(Some(config))
     }
 
-    fn validate(&self) -> Result<(), ConfigError> {
+    pub fn validate(&self) -> Result<(), ConfigError> {
         use lettre::message::Mailbox;
         if self.to.is_empty() {
             return Err(ConfigError("COMPLAINT_TO has no address".to_string()));
@@ -217,85 +215,5 @@ pub async fn send(config: &SmtpConfig, mail: &ComplaintMail) -> Result<(), SendF
         Ok(Err(e)) if e.is_timeout() => Err(SendFailure::Timeout),
         Ok(Err(_)) => Err(SendFailure::Transport),
         Ok(Ok(_)) => Ok(()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn config() -> SmtpConfig {
-        SmtpConfig {
-            host: "smtp.example.test".to_string(),
-            port: 587,
-            username: Some("mailer-user".to_string()),
-            password: Some("p4ssw0rd-secret".to_string()),
-            security: Security::StartTls,
-            from: "Socrates <noreply@example.test>".to_string(),
-            to: vec!["ops@example.test".to_string()],
-        }
-    }
-
-    #[test]
-    fn debug_output_has_no_credentials_or_recipients() {
-        let text = format!("{:?}", config());
-        for (i, secret) in [
-            "mailer-user",
-            "p4ssw0rd-secret",
-            "ops@example.test",
-            "noreply@example.test",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            assert!(
-                !text.contains(secret),
-                "Debug 輸出含有不該出現的值（第 {i} 項：帳號、密碼、收件信箱、寄件人依序）"
-            );
-        }
-        assert!(text.contains("smtp.example.test"));
-    }
-
-    #[test]
-    fn a_valid_config_passes_and_bad_ones_are_rejected() {
-        assert!(config().validate().is_ok());
-
-        let mut c = config();
-        c.to = vec![];
-        assert!(c.validate().is_err(), "沒有收件信箱");
-
-        let mut c = config();
-        c.to = vec!["not an address".to_string()];
-        let err = c.validate().unwrap_err().to_string();
-        assert!(!err.contains("not an address"), "錯誤訊息不帶位址：{err}");
-
-        let mut c = config();
-        c.from = "nope".to_string();
-        assert!(c.validate().is_err(), "寄件人格式錯誤");
-
-        let mut c = config();
-        c.password = None;
-        assert!(c.validate().is_err(), "帳號與密碼要一起設定");
-    }
-
-    #[test]
-    fn the_mail_subject_has_no_description_and_the_body_only_the_allowed_fields() {
-        let mail = ComplaintMail {
-            id: uuid::Uuid::nil(),
-            category: "voice".to_string(),
-            description: "語音斷線".to_string(),
-            created_at: chrono::DateTime::from_timestamp(0, 0).unwrap(),
-            conversation_id: None,
-            submitter_name: None,
-            submitter_role: "student".to_string(),
-            classroom_name: None,
-        };
-        assert_eq!(
-            mail.subject(),
-            "Complaint 00000000-0000-0000-0000-000000000000 (voice)"
-        );
-        let body = mail.body();
-        assert!(body.contains("語音斷線") && body.contains("（student）"));
-        assert!(!body.contains("對話編號") && !body.contains("教室"));
     }
 }
