@@ -1,0 +1,16 @@
+name: Approval review
+
+# 只負責在審查送出或撤銷時觸發 approval.yml（workflow_run）；沒有任何權限與密鑰。
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  notify:
+    name: Notify approval check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Approval runs next"
