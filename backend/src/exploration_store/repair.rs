@@ -609,15 +609,28 @@ impl Work {
                     apply(&mut c.registry.clone(), &batch, turn, origin, true).is_ok()
                 })
         };
-        if answer.is_some_and(|v| accepted(v, Origin::Rebuilt)) {
-            return None;
-        }
+        let usable = answer.filter(|v| accepted(v, Origin::Rebuilt));
         let original = &self.original_batch.as_ref()?.0;
         let first = match self.initial_reason.as_str() {
             CLAIM_CHANGED => normalize::keep_claims(original, &c.student_text).0,
             UNRECORDED_ANSWER => original.clone(),
             _ => normalize::without_question(original)?,
         };
+        if let Some(second) = usable {
+            // Only the question was in doubt, never what the student said: a second recording that
+            // leaves some of it out does not take it back. Its question is still the better one.
+            let question = !matches!(
+                self.initial_reason.as_str(),
+                CLAIM_CHANGED | UNRECORDED_ANSWER
+            );
+            if !question || normalize::keeps_events(&first, second) {
+                return None;
+            }
+            let joined = normalize::with_question_of(&first, second);
+            if accepted(&joined, Origin::Patched) {
+                return Some(joined);
+            }
+        }
         accepted(&first, Origin::Patched).then_some(first)
     }
 

@@ -16,7 +16,7 @@ use crate::{
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.20";
+pub(crate) const LEDGER_VERSION: &str = "R3.21";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
 const NEGATIONS: &str = "不沒没別别未無无非";
@@ -424,6 +424,38 @@ pub(super) fn without_question(b: &Value) -> Option<Value> {
     }
     b["next_question"] = Value::Null;
     Some(b)
+}
+
+/// Whether each event of the first recording is still there in the second one: on the same line,
+/// unless it is a new one, with a quote that covers it or is part of it.
+pub(super) fn keeps_events(first: &Value, second: &Value) -> bool {
+    let mut left: Vec<&Value> = list(second, "events").iter().collect();
+    list(first, "events").iter().all(|event| {
+        let quote = event["evidence"].as_str().unwrap_or_default();
+        let found = left.iter().position(|other| {
+            // Recorded lines are B1, B2…; a new line has a name of its own in each recording.
+            let recorded = [event, *other].iter().all(|e| {
+                let number = e["branch"].as_str().and_then(|b| b.strip_prefix('B'));
+                number.is_some_and(|n| n.parse::<u32>().is_ok())
+            });
+            let words = other["evidence"].as_str().unwrap_or_default();
+            (!recorded || event["branch"] == other["branch"])
+                && !words.is_empty()
+                && (words.contains(quote) || quote.contains(words))
+        });
+        found.map(|i| left.remove(i)).is_some()
+    })
+}
+
+/// The first recording with the question of the second. The question does not point to a debt:
+/// those are numbered per recording.
+pub(super) fn with_question_of(first: &Value, second: &Value) -> Value {
+    let mut joined = first.clone();
+    joined["next_question"] = second["next_question"].clone();
+    if joined["next_question"].is_object() {
+        joined["next_question"]["debt"] = Value::Null;
+    }
+    joined
 }
 
 /// What a background recording may do to the claims the ledger holds. Seeing them does not stop a

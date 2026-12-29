@@ -715,6 +715,8 @@ async fn editing_a_turn_saved_without_a_snapshot_keeps_no_deleted_fact(pool: PgP
 /// The reply only restates the student, but the metadata describes a question.
 async fn describes_an_unasked_question(pool: &PgPool, repair: Script) -> (Fixture, Value) {
     let mut b = first();
+    // 沒有問號：伺服器不會把這句接在回覆後面
+    b["next_question"]["text"] = json!("Why you prefer it");
     b["debt_operations"][0]["critical"] = json!(false);
     for field in ["schema_version", "progress_class", "major_change"] {
         b.as_object_mut().unwrap().remove(field);
@@ -754,7 +756,7 @@ async fn keeps_the_evidence(pool: PgPool, repair: Script) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(debug["ledger_version"], "R3.20");
+    assert_eq!(debug["ledger_version"], "R3.21");
     assert_eq!(debug["repair_method"], "question_unconfirmed");
     assert_eq!(f.ai.request_count(), 2);
 }
@@ -812,6 +814,68 @@ fn rebuilt(quote: &str) -> Value {
     b["events"] = json!([{"branch":"B1","kind":"NEW_REASON","proposition":quote,"evidence":quote}]);
     b["progress_class"] = json!("NEW_REASON");
     b
+}
+
+/// 需求方 2026-12-29：「我以為帳本修好了」。只有問題對不上時，重記少了原本對的回答，不能把它洗掉。
+async fn only_the_question_was_wrong(pool: &PgPool, second: Value) -> Registry {
+    let mut live = rebuilt("others get hurt");
+    live["events"].as_array_mut().unwrap().push(
+        json!({"branch":"B1","kind":"NEW_REASON","proposition":"Nobody asked","evidence":"nobody asked"}),
+    );
+    live["next_question"] = json!({"text":"About them","branch":"B1","debt":null,
+        "opens_topic":false,"pending_label":null});
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reply("I see. Give me an example.", live),
+            Script::Reply(vec![fixed(second)]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("others get hurt and nobody asked").await;
+    assert_eq!(first_reason(pool).await, "question_reply_mismatch");
+    assert!(f.tick().await);
+    let r = snapshot(pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    r
+}
+
+const BOTH: [&str; 3] = ["Prefer pulling", "others get hurt", "Nobody asked"];
+
+#[sqlx::test]
+async fn a_second_recording_without_evidence_does_not_take_the_answer_back(pool: PgPool) {
+    let mut nothing = batch();
+    nothing["student_added"] = json!("nothing_new");
+    let r = only_the_question_was_wrong(&pool, nothing).await;
+    assert_eq!(facts(&r), BOTH);
+    assert!(r.pending_question.is_none());
+}
+
+#[sqlx::test]
+async fn a_second_recording_with_less_evidence_gives_only_its_question(pool: PgPool) {
+    let mut less = rebuilt("others get hurt");
+    less["next_question"] = json!({"text":"Give me an example.","branch":"B1","debt":null,
+        "opens_topic":false,"pending_label":null});
+    let r = only_the_question_was_wrong(&pool, less).await;
+    assert_eq!(facts(&r), BOTH);
+    assert_eq!(r.pending_question.unwrap().text, "Give me an example.");
+}
+
+#[sqlx::test]
+async fn a_second_recording_with_all_the_evidence_is_used(pool: PgPool) {
+    let mut all = rebuilt("others get hurt and nobody asked");
+    all["events"][0]["evidence"] = json!("others get hurt");
+    all["events"][0]["proposition"] = json!("Harm to others counts");
+    all["events"].as_array_mut().unwrap().push(
+        json!({"branch":"B1","kind":"NEW_REASON","proposition":"Nobody asked","evidence":"and nobody asked"}),
+    );
+    let r = only_the_question_was_wrong(&pool, all).await;
+    assert_eq!(
+        facts(&r),
+        ["Prefer pulling", "Harm to others counts", "Nobody asked"]
+    );
 }
 
 async fn quotes_an_earlier_message(pool: &PgPool, repair: Script) -> Fixture {
