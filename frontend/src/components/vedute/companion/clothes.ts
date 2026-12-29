@@ -272,7 +272,7 @@ export function painterSmock(part: Group) {
 /** A belted red jacket with fur edges and matching trousers. */
 export function santaSuit(part: Group) {
   const depth = 0.68
-  fabric(part, 'red', [
+  fabric(part, 'cinnabar', [
     [0, 1.2], [0.5, 1.2], [0.63, 1.23], [0.62, 1.4], [0.57, 1.66], [0.57, 1.98], [0.55, 2.32], [0.51, 2.46], [0.37, 2.56], [0.21, 2.59], [0, 2.59],
   ], depth)
   furBand(part, 0.6, 0.085, { position: [0, 1.24, 0], scale: [1, 1, depth + 0.02] })
@@ -287,11 +287,11 @@ export function santaSuit(part: Group) {
   ], true)
   cord(buckle, 'gold', 0.016, [[-0.12, 0, 0.005], [0.03, 0, 0.018]])
 
-  trouserLegs(part, 'red')
+  trouserLegs(part, 'cinnabar')
   for (const s of sides) {
     const sleeve = arm(part, s)
     // The sleeve ends inside its cuff.
-    mesh(sleeve, new SphereGeometry(1, 28, 18, 0, Math.PI * 2, 0, Math.acos(-0.32 / 0.49)), 'red', {
+    mesh(sleeve, new SphereGeometry(1, 28, 18, 0, Math.PI * 2, 0, Math.acos(-0.32 / 0.49)), 'cinnabar', {
       position: [0, -0.32, 0], scale: [0.215, 0.49, 0.24],
     })
     furBand(sleeve, 0.14, 0.062, { position: [0, -0.62, 0] })

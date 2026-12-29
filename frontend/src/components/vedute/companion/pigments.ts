@@ -38,7 +38,6 @@ export const pigments = definePigments({
   sage: { wash: 'companion-sage', hatch: 0.9, rim: 1 },
   cinnabar: { wash: 'companion-cinnabar', hatch: 0.8, rim: 1 },
   cinnabarHem: { wash: 'companion-cinnabar', hatch: 0.8, rim: 1, hem: 'color-ochra-graphic' },
-  red: { wash: 'companion-red', hatch: 0.85, rim: 1 },
   fur: { wash: 'companion-hair', hatch: 0.45, rim: 0.78, cut: 'hair' },
   // Paint has no outline, so it reads as soaked into the cloth.
   paintRed: { wash: 'companion-cinnabar', hatch: 0.35, rim: 0 },

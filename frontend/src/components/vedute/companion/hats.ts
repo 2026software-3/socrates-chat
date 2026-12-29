@@ -113,7 +113,7 @@ function restOnHead(cloth: BufferGeometry, center: Vector3) {
 export function santaHat(part: Group) {
   const hat = group(part, { position: [0, 0.62, -0.03], rotation: [-0.1, 0, 0] })
   furBand(hat, 0.93, 0.125, { scale: [1, 1, 0.93] })
-  const cap = sock(hat, 'red', [
+  const cap = sock(hat, 'cinnabar', [
     [0, 0, 0.95], [0, 0.2, 0.9], [0.04, 0.37, 0.75], [0.2, 0.51, 0.5],
     [0.54, 0.6, 0.31], [0.9, 0.52, 0.22], [1.14, 0.32, 0.15], [1.25, 0.12, 0.1],
   ], 0.93)
