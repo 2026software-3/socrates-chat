@@ -233,3 +233,191 @@ fn defaults_let_a_whole_class_behind_one_ip_open_the_app_at_once() {
         "one account cannot fill every slot"
     );
 }
+
+const HOME: &str = "198.51.100.10";
+const ELSEWHERE: &str = "198.51.100.20";
+
+/// 撤銷後的 session 從別處大量送出請求，再確認同一個帳號的額度沒有被用掉。
+/// 用公開端點：不必通過登入檢查的請求也不能算在帳號上。
+async fn assert_does_not_use_the_accounts_allowance(
+    app: &axum::Router,
+    revoked: &str,
+    current: &str,
+) {
+    assert_eq!(
+        call(app, HOME, "/api/me", Some(current)).await.status(),
+        StatusCode::OK
+    );
+    for _ in 0..20 {
+        assert_eq!(
+            call(app, ELSEWHERE, PUBLIC, Some(revoked)).await.status(),
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        call(app, ELSEWHERE, "/api/me", Some(revoked))
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(app, HOME, "/api/me", Some(current)).await.status(),
+        StatusCode::OK
+    );
+}
+
+/// 帳號額度只有幾個、來源 IP 的額度充足，才分得出請求算在哪一邊。
+fn small_account_allowance(pool: PgPool) -> axum::Router {
+    app(pool, |l| {
+        l.ip_burst = 1000;
+        l.user_burst = 10;
+    })
+}
+
+async fn remembered_login(app: &axum::Router, sub: &str, email: &str) -> String {
+    let cookie = login_as(app, sub, email).await;
+    assert_eq!(
+        call(app, ELSEWHERE, "/api/me", Some(&cookie))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    cookie
+}
+
+#[sqlx::test]
+async fn a_signed_out_session_no_longer_counts_against_the_account(pool: PgPool) {
+    let app = small_account_allowance(pool);
+    let old = remembered_login(&app, "sub-a", "a@example.com").await;
+    let out = send(&app, json_req("POST", "/api/auth/logout", Some(&old), None)).await;
+    assert_eq!(out.status(), StatusCode::NO_CONTENT);
+    let new = login_as(&app, "sub-a", "a@example.com").await;
+    assert_does_not_use_the_accounts_allowance(&app, &old, &new).await;
+}
+
+#[sqlx::test]
+async fn sessions_revoked_by_a_password_reset_no_longer_count(pool: PgPool) {
+    let app = small_account_allowance(pool);
+    let admin = login_as(&app, "sub-admin", "admin@example.com").await;
+    let old = remembered_login(&app, "sub-a", "a@example.com").await;
+    let reset = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/admin/users/reset-password",
+            Some(&admin),
+            Some(json!({"email": "a@example.com"})),
+        ),
+    )
+    .await;
+    assert_eq!(reset.status(), StatusCode::OK);
+    let new = login_as(&app, "sub-a", "a@example.com").await;
+    assert_does_not_use_the_accounts_allowance(&app, &old, &new).await;
+}
+
+#[sqlx::test]
+async fn changing_the_password_drops_the_other_sessions_but_keeps_this_one(pool: PgPool) {
+    let app = small_account_allowance(pool);
+    let admin = login_as(&app, "sub-admin", "admin@example.com").await;
+    let reset = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/admin/users/reset-password",
+            Some(&admin),
+            Some(json!({"email": "a@example.com"})),
+        ),
+    )
+    .await;
+    let temporary = json_body(reset).await["temporary_password"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let login = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/auth/login",
+            None,
+            Some(json!({"account": "a@example.com", "password": temporary})),
+        ),
+    )
+    .await;
+    let current = session_cookie(&login).unwrap();
+    let old = {
+        let login = send(
+            &app,
+            json_req(
+                "POST",
+                "/api/auth/login",
+                None,
+                Some(json!({"account": "a@example.com", "password": temporary})),
+            ),
+        )
+        .await;
+        session_cookie(&login).unwrap()
+    };
+    assert_eq!(
+        call(&app, ELSEWHERE, "/api/me", Some(&old)).await.status(),
+        StatusCode::OK
+    );
+    let changed = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/auth/change-password",
+            Some(&current),
+            Some(json!({
+                "current_password": temporary,
+                "new_password": "synthetic-password-1",
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::NO_CONTENT);
+    assert_does_not_use_the_accounts_allowance(&app, &old, &current).await;
+    assert_becomes_limited(&app, HOME, "/api/me", Some(&current)).await;
+}
+
+#[sqlx::test]
+async fn sessions_revoked_by_disabling_the_account_no_longer_count(pool: PgPool) {
+    let app = small_account_allowance(pool.clone());
+    let admin = login_as(&app, "sub-admin", "admin@example.com").await;
+    let old = remembered_login(&app, "sub-a", "a@example.com").await;
+    let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'a@example.com'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for disabled in [true, false] {
+        let res = send(
+            &app,
+            json_req(
+                "PUT",
+                &format!("/api/admin/users/{id}/status"),
+                Some(&admin),
+                Some(json!({"disabled": disabled})),
+            ),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    }
+    let new = login_as(&app, "sub-a", "a@example.com").await;
+    assert_does_not_use_the_accounts_allowance(&app, &old, &new).await;
+}
+
+/// 過期或直接從資料庫刪除的 session：第一個需要登入的請求被拒之後就不再算在帳號上。
+#[sqlx::test]
+async fn a_session_that_the_database_rejects_stops_counting(pool: PgPool) {
+    let app = small_account_allowance(pool.clone());
+    let old = remembered_login(&app, "sub-a", "a@example.com").await;
+    sqlx::query("DELETE FROM sessions")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        call(&app, ELSEWHERE, "/api/me", Some(&old)).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let new = login_as(&app, "sub-a", "a@example.com").await;
+    assert_does_not_use_the_accounts_allowance(&app, &old, &new).await;
+}

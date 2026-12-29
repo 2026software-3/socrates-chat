@@ -1,7 +1,10 @@
+mod description;
 pub mod editions;
+mod http;
 pub mod import;
 pub mod recommendations;
-pub(crate) mod search_keys;
+#[doc(hidden)]
+pub mod search_keys;
 pub mod sources;
 pub mod store;
 pub mod verifications;
@@ -60,11 +63,49 @@ pub(crate) fn canonical_book_language(raw: &str) -> String {
     }
 }
 
-pub fn normalize_book(mut data: BookData) -> Result<BookData, ApiError> {
-    data.title = data.title.trim().to_owned();
-    if data.title.is_empty() || data.title.chars().count() > 255 {
+/// Collapse runs of whitespace to a single space and lowercase, for normalized lookup keys.
+pub(super) fn collapse_lower(value: &str) -> String {
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+pub(super) fn normalize_title(raw: &str) -> Result<String, ApiError> {
+    let title = raw.trim().to_owned();
+    if title.is_empty() || title.chars().count() > 255 {
         return Err(ApiError::bad_request("invalid_book_title", "書名長度不符"));
     }
+    Ok(title)
+}
+
+pub(super) fn book_source_unavailable(
+    state: &AppState,
+    operation: &'static str,
+    user_id: Uuid,
+    err: crate::books::sources::BookSourceError,
+) -> ApiError {
+    state
+        .metrics
+        .record_book_source_lookup(err.provider.as_str(), err.class.code());
+    crate::observability::diagnostics::book_source_failure(
+        state,
+        operation,
+        user_id,
+        err.class,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "book_source_unavailable",
+    );
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "book_source_unavailable",
+        "外部服務暫時無法使用",
+    )
+}
+
+pub fn normalize_book(mut data: BookData) -> Result<BookData, ApiError> {
+    data.title = normalize_title(&data.title)?;
     fn optional(
         v: Option<String>,
         max: usize,
@@ -77,7 +118,11 @@ pub fn normalize_book(mut data: BookData) -> Result<BookData, ApiError> {
         Ok(value)
     }
     data.authors = optional(data.authors, 1000, "invalid_book_authors")?;
-    data.description = optional(data.description, 5000, "invalid_book_description")?;
+    data.description = optional(
+        data.description.as_deref().and_then(description::plain),
+        5000,
+        "invalid_book_description",
+    )?;
     data.recommendation_note = optional(
         data.recommendation_note,
         2000,
@@ -125,20 +170,8 @@ pub fn normalize_book(mut data: BookData) -> Result<BookData, ApiError> {
     let mut seen = std::collections::HashSet::new();
     for reference in &data.external_sources {
         let valid = match reference.source.as_str() {
-            "Google Books" => {
-                !reference.source_id.is_empty()
-                    && reference
-                        .source_id
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-            }
-            "Open Library" => reference
-                .source_id
-                .strip_prefix("/books/OL")
-                .and_then(|id| id.strip_suffix('M'))
-                .is_some_and(|digits| {
-                    !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())
-                }),
+            "Google Books" => sources::valid_google_id(&reference.source_id),
+            "Open Library" => sources::ol_key(&reference.source_id, "books", 'M'),
             _ => false,
         };
         if !valid {
@@ -155,62 +188,14 @@ pub fn normalize_book(mut data: BookData) -> Result<BookData, ApiError> {
 
 /// ISBN-10 與 ISBN-13 都驗證檢查碼，儲存為 ISBN-13，方便版本比對。
 pub fn normalize_isbn(raw: &str) -> Result<String, ApiError> {
-    let s: String = raw
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .collect();
-    let invalid = || ApiError::bad_request("invalid_book_isbn", "ISBN 格式不符");
-    let digits: Vec<u32> = s
-        .chars()
-        .enumerate()
-        .map(|(i, c)| {
-            if i == 9 && s.len() == 10 && matches!(c, 'X' | 'x') {
-                Some(10)
-            } else if c.is_ascii_digit() {
-                c.to_digit(10)
-            } else {
-                None
-            }
-        })
-        .collect::<Option<_>>()
-        .ok_or_else(invalid)?;
-    match digits.len() {
-        10 if digits
-            .iter()
-            .enumerate()
-            .map(|(i, d)| (10 - i as u32) * d)
-            .sum::<u32>()
-            % 11
-            == 0 =>
-        {
-            let prefix = format!("978{}", &s[..9]);
-            let sum: u32 = prefix
-                .bytes()
-                .enumerate()
-                .map(|(i, b)| u32::from(b - b'0') * if i % 2 == 0 { 1 } else { 3 })
-                .sum();
-            Ok(format!("{prefix}{}", (10 - sum % 10) % 10))
-        }
-        13 if (s.starts_with("978") || s.starts_with("979"))
-            && digits
-                .iter()
-                .enumerate()
-                .map(|(i, d)| d * if i % 2 == 0 { 1 } else { 3 })
-                .sum::<u32>()
-                % 10
-                == 0 =>
-        {
-            Ok(s)
-        }
-        _ => Err(invalid()),
-    }
+    sources::isbn13(raw).ok_or_else(|| ApiError::bad_request("invalid_book_isbn", "ISBN 格式不符"))
 }
 
 #[derive(Default, Deserialize)]
 pub(crate) struct SearchQuery {
     q: Option<String>,
 }
-fn query_text(query: &SearchQuery, required: bool) -> Result<Option<&str>, ApiError> {
+pub(super) fn query_text(query: &SearchQuery, required: bool) -> Result<Option<&str>, ApiError> {
     match query.q.as_deref().map(str::trim) {
         Some(q) if q.is_empty() || q.chars().count() > 1000 => Err(ApiError::invalid_filter()),
         None if required => Err(ApiError::invalid_filter()),
@@ -393,24 +378,12 @@ pub(crate) async fn search(
             state.metrics.record_book_source_lookup(provider, "ok");
             Ok(Json(items))
         }
-        Err(err) => {
-            state
-                .metrics
-                .record_book_source_lookup(err.provider.as_str(), err.class.code());
-            crate::observability::diagnostics::book_source_failure(
-                &state,
-                "book_search",
-                cu.user.id,
-                err.class,
-                StatusCode::SERVICE_UNAVAILABLE,
-                "book_source_unavailable",
-            );
-            Err(ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "book_source_unavailable",
-                "外部服務暫時無法使用",
-            ))
-        }
+        Err(err) => Err(book_source_unavailable(
+            &state,
+            "book_search",
+            cu.user.id,
+            err,
+        )),
     }
 }
 
@@ -527,27 +500,4 @@ pub(crate) async fn replace_activity_list(
     let rows = store::activity_books(&mut *tx, id, topic).await?;
     tx.commit().await?;
     Ok(Json(rows))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::books::sources::BookProvider;
-
-    #[test]
-    fn normalize_book_provider_matches_error_provider_labels() {
-        assert_eq!(
-            normalize_book_provider("Google Books"),
-            BookProvider::GoogleBooks.as_str()
-        );
-        assert_eq!(
-            normalize_book_provider("Open Library"),
-            BookProvider::OpenLibrary.as_str()
-        );
-        assert_eq!(
-            normalize_book_provider("google_books"),
-            BookProvider::GoogleBooks.as_str()
-        );
-        assert_eq!(normalize_book_provider("Unknown"), "other");
-    }
 }

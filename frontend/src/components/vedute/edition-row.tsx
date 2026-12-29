@@ -8,6 +8,8 @@ export type EditionRowTone = 'default' | 'pending'
 export type EditionRowProps = {
   coverSrc?: string | null
   coverAlt?: string
+  /** 沒有封面圖時的書皮配色依據，見 BookCover 的 `tintSeed`。 */
+  coverTint?: string
   cover?: ReactNode
   language?: string
   title: ReactNode
@@ -20,6 +22,7 @@ export type EditionRowProps = {
 export function EditionRow({
   coverSrc,
   coverAlt = '',
+  coverTint,
   cover,
   language,
   title,
@@ -40,7 +43,7 @@ export function EditionRow({
         className,
       )}
     >
-      {cover ?? <BookCover size="sm" src={coverSrc} alt={coverAlt} />}
+      {cover ?? <BookCover size="sm" src={coverSrc} alt={coverAlt} tintSeed={coverTint} />}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           {language && (

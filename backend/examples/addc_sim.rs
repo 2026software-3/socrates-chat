@@ -40,6 +40,7 @@ struct Session {
 fn context(s: &Session) -> Result<Context, String> {
     let (student_id, student_text) = s.student.clone().ok_or("no pending student message")?;
     Ok(Context {
+        prompts: socrates_chat_backend::exploration_socratic::prompts::Prompts::built_in(),
         prompt_version: s.version.clone(),
         registry: s.registry.clone(),
         student_id,
@@ -106,7 +107,7 @@ fn request(s: &mut Session, v: &Value) -> Result<Value, String> {
             json!({"role": role, "content": m.content})
         })
         .collect();
-    let schema = reply_schema(false);
+    let schema = reply_schema();
     Ok(
         json!({"system": req.system, "messages": messages, "schema": schema.schema, "schema_name": schema.name}),
     )
@@ -155,7 +156,6 @@ fn apply(s: &mut Session, v: &Value) -> Result<Value, String> {
             &reason,
         );
     }
-    registry.record_delivered_reply(Uuid::new_v4(), c.student_id, reply, accepted);
     let ended = accepted && registry.candidate == Candidate::WrappingUp;
     let out = json!({
         "accepted": accepted, "reason": reason, "candidate": registry.candidate,

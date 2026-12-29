@@ -1,7 +1,7 @@
 //! 決策模型：對一個是非題直接回傳機率，不產生文字。
 //! Gemini 與 OpenAI 的端點都是 `POST {base}decisions`，但認證、請求與回應格式不同。
 
-use std::{collections::HashMap, sync::OnceLock};
+use std::collections::HashMap;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -44,15 +44,7 @@ struct OpenAiAnswer {
 }
 
 fn client() -> Result<&'static reqwest::Client, AiError> {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    if let Some(client) = CLIENT.get() {
-        return Ok(client);
-    }
-    let created = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| AiError::transport(&e))?;
-    Ok(CLIENT.get_or_init(|| created))
+    crate::ai::http_client().map_err(|e| AiError::transport(&e))
 }
 
 pub(crate) fn supports(provider: &str) -> bool {
@@ -60,10 +52,12 @@ pub(crate) fn supports(provider: &str) -> bool {
 }
 
 /// 機率與（輸入、輸出）token 數；供應商沒有回報用量時後者是 `None`。
-type Outcome = (f64, Option<(i64, i64)>);
+#[doc(hidden)]
+pub type Outcome = (f64, Option<(i64, i64)>);
 
 /// 呼叫端負責逾時。`base` 以 `/` 結尾；`provider` 須符合 `supports`。
-pub(crate) async fn probability(
+#[doc(hidden)]
+pub async fn probability(
     provider: &str,
     base: &str,
     key: &str,
@@ -136,121 +130,4 @@ fn parse_openai(body: &[u8]) -> Option<Outcome> {
         .into_iter()
         .find(|a| a.name.as_deref() == Some(DECISION))?;
     Some((valid(answer.probability?)?, None))
-}
-
-#[cfg(test)]
-mod tests {
-    use axum::{Json, Router, http::HeaderMap, http::StatusCode, routing::post};
-
-    use super::*;
-    use crate::observability::diagnostics::Failure;
-
-    async fn ask(
-        provider: &str,
-        status: StatusCode,
-        body: Value,
-    ) -> (Result<Outcome, AiError>, HeaderMap, Value) {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let app = Router::new().route(
-            "/v1/decisions",
-            post(
-                move |headers: HeaderMap, Json(request): Json<Value>| async move {
-                    tx.send((headers, request)).unwrap();
-                    (status, Json(body))
-                },
-            ),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}/v1/", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let input = Input {
-            topic: "電車難題".into(),
-            question: "為什麼？".into(),
-            answer: "寄到 student@example.com".into(),
-        };
-        let result = probability(provider, &base, "test-key", "decision-model", input).await;
-        server.abort();
-        let (headers, request) = rx.recv().await.unwrap();
-        (result, headers, request)
-    }
-
-    fn is_masked(data: &Value) {
-        assert_eq!(data["topic"], "電車難題");
-        let answer = data["answer"].as_str().unwrap();
-        assert!(!answer.contains("student@example.com"), "{answer}");
-    }
-
-    #[tokio::test]
-    async fn openai_gets_one_masked_predicate() {
-        let (result, headers, request) = ask(
-            "openai",
-            StatusCode::OK,
-            json!({"answers": [{"type": "predicate", "name": "off_topic", "probability": 0.95}]}),
-        )
-        .await;
-        assert_eq!(result.unwrap(), (0.95, None));
-        assert_eq!(headers["authorization"], "Bearer test-key");
-        assert_eq!(request["model"], "decision-model");
-        assert_eq!(request["questions"][0]["type"], "predicate");
-        is_masked(&request["input"][0]["content"][0]["data"]);
-    }
-
-    #[tokio::test]
-    async fn gemini_gets_one_masked_yes_no_question_and_reports_its_tokens() {
-        let (result, headers, request) = ask(
-            "gemini",
-            StatusCode::OK,
-            json!({
-                "answers": {"off_topic": {"type": "noul", "noul": 0.95, "confidence": 0.95}},
-                "usage": {"total_input_tokens": 819, "total_output_tokens": 0},
-            }),
-        )
-        .await;
-        assert_eq!(result.unwrap(), (0.95, Some((819, 0))));
-        assert_eq!(headers["x-goog-api-key"], "test-key");
-        assert!(!headers.contains_key("authorization"));
-        assert_eq!(request["model"], "decision-model");
-        let question = &request["questions"]["off_topic"];
-        assert_eq!(question["type"], "noul");
-        assert!(question["criteria"]["true_description"].is_string());
-        assert!(question["criteria"]["false_description"].is_string());
-        is_masked(&serde_json::from_str(request["input"].as_str().unwrap()).unwrap());
-    }
-
-    #[tokio::test]
-    async fn refusals_bad_values_and_http_errors_are_failures() {
-        for (provider, answers) in [
-            ("openai", json!([{"type": "refusal", "name": "off_topic"}])),
-            (
-                "openai",
-                json!([{"type": "predicate", "name": "off_topic", "probability": 1.5}]),
-            ),
-            ("openai", json!([])),
-            ("gemini", json!({})),
-            ("gemini", json!({"off_topic": {"type": "noul"}})),
-            (
-                "gemini",
-                json!({"off_topic": {"type": "noul", "noul": 1.5}}),
-            ),
-        ] {
-            let (result, ..) = ask(provider, StatusCode::OK, json!({"answers": answers})).await;
-            assert_eq!(result.unwrap_err().class, Failure::InvalidOutput);
-        }
-        for provider in ["openai", "gemini"] {
-            let (result, ..) = ask(provider, StatusCode::UNAUTHORIZED, json!({})).await;
-            assert_eq!(result.unwrap_err().class, Failure::InvalidKey);
-        }
-    }
-
-    /// Gemini 的輸入安全過濾回 400，不是回答；當成檢查失敗而放行，不會攔下求助訊息。
-    #[tokio::test]
-    async fn an_input_blocked_by_the_provider_is_a_failure() {
-        let (result, ..) = ask(
-            "gemini",
-            StatusCode::BAD_REQUEST,
-            json!({"error": {"code": "safety", "message": "blocked"}}),
-        )
-        .await;
-        assert!(result.is_err());
-    }
 }

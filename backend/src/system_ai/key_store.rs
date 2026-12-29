@@ -6,7 +6,10 @@ use uuid::Uuid;
 
 use crate::{
     teacher_keys::crypto::{KeyCipher, fingerprint, mask},
-    teacher_keys::store::{AddError, KeyStatus, UsableKey},
+    teacher_keys::store::{
+        AddError, KeyStatus, ProviderSecretKeyRow, SecretKeyRow, UsableKey, decrypt_provider_rows,
+        retry_secs,
+    },
 };
 
 /// 一筆系統 key 的公開資訊（不含密文與明文）。
@@ -16,19 +19,10 @@ pub struct SystemKey {
     pub provider: String,
     pub mask: String,
     #[sqlx(try_from = "String")]
-    pub status: StatusText,
+    pub status: KeyStatus,
     pub status_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct StatusText(pub KeyStatus);
-
-impl From<String> for StatusText {
-    fn from(s: String) -> Self {
-        Self(KeyStatus::parse(&s))
-    }
 }
 
 macro_rules! columns {
@@ -153,16 +147,7 @@ pub async fn keys_for_providers(
     if providers.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
-    type Row = (
-        String,
-        Uuid,
-        Vec<u8>,
-        String,
-        String,
-        Option<DateTime<Utc>>,
-        Option<i32>,
-    );
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows: Vec<ProviderSecretKeyRow> = sqlx::query_as(
         "SELECT provider, id, ciphertext, encryption_key_id, status, status_at, retry_after_secs
            FROM system_api_keys
           WHERE provider = ANY($1)
@@ -171,28 +156,12 @@ pub async fn keys_for_providers(
     .bind(providers)
     .fetch_all(pool)
     .await?;
-    let mut by_provider: std::collections::HashMap<String, Vec<UsableKey>> =
-        std::collections::HashMap::with_capacity(providers.len());
-    for (provider, id, ct, key_id, status, status_at, retry) in rows {
-        match cipher.decrypt(&key_id, &ct) {
-            Ok(secret) => {
-                by_provider
-                    .entry(provider)
-                    .or_default()
-                    .push(UsableKey::from_parts(
-                        id,
-                        KeyStatus::parse(&status),
-                        status_at,
-                        retry.map(|s| std::time::Duration::from_secs(s.unsigned_abs().into())),
-                        secret,
-                    ));
-            }
-            Err(_) => {
-                tracing::warn!(key_id = %id, "system api key could not be decrypted");
-            }
-        }
-    }
-    Ok(by_provider)
+    Ok(decrypt_provider_rows(
+        cipher,
+        rows,
+        providers.len(),
+        "system",
+    ))
 }
 
 /// 某供應商的 key（解密後），依建立順序。解密失敗的項目略過並記一筆不含內容的警告。
@@ -201,15 +170,7 @@ pub async fn keys_for(
     cipher: &KeyCipher,
     provider: &str,
 ) -> Result<Vec<UsableKey>, sqlx::Error> {
-    type Row = (
-        Uuid,
-        Vec<u8>,
-        String,
-        String,
-        Option<DateTime<Utc>>,
-        Option<i32>,
-    );
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows: Vec<SecretKeyRow> = sqlx::query_as(
         "SELECT id, ciphertext, encryption_key_id, status, status_at, retry_after_secs
            FROM system_api_keys WHERE provider = $1 ORDER BY created_at, id",
     )
@@ -218,21 +179,7 @@ pub async fn keys_for(
     .await?;
     Ok(rows
         .into_iter()
-        .filter_map(|(id, ct, key_id, status, status_at, retry)| {
-            match cipher.decrypt(&key_id, &ct) {
-                Ok(secret) => Some(UsableKey::from_parts(
-                    id,
-                    KeyStatus::parse(&status),
-                    status_at,
-                    retry.map(|s| std::time::Duration::from_secs(s.unsigned_abs().into())),
-                    secret,
-                )),
-                Err(_) => {
-                    tracing::warn!(key_id = %id, "system api key could not be decrypted");
-                    None
-                }
-            }
-        })
+        .filter_map(|row| UsableKey::decrypt_row(cipher, row, "system"))
         .collect())
 }
 
@@ -272,10 +219,7 @@ pub async fn set_status_after(
     status: KeyStatus,
     retry_after: Option<std::time::Duration>,
 ) -> Result<bool, sqlx::Error> {
-    let secs = retry_after
-        .filter(|_| status != KeyStatus::Ok)
-        .map(|d| i32::try_from(d.as_secs()).unwrap_or(i32::MAX))
-        .filter(|s| *s > 0);
+    let secs = retry_secs(status, retry_after);
     Ok(sqlx::query(
         "UPDATE system_api_keys
             SET status = $2, status_at = CASE WHEN $2 = 'ok' THEN NULL ELSE now() END,

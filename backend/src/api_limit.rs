@@ -156,6 +156,16 @@ impl ApiLimiter {
         lock(&self.sessions).insert(token_hash, (user, Instant::now()));
     }
 
+    /// 這個 session 已失效：之後帶著它的請求算在來源 IP 上，不占用帳號的額度。
+    pub(crate) fn forget(&self, token_hash: &[u8; 32]) {
+        lock(&self.sessions).remove(token_hash);
+    }
+
+    /// 撤銷帳號的 session 並提交之後呼叫；`keep` 是仍有效的那一個（改密碼時保留目前登入）。
+    pub(crate) fn forget_user(&self, user: Uuid, keep: Option<&[u8; 32]>) {
+        lock(&self.sessions).retain(|hash, (owner, _)| *owner != user || Some(hash) == keep);
+    }
+
     fn known_user(&self, req: &Request) -> Option<Uuid> {
         let hash = auth::session_token_hash(req.headers())?;
         lock(&self.sessions).get(&hash).map(|(user, _)| *user)
@@ -190,20 +200,4 @@ pub(crate) fn spawn_cleanup(state: &AppState) {
             limiter.sweep(Instant::now());
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn idle_sessions_are_forgotten_and_recent_ones_kept() {
-        let limiter = ApiLimiter::new(ApiLimits::default(), vec![]);
-        limiter.remember([1; 32], Uuid::new_v4());
-        let now = Instant::now();
-        limiter.sweep(now);
-        assert_eq!(lock(&limiter.sessions).len(), 1);
-        limiter.sweep(now + SESSION_IDLE);
-        assert_eq!(lock(&limiter.sessions).len(), 0);
-    }
 }

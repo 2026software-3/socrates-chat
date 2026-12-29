@@ -313,7 +313,7 @@ test('archives, restores and deletes according to the existing classroom rules',
     await expect(page.getByRole('menuitem', { name: label, exact: true })).toHaveAttribute('aria-disabled', 'true')
   }
   await page.keyboard.press('Escape')
-  await expect(draft.getByRole('link', { name: ACTIVITY_TITLES.draft })).toBeVisible()
+  await expect(moreOf(draft)).toBeFocused()
   await choose(page, draft, '刪除')
   const confirmation = page.getByRole('dialog', { name: '永久刪除活動？' })
   await expect(button(confirmation, '永久刪除')).toBeDisabled()
@@ -365,7 +365,7 @@ test('administrator retains tabs, keyboard navigation, detail and return URLs', 
   const tabs = page.getByRole('tablist').first()
   await expect(tabs.getByRole('tab')).toHaveCount(3)
   await tab(page).press('ArrowRight')
-  await expect(tabs.getByRole('tab', { name: /論點分[布佈]/ })).toBeFocused()
+  await expect(tabs.getByRole('tab', { name: '參與概況' })).toBeFocused()
   await page.keyboard.press('ArrowRight')
   await expect(tabs.getByRole('tab', { name: '學生名單' })).toBeFocused()
   await page.keyboard.press('ArrowRight')

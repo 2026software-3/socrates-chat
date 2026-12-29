@@ -119,6 +119,7 @@ export function AdminsPage() {
                     </span>
                     {canReset ? (
                       <Button
+                        type="button"
                         variant="ghost"
                         size="icon"
                         aria-label={t('admin.reset.resetPassword', { email: e })}

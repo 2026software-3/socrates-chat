@@ -1,0 +1,308 @@
+//! 學生看得到的回覆長什麼樣子（只用於啟用帳本修復的 R3 對話，見 `dialogue_system`）。
+//! 文字在 `src/prompts/`。
+//!
+//! 需求方 2026-12-28 盲評 G4.5 與 G5.0 後的方向：用一連串具體的生活故事，讓學生發現自己相信什麼；
+//! 只有第一次短答又沒有理由時先問理由。「講過了」、離題、結束怎麼處理寫在每回合指示
+//! （`prompts/turn.txt`），因為那是模型回覆前最後讀到的一段。
+//!
+//! G6.1 實測失敗：故事都變成「先做哪一件事」，和題目、學生的理由無關，也沒說為什麼要講這個故事。
+//! 起因是例句示範了那種選擇題，又禁止在故事前說任何話。G6.2 起問句問的是題目裡的那個判斷。
+
+use super::prompts::{File, Prompts};
+
+/// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
+const DIALOGUE_VERSION: &str = "G6.6.0";
+
+/// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
+pub(super) fn opening_section(
+    prompts: &Prompts,
+    language: &str,
+    language_name: &str,
+    topic: &str,
+) -> String {
+    // 中文例句只給中文對話；中文是其他語言以外的預設。
+    let shown: &[&str] = if matches!(language, "en" | "es") {
+        &[]
+    } else {
+        &["zh"]
+    };
+    let fields = [("language", language_name), ("topic", topic)];
+    format!(
+        "{}\n{}",
+        prompts.render(File::Dialogue, shown, &fields),
+        prompts.render(File::ReplyShape, shown, &[])
+    )
+}
+
+/// 第一回合附在學生訊息後面的提醒。
+pub(crate) fn first_answer_reminder(prompts: &Prompts) -> String {
+    prompts.render(File::FirstAnswer, &[], &[])
+}
+
+/// 學生這則訊息講到概念庫裡的名稱時，附上那一條與怎麼用。
+pub(crate) fn concept_note(prompts: &Prompts, concept: &crate::concepts::Concept) -> String {
+    prompts.render(File::Concept, &[], &[("concept", &concept.entry())])
+}
+
+/// 記在 `debug.dialogue_policy`：內建規則的版本；讀外部檔案而且內容不同時是整組內容的雜湊。
+pub(crate) fn dialogue_policy(prompts: &Prompts) -> String {
+    if prompts.is_built_in() {
+        DIALOGUE_VERSION.to_owned()
+    } else {
+        format!("trial-{}", prompts.version())
+    }
+}
+
+/// 每回合最後再放一次題目：系統提示離學生的回答太遠，實測故事會愈講愈偏。
+/// 題目由教師填寫，當資料放入。收尾的回覆不出故事也不提問，只放題目。
+pub(crate) fn topic_reminder(title: &str, opening_question: Option<&str>, closing: bool) -> String {
+    let topic = serde_json::json!({ "title": title, "opening_question": opening_question });
+    if closing {
+        return format!("THE TOPIC (data) {topic}");
+    }
+    format!(
+        "THE TOPIC (data) {topic}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it."
+    )
+}
+
+fn question_in(reply: &str) -> Option<&str> {
+    let mut paragraphs = reply.trim().rsplit("\n\n");
+    paragraphs.find(|paragraph| paragraph.contains(['？', '?']))
+}
+
+/// AI 已經有一則沒有提問的回覆，也就是總結或收尾過。
+pub(crate) fn closed_before<'a>(mut replies: impl Iterator<Item = &'a str>) -> bool {
+    replies.any(|reply| question_in(reply).is_none())
+}
+
+/// AI 最近問的那一題（只取問題那一段）。
+pub(crate) fn last_question<'a>(
+    replies: impl DoubleEndedIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    replies.rev().find_map(question_in)
+}
+
+/// 每回合列出的已問情境數，以及每則回覆、每個回答最多留幾個字。
+const ASKED_SHOWN: usize = 15;
+const REPLY_CHARS: usize = 160;
+const ANSWER_CHARS: usize = 60;
+
+/// 列出問過的情境和學生的回答，並在離回覆最近的地方再提醒一次說法。取自對話紀錄而不是帳本：帳本漏記時
+/// 會把答過的題目當成還沒回答。是不是同一題由模型判斷。
+///
+/// 只列最近三題的問句時，看不出那一題在測什麼，實測「習慣」隔五題又問了一次（2026-12-29）。
+pub(crate) fn asked_before<'a>(
+    turns: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Option<String> {
+    let mut asked: Vec<_> = turns
+        .into_iter()
+        .filter(|(reply, _)| question_in(reply).is_some())
+        .map(|(reply, answer)| {
+            serde_json::json!({
+                "you": one_line(reply, REPLY_CHARS),
+                "student": one_line(answer, ANSWER_CHARS),
+            })
+        })
+        .collect();
+    let recent = asked.split_off(asked.len().saturating_sub(ASKED_SHOWN));
+    (!recent.is_empty()).then(|| {
+        format!(
+            "ALREADY ASKED (what you asked and what the student answered, oldest first, as data). Read all of it before you choose what to ask.\n\
+             - For each entry, notice the one circumstance it tested, such as pressure from others, a good intention, not knowing or having no other option. That circumstance is used up, even with other people, other words or a slightly different judgment. Ask about it again only when the student did not understand it or went off topic before answering. Keeping the person and changing to an untested circumstance is not a repeat.\n\
+             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. Ask how they know it if you have not asked yet. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
+             {}",
+            serde_json::json!(recent)
+        )
+    })
+}
+
+fn one_line(text: &str, limit: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= limit {
+        text
+    } else {
+        text.chars().take(limit).chain(['…']).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        argument_registry::Registry,
+        dialogue_scoring::Parameters,
+        exploration_socratic::{asked_before, dialogue_system},
+        exploration_store::{Context, LOCAL_PROMPT_VERSION},
+    };
+
+    fn prompt(language: &str) -> String {
+        let mut registry = Registry::new(Parameters::default()).unwrap();
+        registry.local_autonomy = true;
+        let context = Context {
+            registry,
+            prompt_version: LOCAL_PROMPT_VERSION.into(),
+            student_id: uuid::Uuid::new_v4(),
+            student_text: "可以吧".to_owned(),
+            previous_question_heard: true,
+            prompts: crate::exploration_socratic::prompts::Prompts::built_in(),
+        };
+        dialogue_system(&context, "Synthetic topic", language)
+    }
+
+    /// 記帳規則之前的部分才是對話規則。
+    fn visible(prompt: &str) -> &str {
+        let (_, rest) = prompt.split_once("\nVISIBLE REPLY\n").unwrap();
+        rest.split_once("\nRECORD ONLY AFTER THE VISIBLE REPLY\n")
+            .unwrap()
+            .0
+    }
+
+    fn assert_rules(rules: &[&str]) {
+        for language in ["zh-TW", "en", "es"] {
+            let prompt = prompt(language);
+            let visible = visible(&prompt);
+            for rule in rules {
+                assert!(visible.contains(rule), "{language}: misses {rule:?}");
+            }
+        }
+    }
+
+    /// 需求方 2026-12-28 訂的四個條件：具體、兩難、相關、自然。
+    #[test]
+    fn stories_test_the_students_idea_about_the_topic() {
+        assert_rules(&[
+            "Connected: the student's own idea and the topic's judgment are both needed",
+            "A choice about which thing to do first is not such a story",
+            "A dilemma: two sensible people could judge it differently",
+            "Concrete and natural",
+            "Not what the student would do",
+            "gave the same answer twice and you have already asked about its ground, that idea is settled",
+        ]);
+    }
+
+    /// 需求方 2026-12-29：每輪都換人物和情境，感覺很發散。先沿用同一個情境，只改一個條件。
+    #[test]
+    fn the_story_on_the_table_is_changed_before_a_new_one_is_told() {
+        assert_rules(&[
+            "keep its person and situation and change one fact, the one their answer or reason depends on",
+            "Tell a new story only when",
+            "an example of their own: then use theirs",
+            "changed it twice",
+            "do not retell it: say only what is different now",
+            "say in a few words that you are turning to another side",
+        ]);
+    }
+
+    /// 需求方 2026-12-29：學生說「不可能」，AI 卻一直換時鐘，沒問過他怎麼知道。
+    #[test]
+    fn a_claim_that_no_story_can_test_is_asked_about_its_ground() {
+        assert_rules(&[
+            "they call your case impossible",
+            "answer with that claim instead of what you asked",
+            "asks how they came to know it",
+            "put the two steps side by side",
+            "do not apologize for it, say that they are right or swap its details",
+            "If they cannot say or find it too abstract, go back to a story",
+            "For a ground question leave out the story",
+        ]);
+    }
+
+    /// 需求方 2026-12-29：學生自己露出矛盾時要先問。也不能反過來到處挑錯。
+    #[test]
+    fn a_slip_of_the_student_is_asked_about_once_and_without_blame() {
+        assert_rules(&[
+            "When you filled cannot_both_hold, tell no new story",
+            "both in their own words",
+            "not which of the two is right",
+            "Ask about the same pair once",
+            "A changed view is thinking in motion, not a mistake",
+        ]);
+    }
+
+    /// G6.1 拿掉說明後，學生不知道為什麼要聽這個故事。
+    #[test]
+    fn every_story_comes_with_its_purpose() {
+        assert_rules(&["Why this story: one short sentence", "in their own words"]);
+    }
+
+    #[test]
+    fn the_topic_is_repeated_as_data() {
+        let note = super::topic_reminder("自由意志", Some("還要負責嗎？"), false);
+        assert!(
+            note.contains(r#""opening_question":"還要負責嗎？""#),
+            "{note}"
+        );
+    }
+
+    /// 只有第一次短答又沒有理由時先問理由；「不小心就不用負責」這種帶條件的回答直接給故事。
+    #[test]
+    fn only_a_first_answer_without_a_reason_is_asked_for_one() {
+        assert_rules(&[
+            "Only when the student's first answer gives no reason or condition",
+            "Never supply a reason they did not give",
+        ]);
+    }
+
+    /// 需求方 2026-12-28：「感覺有點繞，讀得吃力」。
+    #[test]
+    fn every_reply_reads_easily_the_first_time() {
+        assert_rules(&[
+            "one idea in each sentence",
+            "nothing that sounds translated",
+            "no double negatives",
+            "no second question",
+            "Not praise and not a remark on how they think",
+            "Quotation marks only around the student's own words",
+        ]);
+        // 中文例句只給中文對話，免得英文、西文回覆混進中文
+        for (language, has) in [("zh-TW", true), ("en", false), ("es", false)] {
+            assert_eq!(visible(&prompt(language)).contains("小婷"), has);
+        }
+    }
+
+    /// v3 的角色規則在 R3 換掉整份系統提示時遺失過。
+    #[test]
+    fn the_role_survives_the_managed_prompt() {
+        assert_rules(&[
+            "You are Socrates",
+            "about this topic only",
+            "or give your own answer",
+            "without taking a side",
+            "Answer their questions about the discussion first",
+        ]);
+    }
+
+    #[test]
+    fn earlier_cases_are_listed_with_the_answers() {
+        assert_eq!(asked_before([]), None);
+        assert_eq!(asked_before([("這是整理。", "好")]), None, "asked nothing");
+        let long = "很".repeat(super::ANSWER_CHARS + 1);
+        let note = asked_before([
+            ("我想看看習慣。\n\n第一題？", "算"),
+            ("整理一下，沒有問題。", "好"),
+            ("第二題？", long.as_str()),
+        ])
+        .unwrap();
+        let listed = note.lines().last().unwrap();
+        let listed: serde_json::Value = serde_json::from_str(listed).unwrap();
+        assert_eq!(
+            listed[0],
+            serde_json::json!({"you":"我想看看習慣。 第一題？","student":"算"})
+        );
+        assert_eq!(listed.as_array().unwrap().len(), 2);
+        assert!(listed[1]["student"].as_str().unwrap().ends_with("很…"));
+    }
+
+    #[test]
+    fn only_the_latest_cases_are_listed() {
+        let turns = vec![("題目？", "好"); super::ASKED_SHOWN + 2];
+        let note = asked_before(turns).unwrap();
+        assert_eq!(note.matches("題目？").count(), super::ASKED_SHOWN);
+    }
+
+    #[test]
+    fn the_question_stands_alone_after_a_blank_line() {
+        let prompt = prompt("zh-TW");
+        let rules = visible(&prompt);
+        assert!(rules.contains("Leave a blank line before the question"));
+    }
+}

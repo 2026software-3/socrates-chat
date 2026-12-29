@@ -356,7 +356,7 @@ describe('ClassroomAiSettingsPage', () => {
     )
     await open()
     expect(await screen.findByRole('row', { name: /OpenAI \/ gpt-main/ })).toHaveTextContent('40')
-    expect(screen.getByText(/不顯示金額/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/\$/)
   })
 
   it('shows a load error with retry', async () => {
