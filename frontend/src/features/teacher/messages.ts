@@ -209,6 +209,7 @@ export const teacherMessages = defineMessages({
     'teacher.summaries.translate': '翻譯成繁體中文',
     'teacher.summaries.translating': '翻譯中…',
     'teacher.summaries.showOriginal': '顯示原文',
+    'teacher.summaries.original': '原文',
   },
   en: {
     'teacher.roster.correctNumber': 'Correct student ID',
@@ -419,6 +420,7 @@ export const teacherMessages = defineMessages({
     'teacher.summaries.translate': 'Translate to English',
     'teacher.summaries.translating': 'Translating…',
     'teacher.summaries.showOriginal': 'Show original',
+    'teacher.summaries.original': 'Original',
   },
   es: {
     'teacher.roster.correctNumber': 'Corregir número de estudiante',
@@ -629,5 +631,6 @@ export const teacherMessages = defineMessages({
     'teacher.summaries.translate': 'Traducir al español',
     'teacher.summaries.translating': 'Traduciendo…',
     'teacher.summaries.showOriginal': 'Mostrar original',
+    'teacher.summaries.original': 'Original',
   },
 })
