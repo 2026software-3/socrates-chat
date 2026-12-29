@@ -93,20 +93,36 @@
     "review": "human_review_pending"
   },
   {
-    "id": "nothingness",
-    "name": "沙特的虛無與缺席",
+    "id": "sartre",
+    "name": "沙特的自由觀",
     "names": [
       "沙特",
-      "存在與虛無",
       "Sartre"
     ],
-    "description": "沙特在《存在與虛無》舉的例子：他走進咖啡館找皮耶，皮耶不在；因為有人在等，這個「缺席」才被看見。他認為意識能察覺到「沒有」、和眼前的狀況拉開距離，而這和人的自由有關。",
+    "description": "沙特認為人沒有事先定好的本質，是在自己的選擇中成為什麼樣的人；即使處境受限，人仍要選擇怎麼面對，也要為選擇負責。",
     "misconceptions": [
-      "缺席的是他在等的朋友，不是沙特本人。",
+      "人想做什麼都做得到。",
+      "處境的限制不存在。"
+    ],
+    "not_when": [
+      "說的是沙烏地阿拉伯這個國家"
+    ],
+    "source": "https://plato.stanford.edu/entries/sartre/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "nothingness",
+    "name": "沙特的虛無",
+    "names": [
+      "存在與虛無"
+    ],
+    "description": "沙特在《存在與虛無》主張：人的意識能察覺「沒有」和「還不是」，因此能和眼前的狀況拉開距離，想像別的可能。他把人的自由連到這種能力。他舉的例子是在咖啡館找一位沒來的朋友，因為在等他，才會察覺他不在。",
+    "misconceptions": [
+      "虛無就是認為一切都沒有意義。",
       "能意識到虛無，就證明決定不受先前原因影響。"
     ],
     "not_when": [
-      "說的是沙特的其他主張，例如自欺或存在先於本質"
+      "說的是覺得人生沒有意義的虛無主義"
     ],
     "source": "https://plato.stanford.edu/entries/sartre/",
     "review": "human_review_pending"

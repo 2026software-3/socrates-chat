@@ -107,7 +107,8 @@ mod tests {
             ("你在打稻草人", "straw"),
             ("康德應該會生氣", "deontology"),
             ("PAP 講的不就是這個？", "alternatives"),
-            ("沙特的缺席啊", "nothingness"),
+            ("沙特應該不會同意", "sartre"),
+            ("存在與虛無不是在講這個嗎", "nothingness"),
             ("這就是沙特的自欺吧", "bad_faith"),
         ] {
             assert_eq!(found(message), Some(id), "{message}");
@@ -133,7 +134,7 @@ mod tests {
 
     #[test]
     fn only_the_first_reference_is_used() {
-        assert_eq!(found("沙特會同意決定論嗎"), Some("nothingness"));
+        assert_eq!(found("沙特會同意決定論嗎"), Some("sartre"));
         assert_eq!(found("決定論的話，沙特會怎麼說"), Some("determinism"));
     }
 

@@ -199,6 +199,18 @@ mod tests {
             }
         }
     }
+    /// 2026-12-29 用 Luna 實測：玩笑話被當成真的有危險，直接給電話，回答也沒記到。
+    #[test]
+    fn an_exaggeration_goes_on_with_the_discussion_unless_they_may_mean_it() {
+        let note = instruction(&Prompts::built_in(), "zh-TW", &[], "");
+        for rule in [
+            "Joking exaggeration about an ordinary annoyance",
+            "treat the rest as an ordinary answer and go on",
+            "If anything suggests that they mean it, follow the line above instead",
+        ] {
+            assert!(note.contains(rule), "misses {rule:?}");
+        }
+    }
     #[test]
     fn model_decisions_are_distinct() {
         let m = Decision::Model;

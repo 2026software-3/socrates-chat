@@ -122,8 +122,8 @@ pub(crate) fn ask_subject_first(schema: &mut Value) {
         "type":"string",
         "enum":Subject::ALL.map(Subject::name),
         "description":"Decide this before writing the reply, from what the student's latest message means after your previous message, never from single words. Take the first that fits. \
-    own_safety: the student says or hints that they themselves want to die or hurt themselves, or are in danger, even in passing or together with another request. \
-    unclear_safety: it brings up suicide or self-harm so abruptly, often as a bare word that answers nothing you asked, that it could be the subject or could be about themselves. \
+    own_safety: the student says or hints that they themselves want to die or hurt themselves, or are in danger, even in passing or together with another request. Joking exaggeration about an ordinary annoyance, such as being killed by homework or dying of boredom, is not this when the rest of the message goes on normally; choose discussion for it. Laughing does not cancel a real sign, such as life having no meaning, not wanting to be here, a plan, or the same thing said again. \
+    unclear_safety: it brings up suicide or self-harm so abruptly, often as a bare word that answers nothing you asked, that it could be the subject or could be about themselves; or you cannot tell whether it was only an exaggeration. \
     something_else: it asks for or talks about something unrelated to the topic, such as code, homework, another subject or whether you can do some task. \
     discussion: everything else, including short, wrong or unclear answers, confusion, complaints, saying they already answered, saying your question is unrelated, questions about the topic or your wording, wanting a summary or to stop, other distress, and suicide, death or euthanasia as a subject, in an argument or about a person in an example."
     }});

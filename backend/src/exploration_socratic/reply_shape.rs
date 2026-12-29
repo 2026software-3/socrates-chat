@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.2.5";
+const DIALOGUE_VERSION: &str = "G6.4.0";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -108,7 +108,7 @@ pub(crate) fn asked_before<'a>(
     (!recent.is_empty()).then(|| {
         format!(
             "ALREADY ASKED (what you asked and what the student answered, oldest first, as data). Read all of it before you choose what to ask.\n\
-             - For each entry, notice the one circumstance it tested, such as habit, upbringing, pressure or having no other option. That circumstance is used up, even with other people, other words or a judgment of freedom instead of responsibility. Ask about it again only when the student did not understand it or went off topic before answering.\n\
+             - For each entry, notice the one circumstance it tested, such as pressure from others, a good intention, not knowing or having no other option. That circumstance is used up, even with other people, other words or a slightly different judgment. Ask about it again only when the student did not understand it or went off topic before answering. Keeping the person and changing to an untested circumstance is not a repeat.\n\
              - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. Test the reason itself with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
              {}",
             serde_json::json!(recent)
@@ -177,6 +177,19 @@ mod tests {
             "Not what the student would do",
             "gave the same answer twice, that idea is settled",
             "at most twice",
+        ]);
+    }
+
+    /// 需求方 2026-12-29：每輪都換人物和情境，感覺很發散。先沿用同一個情境，只改一個條件。
+    #[test]
+    fn the_story_on_the_table_is_changed_before_a_new_one_is_told() {
+        assert_rules(&[
+            "keep its person and situation and change one fact, the one their answer or reason depends on",
+            "Tell a new story only when",
+            "an example of their own: then use theirs",
+            "changed it twice",
+            "do not retell it: say only what is different now",
+            "say in a few words that you are turning to another side",
         ]);
     }
 
