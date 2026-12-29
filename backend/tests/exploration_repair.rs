@@ -1085,7 +1085,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.7.0");
+    assert_eq!(debug["dialogue_policy"], "G6.7.1");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1827,39 +1827,24 @@ async fn without_the_setting_nothing_is_summed_up(pool: PgPool) {
     assert_eq!(talk_past_the_end(&pool, false).await, [(false, true); 4]);
 }
 
-const HOW_TO_END: &str = "\n\n想結束的話，可以按「結束討論」；想繼續的話，直接接著聊就好。";
-
-fn wraps_up(text: &str, engagement: &str, wrapup: &str) -> Script {
-    let mut b = batch();
-    b["student_added"] = json!("other");
-    b["engagement"] = json!(engagement);
-    b["wrapup_intent"] = json!(wrapup);
-    let whole = json!({"student_is_about":"discussion","cannot_both_hold":null,"reply":text,"question_type":"wrap_up","exploration":b});
-    Script::Reply(vec![Box::leak(whole.to_string().into_boxed_str())])
-}
-
-/// 需求方 2026-12-29：「摘要後也沒提問了」，看不出接下來能做什麼。學生要結束時 AI 自己會提按鈕，不再接。
+/// 需求方 2026-12-29：「摘要直接觸發結束很不好」。學生中途要的摘要不是收尾：不接怎麼結束，也不亮結束鈕。
 #[sqlx::test]
-async fn a_summary_the_student_asked_for_ends_with_how_to_go_on(pool: PgPool) {
-    let scripts = vec![
-        asks_why(),
-        wraps_up(
-            "你一開始說想拉桿，現在也覺得可以接受。",
-            "answer",
-            "closing",
-        ),
-        wraps_up("你又多說了一點。還要繼續嗎？", "answer", "closing"),
-        wraps_up("謝謝你今天的分享。", "end", "closing"),
-    ];
-    let texts = [
-        "I prefer pulling",
-        "please sum it up, and I am fine with it",
-        "sum it up again",
-        "I want to stop",
-    ];
-    let (shown, _, _) = structured_talk(&pool, scripts, &texts).await;
-    let told: Vec<bool> = shown.iter().map(|r| r.ends_with(HOW_TO_END)).collect();
-    assert_eq!(told, [false, true, false, false], "{shown:?}");
+async fn a_summary_the_student_asked_for_goes_on_with_a_question(pool: PgPool) {
+    let sums_up = asks(
+        "You began with pulling. Why does it still hold?",
+        batch(),
+        "something_new",
+    );
+    let f = guided_fixture(&pool, false, vec![reply("Why?", first()), sums_up]).await;
+    offers_the_end(&f, "I prefer pulling").await;
+    offers_the_end(&f, "sum it up, and I am fine with it").await;
+    let last: String = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE role='ai' ORDER BY seq DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(last, "You began with pulling. Why does it still hold?");
 }
 
 const LEFT_OUT: &str = "The teacher is responsible too";

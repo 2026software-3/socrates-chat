@@ -124,9 +124,9 @@ pub(crate) fn button_label(language: &str) -> &'static str {
     button(language).trim_matches(['「', '」'])
 }
 
-/// 收尾和學生要的摘要後面空一行固定接這一句（需求方 2026-12-29）。摘要後什麼都不說，學生不知道接下來能做什麼；
-/// 模型自己寫時把意思寫反過：「想繼續的話，可以按『結束討論』」。
-/// 沒有回覆文字、回覆裡還有問題，或已經提到按鈕時不接。
+/// 收尾的回覆後面空一行固定接這一句（需求方 2026-12-29）。模型自己寫時把意思寫反過：「想繼續的話，
+/// 可以按『結束討論』」。學生中途要的摘要不接：那不是收尾，要接著問下去（需求方 2026-12-29：
+/// 「摘要直接觸發結束很不好」）。沒有回覆文字、回覆裡還有問題，或已經提到按鈕時也不接。
 pub(crate) fn how_to_end(language: &str, reply: &str) -> Option<String> {
     let button = button(language);
     if reply.trim().is_empty()
@@ -216,7 +216,7 @@ mod tests {
                 "ask about the ground of that claim, by the rules above, not another version of the case",
                 "do not do it, offer it, ask about it or let them choose",
                 "ask your last unanswered question again",
-                "Except when ending, summarizing or caring for their safety, always finish with one",
+                "Except when ending, caring for their safety or when they want no question, always finish with one",
             ] {
                 assert!(note.contains(rule), "{language}: misses {rule:?}");
             }
@@ -296,7 +296,8 @@ mod tests {
             assert!(note.contains("Tone alone never signals an exit"));
             assert!(note.contains("even alongside an answer"));
             assert!(note.contains("They ask for a summary, also when the same message answers"));
-            assert!(note.contains("What this message adds belongs in the summary"));
+            assert!(note.contains("Asking for a summary is not a wish to end"));
+            assert!(note.contains("after a blank line ask one short question"));
             assert!(note.contains("leave the repeated issue"));
         }
     }
