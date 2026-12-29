@@ -191,6 +191,25 @@ test.describe('入口的動態版', () => {
     })
   })
 
+  test('密碼正確但讀不到帳號時留在表單，再按一次就照常轉場', async ({ page }) => {
+    await page.getByRole('button', { name: '前往登入' }).click()
+    const login = page.locator('.entry-login'), submit = page.getByRole('button', { name: '登入', exact: true })
+    await expect(login).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await account(page).fill(E2E_ACCOUNTS.student)
+    await page.getByLabel('密碼', { exact: true }).fill(E2E_PASSWORD)
+    await page.evaluate(() => localStorage.setItem('socrates:e2e-fail-once', '/api/me'))
+    await submit.click()
+    await expect(page.getByRole('alert')).toHaveText('系統發生錯誤，請稍後再試。')
+    await expect(page.locator('.entry-passage')).toHaveCount(0) // 轉場還沒開始
+    await expect(login).toHaveCSS('opacity', '1')
+    await expectNoA11yViolations(page)
+
+    await submit.click()
+    await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('.entry-passage')).toHaveCount(0, { timeout: 30_000 })
+    await expect(page.getByRole('main')).toBeFocused()
+  })
+
   test('手機的登入表單不用捲動就看得完，出現錯誤訊息時也一樣', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile', '只有手機把地圖和表單疊成一欄')
     const login = page.locator('.entry-login')
