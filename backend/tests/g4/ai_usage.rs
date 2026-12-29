@@ -56,9 +56,11 @@ async fn say(app: &Router, a: &Actors, conv: &str, text: &str) -> Vec<(String, V
 async fn retry_stream(app: &Router, a: &Actors, conv: &str) -> Vec<(String, Value)> {
     let res = send(
         app,
-        get(
+        json_req(
+            "POST",
             &format!("/api/conversations/{conv}/stream"),
             Some(&a.student),
+            None,
         ),
     )
     .await;

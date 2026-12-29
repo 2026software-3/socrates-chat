@@ -335,7 +335,7 @@ describe('message edit: sending', () => {
     mockEdit((id, body) => sse(editedFrame(id, body.content), errorFrame('ai_unavailable')))
     let streams = 0
     server.use(
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(delta('重試後的追問'), doneFrame())
       }),
