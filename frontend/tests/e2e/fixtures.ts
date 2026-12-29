@@ -29,9 +29,10 @@ export const test = base.extend<Fixtures>({
     await run(async (role) => {
       await page.goto('/login')
       await page.getByLabel('學號或電子郵件').fill(E2E_ACCOUNTS[role])
-      await page.getByLabel('密碼').fill(E2E_PASSWORD)
+      await page.getByLabel('密碼', { exact: true }).fill(E2E_PASSWORD)
       await page.getByRole('button', { name: '登入', exact: true }).click()
       await page.waitForURL((url) => url.pathname !== '/login')
+      await page.mouse.move(0, 0) // 滑鼠還停在剛才的登入按鈕上，內頁同一個位置的按鈕會變成滑過的樣子
     })
   },
 })
