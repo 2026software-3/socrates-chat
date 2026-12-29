@@ -712,6 +712,101 @@ async fn editing_a_turn_saved_without_a_snapshot_keeps_no_deleted_fact(pool: PgP
     assert!(r.partial && r.events.is_empty() && r.pending_question.is_none());
 }
 
+/// Production runs dynamic conversations without the background repair.
+async fn without_repair(pool: &PgPool, scripts: Vec<Script>) -> Fixture {
+    let f = Fixture::new(pool.clone(), scripts).await;
+    sqlx::query("UPDATE exploration_states SET repair_enabled=false WHERE conversation_id=$1")
+        .bind(f.id.parse::<Uuid>().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+    f
+}
+
+#[sqlx::test]
+async fn editing_without_repair_also_restores_the_ledger(pool: PgPool) {
+    let f = without_repair(
+        &pool,
+        vec![
+            reply("Why?", first()),
+            reason("fairness", "What is fair?"),
+            reason("equal rules", "Always?"),
+            reason("mercy", "Mercy for whom?"),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("fairness").await;
+    f.say("equal rules").await;
+    assert_eq!(snapshot(&pool, &f.id).await.revision, 3);
+    edit(&f, &pool, 2, "mercy").await;
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(facts(&r), ["Prefer pulling", "mercy"]);
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(r.pending_question.unwrap().text, "Mercy for whom?");
+}
+
+#[sqlx::test]
+async fn editing_the_latest_message_without_repair_records_the_new_text(pool: PgPool) {
+    let f = without_repair(
+        &pool,
+        vec![
+            reply("Why?", first()),
+            reason("fairness", "What is fair?"),
+            reason("mercy", "Mercy for whom?"),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("fairness").await;
+    edit(&f, &pool, 2, "mercy").await;
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(facts(&r), ["Prefer pulling", "mercy"]);
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+}
+
+/// Conversations that were already running have no snapshots yet.
+#[sqlx::test]
+async fn editing_without_repair_or_a_snapshot_keeps_no_deleted_fact(pool: PgPool) {
+    let f = without_repair(
+        &pool,
+        vec![
+            reply("Why?", first()),
+            reason("fairness", "What is fair?"),
+            Script::Reply(vec!["Edited?"]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("fairness").await;
+    sqlx::query("UPDATE exploration_evaluations SET state_after=NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    edit(&f, &pool, 2, "mercy").await;
+    let r = snapshot(&pool, &f.id).await;
+    assert!(r.partial && r.events.is_empty() && r.debts.is_empty());
+}
+
+#[sqlx::test]
+async fn editing_the_first_message_without_repair_starts_an_empty_ledger(pool: PgPool) {
+    let f = without_repair(
+        &pool,
+        vec![
+            reply("Why?", first()),
+            reason("fairness", "What is fair?"),
+            Script::Reply(vec!["Edited?"]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("fairness").await;
+    edit(&f, &pool, 1, "I am not sure").await;
+    let r = snapshot(&pool, &f.id).await;
+    assert!(r.events.is_empty(), "{:?}", facts(&r));
+    assert!(r.branches.is_empty() && r.debts.is_empty());
+}
+
 /// The reply only restates the student, but the metadata describes a question.
 async fn describes_an_unasked_question(pool: &PgPool, repair: Script) -> (Fixture, Value) {
     let mut b = first();
