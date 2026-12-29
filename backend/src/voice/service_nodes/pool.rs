@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
+    ai::read_bounded_body,
     mutex::lock,
     observability::metrics::Metrics,
     teacher_keys::crypto::KeyCipher,
@@ -24,6 +25,9 @@ use crate::{
 };
 
 use super::{Key, Kind, NodeToken, ServiceNode, health_url, node_health_ok};
+
+/// 健康檢查回應的上限；內容只有狀態與協定版本。
+const MAX_HEALTH_BYTES: usize = 64 * 1024;
 
 type Row = (
     Uuid,
@@ -366,10 +370,10 @@ async fn probe(kind: Kind, url: &str, insecure_http: bool) -> bool {
     match kind {
         Kind::Asr | Kind::Tts => true,
         // 語音節點要宣告相容的協定版本；版本不合視為不健康，而不是之後才靜默壞掉
-        Kind::Session => res
-            .json::<serde_json::Value>()
+        Kind::Session => read_bounded_body(res, MAX_HEALTH_BYTES)
             .await
-            .is_ok_and(|body| node_health_ok(&body)),
+            .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
+            .is_some_and(|body| node_health_ok(&body)),
     }
 }
 
