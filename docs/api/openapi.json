@@ -14022,7 +14022,7 @@
           "parts"
         ],
         "summary": "購買部件",
-        "description": "本文帶學生確認的價格；與目前價格不同時回 `price_changed`，不扣點。過渡期可以不送本文（送 `null` 會回 422），此時照目前價格扣點；商店前端改為送出後，本文改為必填（#1038）。",
+        "description": "必須在 JSON 本文提供學生確認的價格 `expected_price`。與目前價格不同時回 `price_changed`，不扣點。",
         "operationId": "buy",
         "parameters": [
           {
@@ -14038,17 +14038,11 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/PurchaseRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/components/schemas/PurchaseRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -14061,7 +14055,7 @@
             }
           },
           "400": {
-            "description": "invalid_request：確認的價格為負數；bad_request：本文不是合法的 JSON",
+            "description": "invalid_request：確認的價格為負數；bad_request：缺少本文或本文不是合法的 JSON",
             "content": {
               "application/json": {
                 "schema": {
@@ -14111,7 +14105,7 @@
             }
           },
           "422": {
-            "description": "invalid_body：有本文但缺少 expected_price，或不是整數",
+            "description": "invalid_body：本文格式不符、缺少 expected_price 或價格不是整數",
             "content": {
               "application/json": {
                 "schema": {
