@@ -2,20 +2,24 @@ name: Approval
 
 # 結果是 head commit 上的 commit status `Reviewer approval`：等待核准時是 pending（黃燈），不是失敗。
 # 它目前不是 ruleset 的必要檢查；main 的核准由 ruleset「Protect main」要求。
+#
+# 工作流程與腳本一律取自 main，PR 只提供編號、label 與審查紀錄；不 checkout 也不執行 PR 的內容。
+# 審查事件沒有 _target 版本，所以由 approval-review.yml 接收，完成後以 workflow_run 觸發這裡。
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, reopened, synchronize, labeled, unlabeled]
-  pull_request_review:
-    types: [submitted, dismissed]
+  workflow_run:
+    workflows: [Approval review]
+    types: [completed]
 
 permissions:
   contents: read
   pull-requests: read
   statuses: write
 
-# 同一個 PR 依序檢查，最後寫入的一定是最新的狀態；排隊中的舊檢查由較新的取代
+# 同一個 commit 依序檢查，最後寫入的一定是最新的狀態；排隊中的舊檢查由較新的取代
 concurrency:
-  group: approval-${{ github.event.pull_request.number }}
+  group: approval-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 jobs:
@@ -23,9 +27,14 @@ jobs:
     name: Check approvals
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # 這個 environment 只用來保管 TEAM_READ_TOKEN，部署分支限制為 main
+    environment:
+      name: approval
+      deployment: false
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
       - run: .github/scripts/approval.sh
         env:
@@ -34,7 +43,8 @@ jobs:
           TEAM_READ_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
           ORG: ${{ github.repository_owner }}
           REPO: ${{ github.repository }}
+          # workflow_run 沒有 PR 編號，由腳本依 commit 查
           PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           MAINTAINERS: Ray05202006 whyhugo freEZeT29276632

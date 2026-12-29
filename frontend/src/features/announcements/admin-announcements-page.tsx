@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { LengthNote } from '@/components/vedute/length-note'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { errorText, useI18n, useT, type MessageKey } from '@/i18n'
 import { api } from '@/lib/api'
 import { LIMITS, overLimit } from '@/lib/limits'
@@ -66,10 +67,10 @@ function MaintenanceSection() {
 
   return (
     <section className="space-y-3 rounded-md border p-4" aria-labelledby="maintenance-heading">
-      <h2 id="maintenance-heading" className="text-lg font-medium">
-        {t('admin.maintenance.title')}
-      </h2>
-      <p className="text-muted-foreground text-sm">{t('admin.maintenance.desc')}</p>
+      <div className="flex items-center gap-2">
+        <h2 id="maintenance-heading" className="text-lg font-medium">{t('admin.maintenance.title')}</h2>
+        <InfoHint label={t('common.hint.about', { topic: t('admin.maintenance.title') })} className="translate-y-px">{t('admin.maintenance.desc')}</InfoHint>
+      </div>
       {loading && !data ? <LoadingBlock /> : null}
       {error ? <ErrorBlock error={error} onRetry={reload} /> : null}
       {data ? (

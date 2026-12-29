@@ -44,6 +44,9 @@ export const authMessages = defineMessages({
     'pending.recheck': '我已被加入，重新檢查',
     'pending.switch': '改用其他帳號登入',
     'disabled.back': '返回登入',
+    'switched.title': '你已在另一個分頁登入其他帳號',
+    'switched.body': '同一個瀏覽器一次只能登入一個帳號，所以這個分頁原本的帳號已經登出。要同時使用兩個帳號，請開無痕視窗或改用另一個瀏覽器。',
+    'switched.continue': '改用目前登入的帳號',
   },
   en: {
     'login.account': 'Student ID or email',
@@ -89,6 +92,9 @@ export const authMessages = defineMessages({
     'pending.recheck': 'I have been added, check again',
     'pending.switch': 'Sign in with another account',
     'disabled.back': 'Back to log in',
+    'switched.title': 'You signed in to another account in a different tab',
+    'switched.body': 'A browser can only be signed in to one account at a time, so the account in this tab has been signed out. To use two accounts at once, open a private window or another browser.',
+    'switched.continue': 'Continue with the current account',
   },
   es: {
     'login.account': 'Número de estudiante o correo electrónico',
@@ -134,5 +140,8 @@ export const authMessages = defineMessages({
     'pending.recheck': 'Ya me añadieron, comprobar de nuevo',
     'pending.switch': 'Entrar con otra cuenta',
     'disabled.back': 'Volver al inicio de sesión',
+    'switched.title': 'Has iniciado sesión con otra cuenta en otra pestaña',
+    'switched.body': 'Un navegador solo puede tener una cuenta activa a la vez, así que se ha cerrado la sesión de la cuenta de esta pestaña. Para usar dos cuentas a la vez, abre una ventana privada u otro navegador.',
+    'switched.continue': 'Continuar con la cuenta actual',
   },
 })

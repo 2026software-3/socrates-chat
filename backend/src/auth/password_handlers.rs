@@ -254,6 +254,7 @@ pub(crate) async fn change_password(
     )
     .await?;
     tx.commit().await?;
+    state.api_limiter.forget_user(cu.user.id, keep.as_ref());
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -385,6 +386,7 @@ pub(crate) async fn reset_password(
         .await?;
     }
     tx.commit().await?;
+    state.api_limiter.forget_user(user_id, None);
     Ok(Json(ResetResponse {
         email: email.filter(|_| !unlink_google),
         temporary_password,

@@ -158,7 +158,9 @@ pub(crate) async fn logout(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     if let Some(token) = token_from_headers(&headers) {
-        store::delete_session(&state.pool, &hash_token(token)).await?;
+        let token_hash = hash_token(token);
+        store::delete_session(&state.pool, &token_hash).await?;
+        state.api_limiter.forget(&token_hash);
     }
     Ok((
         StatusCode::NO_CONTENT,

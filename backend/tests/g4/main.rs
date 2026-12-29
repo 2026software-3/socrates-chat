@@ -20,3 +20,4 @@ mod trace_spans;
 mod voice;
 mod voice_node_relay;
 mod voice_nodes;
+mod voice_upstream;

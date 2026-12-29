@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { DialogueBubble } from '@/components/vedute/dialogue'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { useFocusHeader } from '@/components/vedute/shell'
@@ -48,7 +49,10 @@ function TranscriptInsights({ conversationId }: { conversationId: string }) {
   return (
     <div className="space-y-4">
       <section aria-labelledby="insights-heading" className="space-y-4 border border-ink bg-surface p-3 sm:p-4">
-        <h2 id="insights-heading" className="type-h2 text-ink">{t('teacher.transcript.summary')}</h2>
+        <div className="flex items-center gap-2">
+          <h2 id="insights-heading" className="type-h2 text-ink">{t('teacher.transcript.summary')}</h2>
+          {ready && <InfoHint label={t('common.hint.about', { topic: t('teacher.transcript.summary') })}>{t('teacher.transcript.notice')}</InfoHint>}
+        </div>
         {loading ? (
           <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-3">
             <Skeleton className="h-6 w-2/5" />
@@ -66,7 +70,6 @@ function TranscriptInsights({ conversationId }: { conversationId: string }) {
           <>
             {data.stance?.trim() && <SummaryField icon={FileText} label={t('teacher.summaries.stance')} text={data.stance} />}
             {claim && <SummaryField icon={Flag} label={t('teacher.transcript.claim')} text={claim} />}
-            <p className="type-note text-ink-soft">{t('teacher.transcript.notice')}</p>
           </>
         ) : (
           <p role="status" className="type-body text-ink-soft">
@@ -146,7 +149,8 @@ export function TranscriptPage() {
             >
               {studentName}
             </Link>
-            <span aria-hidden="true" className="mx-2 text-ink-faint">｜</span>{data.title}
+            <span aria-hidden="true" className="mx-2 text-ink-faint">｜</span>{data.title}{' '}
+            <InfoHint icon={LockKeyhole} label={t('teacher.transcript.readOnlyLabel')} className="text-ink-soft">{t('teacher.transcript.readOnly')}</InfoHint>
           </h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <Meta variant="bibliographic" icon={CircleCheck} value={t('teacher.transcript.endedActivity')} />
@@ -154,10 +158,6 @@ export function TranscriptPage() {
             <Meta variant="bibliographic" icon={Clock} value={t('teacher.transcript.endedAt', { date: formatDate(data.ended_at, lang) })} />
           </div>
         </header>
-        <div role="status" className="type-note flex items-start gap-2 border border-ink-faint bg-paper px-3 py-2 text-ink">
-          <LockKeyhole className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <p>{t('teacher.transcript.readOnly')}</p>
-        </div>
         <section aria-labelledby="transcript-heading" className="space-y-4 border border-ink bg-surface p-3 sm:p-4">
           <h2 id="transcript-heading" className="type-h2 text-ink">{t('teacher.transcript.list')}</h2>
           {data.messages.length > 0 ? (

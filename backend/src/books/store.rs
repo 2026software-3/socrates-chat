@@ -47,6 +47,7 @@ pub struct Book {
     pub publication_year: Option<String>,
     pub isbn: Option<String>,
     pub source_url: Option<String>,
+    #[serde(serialize_with = "super::description::serialize")]
     pub description: Option<String>,
     pub recommendation_note: Option<String>,
     #[sqlx(json)]
@@ -64,6 +65,7 @@ pub struct StudentBook {
     pub authors: Option<String>,
     pub isbn: Option<String>,
     pub source_url: Option<String>,
+    #[serde(serialize_with = "super::description::serialize")]
     pub description: Option<String>,
     pub recommendation_note: Option<String>,
 }

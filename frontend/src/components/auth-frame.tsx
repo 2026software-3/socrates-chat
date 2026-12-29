@@ -5,15 +5,22 @@ import { AgoraBackdrop } from '@/components/vedute/entry/agora-backdrop'
 import { useT } from '@/i18n'
 import './auth-frame.css'
 
-/** 登入後還不能進系統時的外框：和入口同一座阿哥拉，面板放在左上的天空；手機下方留出蘇格拉底的高度，表單再長也不蓋住他。 */
-export function AuthFrame({ children }: { children: ReactNode }) {
+/** 不需要登入也看得到的頁面共用的頁首：品牌與語言切換 */
+export function PublicHeader() {
   const t = useT()
   return (
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b-2 border-ink px-6 md:px-10">
+      <span className="type-h3 whitespace-nowrap">{t('entry.brand')}</span>
+      <LangSwitcher />
+    </header>
+  )
+}
+
+/** 登入後還不能進系統時的外框：和入口同一座阿哥拉，面板放在左上的天空；手機下方留出蘇格拉底的高度，表單再長也不蓋住他。 */
+export function AuthFrame({ children }: { children: ReactNode }) {
+  return (
     <div className="flex min-h-svh flex-col bg-paper text-ink">
-      <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b-2 border-ink px-6 md:px-10">
-        <span className="type-h3 whitespace-nowrap">{t('entry.brand')}</span>
-        <LangSwitcher />
-      </header>
+      <PublicHeader />
       <main className="relative flex flex-1 flex-col items-center px-7 pt-7 pb-56 md:items-start md:p-10">
         <AgoraBackdrop />
         <div aria-hidden="true" className="pointer-events-none absolute inset-3.5 border border-ink-faint" />
