@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readTree, type ArgumentNode, type KeyedNode } from '@/features/chat/argument-tree'
-import { buildScene, planCards, TURN } from '@/features/chat/olive-scene'
+import type { Point } from '@/features/chat/olive-drawing'
+import { buildScene, planCards, TURN, type Drawing } from '@/features/chat/olive-scene'
 
 const leaf = (label: string, children: ArgumentNode[] = [], kind: ArgumentNode['kind'] = 'premise'): ArgumentNode => ({
   id: 'TREE-"x"', kind, label, source_round: 1, evidence: label, parent: 'TREE-x', relation: 'support', origin: 'user', children,
@@ -14,6 +15,19 @@ const read = (root: ArgumentNode, original?: ArgumentNode) => readTree({
   ...(original ? { original_root: original, transitions: [{ from_root: 'a', to_root: 'b', source_round: 2, evidence: '改變', label: '改變' }] } : {}),
 })
 const walk = (node: KeyedNode): KeyedNode[] => [node, ...node.children.flatMap(walk)]
+
+/** 箭頭從起初的主張出發，穿過「想法轉變」，停在目前的主張下緣；立場沒變就沒有箭頭。 */
+function expectTurnArrow({ turn, places, origin }: Drawing) {
+  if (!places[TURN]) return expect(turn).toBeNull()
+  const { from, to } = turn!
+  const at = ([x, y]: Point) => [x + origin[0], y + origin[1]] as const
+  const across = (key: string, x: number) => x > places[key]!.x && x < places[key]!.x + places[key]!.width
+  const [startX, startY] = at(from)
+  const [endX, endY] = at(to)
+  expect(startY).toBeCloseTo(places.original!.y)
+  expect(endY).toBeCloseTo(places.current!.y + places.current!.height)
+  expect([across('original', startX), across(TURN, startX), across(TURN, endX), across('current', endX)]).toEqual([true, true, true, true])
+}
 
 const trees = {
   '30 side by side': read(claim(many(30))),
@@ -43,6 +57,7 @@ describe.each(Object.entries(trees))('olive scene: %s', (_, tree) => {
           if (!apart) throw new Error(`${focus}: ${a.key} overlaps ${b.key}`)
         }
       }
+      expectTurnArrow(scene)
       const box = { left: scene.target.x, top: scene.target.y, right: scene.target.x + view.width, bottom: scene.target.y + view.height }
       const card = scene.places[focus]!
       expect(card.x).toBeGreaterThanOrEqual(box.left)
