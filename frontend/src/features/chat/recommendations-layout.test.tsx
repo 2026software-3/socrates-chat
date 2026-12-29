@@ -1,4 +1,5 @@
 import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { RecommendationsPanel } from '@/features/chat/recommendations-panel'
@@ -8,10 +9,10 @@ import { server } from '@/test/server'
 
 describe('Vedute recommendation list', () => {
   it.each([
-    ['zh-TW', '推薦書單', '推薦是理解不同觀點的起點，不是這道難題的標準答案。'],
-    ['en', 'Recommended reading', 'These recommendations are a starting point for understanding different perspectives, not the definitive answer to this question.'],
-    ['es', 'Lecturas recomendadas', 'Estas recomendaciones son un punto de partida para comprender distintas perspectivas, no la respuesta definitiva a esta pregunta.'],
-  ] as const)('groups works as cards and explains their purpose in %s', async (lang, title, note) => {
+    ['zh-TW', '推薦書單', '推薦書單說明', '推薦是理解不同觀點的起點，不是這道難題的標準答案。'],
+    ['en', 'Recommended reading', 'About Recommended reading', 'These recommendations are a starting point for understanding different perspectives, not the definitive answer to this question.'],
+    ['es', 'Lecturas recomendadas', 'Información sobre Lecturas recomendadas', 'Estas recomendaciones son un punto de partida para comprender distintas perspectivas, no la respuesta definitiva a esta pregunta.'],
+  ] as const)('groups works as cards and explains their purpose in %s', async (lang, title, hint, note) => {
     const [book] = recommendationReady.recommendations
     const [edition] = book!.editions
     const second = {
@@ -34,7 +35,9 @@ describe('Vedute recommendation list', () => {
     expect(within(firstCard!).getByText(book!.reason)).toBeVisible()
     expect(within(firstCard!).getByText(book!.question)).toBeVisible()
     expect(within(secondCard!).getByRole('heading', { name: second.editions[0]!.title })).toBeVisible()
-    expect(panel.getByText(note)).toBeVisible()
+    expect(panel.queryByText(note)).toBeNull()
+    await userEvent.click(panel.getByRole('button', { name: hint }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(note)
   })
 })
 

@@ -1,6 +1,6 @@
 import { inLens, type KeyedNode, type Lens, type ReadTree } from '@/features/chat/argument-tree'
 import {
-  addLeavesAlong, addSprig, buds, emptyFoliage, ground, knot, limb, randomFrom, rope, round, seedShell, type Rect,
+  addLeavesAlong, addSprig, buds, emptyFoliage, ground, knot, limb, randomFrom, rope, round, seedShell, turnArrow, type Rect,
 } from '@/features/chat/olive-drawing'
 import { TURN, type Branch, type Drawing, type PlannedCard } from '@/features/chat/olive-scene'
 
@@ -178,5 +178,6 @@ export function buildWhole({ tree, plan, heights, width, lens = 'all' }: {
     growing: [], leaves, faintLeaves, knots, ropes, rootlets, budStems, budHeads,
     soil: { y: soil, ...ground(left, width, soil) },
     seed: original ? seedShell(spot(original.key)) : null,
+    turn: original && turn ? turnArrow(spot(TURN), spot(original.key), spot(current.key), lens !== 'all' && lens !== 'change') : null,
   }
 }

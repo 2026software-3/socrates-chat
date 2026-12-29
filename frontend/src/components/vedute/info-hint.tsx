@@ -1,11 +1,18 @@
-import { Info, Lock, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Info, Lock, Sparkles, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { Tooltip } from 'radix-ui'
 import { useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 
+const KINDS = {
+  info: { icon: Info, tone: 'text-ink-soft', strokeWidth: undefined },
+  warn: { icon: TriangleAlert, tone: 'text-ochra', strokeWidth: undefined },
+  privacy: { icon: Lock, tone: 'text-ink-soft', strokeWidth: undefined },
+  ai: { icon: Sparkles, tone: 'text-caeruleum', strokeWidth: 1.5 },
+}
+
 export type InfoHintProps = {
-  /** info：一般說明；warn：需要留意的狀態（例如翻譯尚待完成）；privacy：誰看得到這些內容（鎖頭）。 */
-  kind?: 'info' | 'warn' | 'privacy'
+  /** info：一般說明；warn：需要留意的狀態（例如翻譯尚待完成）；privacy：誰看得到這些內容（鎖頭）；ai：內容由 AI 產生（星光）。 */
+  kind?: keyof typeof KINDS
   /** 圖示按鈕的可及名稱，例如「說明」。 */
   label: string
   children: ReactNode
@@ -22,7 +29,7 @@ export type InfoHintProps = {
  */
 export function InfoHint({ kind = 'info', label, children, className, icon, standalone }: InfoHintProps) {
   const [open, setOpen] = useState(false)
-  const Icon = icon ?? (kind === 'warn' ? TriangleAlert : kind === 'privacy' ? Lock : Info)
+  const Icon = icon ?? KINDS[kind].icon
   return (
     <Tooltip.Provider delayDuration={150}>
       <Tooltip.Root open={open} onOpenChange={setOpen}>
@@ -37,9 +44,9 @@ export function InfoHint({ kind = 'info', label, children, className, icon, stan
               event.preventDefault()
               setOpen(true)
             }}
-            className={cn('vedute-info-hint', !icon && (kind === 'warn' ? 'text-ochra' : 'text-ink-soft'), className)}
+            className={cn('vedute-info-hint', !icon && KINDS[kind].tone, className)}
           >
-            <Icon aria-hidden className="size-4" />
+            <Icon aria-hidden className="size-4" strokeWidth={icon ? undefined : KINDS[kind].strokeWidth} />
           </button>
         </Tooltip.Trigger>
         <Tooltip.Portal>

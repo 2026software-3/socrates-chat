@@ -10,6 +10,15 @@ const edition = (id: string, overrides = {}) => ({ external_sources: [], id, wor
 const book = (id: string, overrides = {}) => ({ ...edition(id, overrides), editions: [edition(id, overrides)] })
 
 describe('shared books', () => {
+  it('keeps the permission note behind the icon beside the page name', async () => {
+    mockMe(teacher)
+    server.use(http.get('/api/book-works', () => HttpResponse.json([])))
+    renderApp(null, { route: '/teacher/books' })
+    const icon = await screen.findByRole('button', { name: '共用書庫說明' })
+    expect(screen.queryByText(/全體教師共用/)).toBeNull()
+    await userEvent.click(icon)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('全體教師共用')
+  })
   it('automatically supplements one edition without saving or replacing entered fields', async () => {
     mockMe(teacher)
     let saved: unknown

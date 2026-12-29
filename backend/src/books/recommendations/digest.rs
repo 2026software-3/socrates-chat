@@ -52,7 +52,8 @@ impl Notes {
 
 #[doc(hidden)]
 pub fn source(e: &Edition) -> Option<(Value, Vec<u8>)> {
-    let desc = e.description.as_deref()?.trim();
+    let plain = crate::books::description::plain(e.description.as_deref()?)?;
+    let desc = plain.trim();
     if desc.is_empty() {
         return None;
     }

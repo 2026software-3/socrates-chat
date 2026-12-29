@@ -1,5 +1,5 @@
 import { Select } from '@/components/vedute/select'
-import { useT } from '@/i18n'
+import { useI18n } from '@/i18n'
 import { bookLanguage, languageLabel } from './book-filtering'
 import type { Book } from './types'
 
@@ -12,7 +12,7 @@ export function BookLanguageFilter({
   value: string
   change: (value: string) => void
 }) {
-  const t = useT()
+  const { t, lang } = useI18n()
   const languages = [
     ...new Set([...books.map((book) => bookLanguage(book.language)), ...(value === 'all' ? [] : [value])]),
   ].sort()
@@ -23,7 +23,7 @@ export function BookLanguageFilter({
       onValueChange={change}
       options={[
         { value: 'all', label: t('books.allLanguages') },
-        ...languages.map((code) => ({ value: code, label: languageLabel(t, code) })),
+        ...languages.map((code) => ({ value: code, label: languageLabel(t, code, lang) })),
       ]}
     />
   )

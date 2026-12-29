@@ -1,5 +1,4 @@
-import { Link } from 'react-router'
-import { toast } from 'sonner'
+import { Link, useLocation } from 'react-router'
 import { cn } from 'cn'
 import { LANG_LABELS } from '@/i18n/define'
 import { useI18n } from '@/i18n'
@@ -17,10 +16,7 @@ const COLOPHON_ACTION_CLASS =
 
 export function Colophon({ showReportLink = false, onOpenGuide, className }: ColophonProps) {
   const { lang, t } = useI18n()
-
-  function handleComingSoon() {
-    toast.info(t('shell.colophon.comingSoon'))
-  }
+  const { pathname, search, hash } = useLocation()
 
   return (
     <footer
@@ -43,9 +39,9 @@ export function Colophon({ showReportLink = false, onOpenGuide, className }: Col
               {t('shell.colophon.guide')}
             </button>
           )}
-          <button type="button" onClick={handleComingSoon} className={COLOPHON_ACTION_CLASS}>
+          <Link to="/privacy" state={{ from: `${pathname}${search}${hash}` }} className={COLOPHON_ACTION_CLASS}>
             {t('shell.colophon.privacy')}
-          </button>
+          </Link>
           {showReportLink && (
             <Link to="/complaint" className={COLOPHON_ACTION_CLASS}>
               {t('complaints.nav')}

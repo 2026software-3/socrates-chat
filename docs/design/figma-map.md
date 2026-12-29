@@ -730,6 +730,7 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | 路由 | 檔案 | 用途 |
 | --- | --- | --- |
 | `/practice/:topicId` | `student/topic-detail-page.tsx` | 個人練習題目詳情，沿用題目詳情元件，沒有專屬畫稿 |
+| `/privacy` | `privacy/privacy-page.tsx` | 紀錄與隱私說明頁（S-02.7、#1014，未登入也能看，尚無 Figma 畫面） |
 | `/complaint` | `complaints/complaint-page.tsx` | 客訴（S-17） |
 | `/admin/admins` | `admin/admins-page.tsx` | 管理者管理（S-08.2） |
 | `/admin/complaints` | `complaints/admin-complaints-page.tsx` | 管理者客訴列表 |
@@ -751,4 +752,5 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | `/dashboard` | `dashboard/index.tsx` | 舊網址，導向 `/account` |
 | （任何路由） | `announcements/maintenance-page.tsx` | 維護模式 |
 | （任何路由） | `auth/disabled-page.tsx` | 帳號停用 |
+| （任何路由） | `auth/switched-page.tsx` | 另一個分頁改用其他帳號登入（尚無 Figma 畫面，待設計確認） |
 | （任何路由） | `auth/change-password-page.tsx` | 臨時密碼須先改密碼 |

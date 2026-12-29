@@ -3,6 +3,7 @@ import { ChevronDown, Users } from 'lucide-react'
 import { Button } from '@/components/vedute/button'
 import { StackBar } from '@/components/vedute/stack-bar'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { type ClaimTone, claimSegments, statedClaims } from '@/lib/claim-segments'
 import { useI18n, useT } from '@/i18n'
 import type { ActiveJob } from '@/features/jobs/active-jobs'
@@ -106,12 +107,14 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
         </p>
       ) : null}
       {canRegroup && (topic.claims.length > 0 || topic.ungrouped > 0) ? (
-        <div className="space-y-2">
-          <p className="type-note text-ink-soft">{t('dashboard.claims.regroupHelp')}</p>
-          <Button variant="quiet" className="focus-visible:outline-solid" disabled={pending || running} onClick={() => { setError(undefined); setConfirming(true) }}>
-            <Users aria-hidden="true" />
-            {pending || running ? t('dashboard.claims.regrouping') : t('dashboard.claims.regroup')}
-          </Button>
+        <div>
+          <div className="flex items-center gap-3">
+            <Button variant="quiet" className="focus-visible:outline-solid" disabled={pending || running} onClick={() => { setError(undefined); setConfirming(true) }}>
+              <Users aria-hidden="true" />
+              {pending || running ? t('dashboard.claims.regrouping') : t('dashboard.claims.regroup')}
+            </Button>
+            <InfoHint kind="ai" label={t('common.hint.about', { topic: t('dashboard.claims.regroup') })}>{t('dashboard.claims.regroupHelp')}</InfoHint>
+          </div>
           <ConfirmDialog
             open={confirming}
             onOpenChange={setConfirming}

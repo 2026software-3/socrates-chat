@@ -23,6 +23,9 @@ const card = 'vedute-part flex min-w-0 flex-col items-center gap-2 rounded-xs bo
 const figure = 'h-80 w-full md:h-100 lg:h-136'
 const slot = 'type-body-strong flex min-h-11 w-full items-center justify-center gap-2 px-3'
 
+/** 停售又沒有素材的舊部件不列出；所有權留在後端，素材補齊後會再出現。 */
+const listed = (part: PartView) => isPart(part.category, part.id) || part.enabled
+
 /**
  * 每張卡片的版面相同：縮圖、名稱、試穿＋底部 44 高的一格。能兌換的一律是寫著所需點數的解鎖鈕，
  * 點數夠不夠等按下去在視窗裡說明；已擁有、已停止兌換是同尺寸的框。
@@ -138,7 +141,8 @@ export function PartsPage() {
     fitting.current?.focus({ preventScroll: true })
   }
 
-  const categories = slots.filter((name) => data?.some((part) => part.category === name))
+  const shown = data?.filter(listed)
+  const categories = slots.filter((name) => shown?.some((part) => part.category === name))
   const shownCategory = categories.includes(category) ? category : categories[0]
   const triedParts = data?.filter((part) => tried[part.category] === part.id) ?? []
   const outfit = { ...defaultOutfit }
@@ -259,7 +263,7 @@ export function PartsPage() {
               ))}
             </SkeletonRegion>
           )}
-          {!error && data?.length === 0 && (
+          {!error && shown?.length === 0 && (
             <p className="type-body border-y border-ink-faint py-6 text-center text-ink-soft">{t('parts.empty')}</p>
           )}
           {shownCategory && (
@@ -269,7 +273,7 @@ export function PartsPage() {
               </TabsList>
               {categories.map((name) => (
                 <TabsContent key={name} value={name} className={grid}>
-                  {data?.filter((part) => part.category === name).map((part) => (
+                  {shown?.filter((part) => part.category === name).map((part) => (
                     <PartCard key={part.id} part={part} name={partName(part, lang)}
                       price={t('parts.price', { points: numbers.format(part.price) })}
                       disabled={purchaseDisabled} buying={busy === part.id}
