@@ -50,8 +50,6 @@ pub fn evaluation(
     let events: Vec<_> = after.events.iter().map(|e| json!({"id":e.id,"branch":e.branch,"kind":e.kind,"active":e.active,"raw_weight":if e.active {p.event_weights[e.kind.index()]} else {0.}})).collect();
     let debts: Vec<_> = after.debts.iter().map(|d| json!({"id":d.id,"branch":d.branch,"kind":d.kind,"status":d.status,"weight":if d.status=="open" {p.debt_weights[d.kind.index()]} else {0.},"critical":d.critical})).collect();
     json!({"version":"addc-local-debug-v1","accepted":accepted,"reason":reason,
-        "strategy_protocol_patch": after.strategy.as_ref().map(|_| crate::exploration_strategy::PROTOCOL_PATCH_VERSION),
-        "delivered_reply": after.delivered_replies.last(),
         "parameters":p,"before":before.scores,"after":after.scores,
         "math_before":mathematics(before),"math_after":mathematics(after),
         "delta":{"p":after.scores.p-before.scores.p,"d":after.scores.d-before.scores.d,"h":after.scores.h-before.scores.h,"f":after.scores.f-before.scores.f},
@@ -61,7 +59,6 @@ pub fn evaluation(
         "thresholds_met":{"f":after.scores.f>=p.ready_threshold,"h":after.scores.h>=p.stagnation_threshold},
         "event_contributions":events,"debt_contributions":debts,
         "actual_ended":false,"branches":after.branches,"debts":after.debts,"events":after.events,
-        "strategy_before":before.strategy,"strategy_after":after.strategy,
         "proposed_operations":raw.filter(|r|r.to_string().len()<=24000)})
 }
 
@@ -153,7 +150,7 @@ pub(crate) async fn read(
     } else {
         Value::Null
     };
-    let mut response=Json(json!({"conversation_status":conversation.status,"actual_termination_reason":actual_reason,"mode":"dynamic","prompt_version":prompt_version,"rule_version":rule_version,"unscored_turns":unscored_turns,"score_series":score_series,"mathematics":mathematics(&snapshot),"strategy":snapshot.strategy,"snapshot":snapshot,"evaluations":evaluations,"calls":calls,"token_note":"Provider-reported values only. Missing usage remains null; retries with unreported usage are not zero. Chat and summary calls are separate; semantic analysis shares the chat call, not a separately measured call."})).into_response();
+    let mut response=Json(json!({"conversation_status":conversation.status,"actual_termination_reason":actual_reason,"mode":"dynamic","prompt_version":prompt_version,"rule_version":rule_version,"unscored_turns":unscored_turns,"score_series":score_series,"mathematics":mathematics(&snapshot),"snapshot":snapshot,"evaluations":evaluations,"calls":calls,"token_note":"Provider-reported values only. Missing usage remains null; retries with unreported usage are not zero. Chat and summary calls are separate; semantic analysis shares the chat call, not a separately measured call."})).into_response();
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

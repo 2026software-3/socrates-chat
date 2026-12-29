@@ -184,10 +184,6 @@ pub enum StudentAdded {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Batch {
-    #[serde(skip)]
-    pub strategy_error: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strategy: Option<crate::exploration_strategy::Analysis>,
     pub schema_version: String,
     pub relation: Relation,
     pub branch_operations: Vec<BranchOperation>,
@@ -206,57 +202,11 @@ pub struct Batch {
 
 impl Batch {
     pub fn parse(value: &serde_json::Value) -> Result<Self, &'static str> {
-        Self::parse_mode(value, false)
-    }
-
-    pub fn parse_separated(value: &serde_json::Value) -> Result<Self, &'static str> {
-        Self::parse_mode(value, true)
-    }
-
-    fn parse_mode(
-        value: &serde_json::Value,
-        separate_strategy: bool,
-    ) -> Result<Self, &'static str> {
         // Bound before deserializing attacker/model-controlled strings or arrays.
         if value.to_string().len() > 24_000 {
             return Err("metadata_too_large");
         }
-        let mut normalized = value.clone();
-        // Tolerate only known, inert output-shape mistakes. No event, evidence,
-        // policy or unknown field is inferred from the visible conversation.
-        if let Some(obj) = normalized.as_object_mut()
-            && obj.contains_key("strategy")
-        {
-            if obj
-                .get("validation_error")
-                .is_some_and(serde_json::Value::is_null)
-            {
-                obj.remove("validation_error");
-            }
-            if let Some(strategy) = obj.get_mut("strategy") {
-                if strategy.as_object().is_some_and(|s| {
-                    s.len() == 2 && s.contains_key("policy") && s.contains_key("analysis")
-                }) {
-                    *strategy = strategy["analysis"].clone();
-                }
-                if let Some(s) = strategy.as_object_mut() {
-                    s.entry("contradictions")
-                        .or_insert_with(|| serde_json::json!([]));
-                }
-            }
-        }
-        let mut strategy_error = None;
-        if separate_strategy
-            && let Some(strategy) = normalized.get_mut("strategy")
-            && !strategy.is_null()
-            && serde_json::from_value::<crate::exploration_strategy::Analysis>(strategy.clone())
-                .is_err()
-        {
-            *strategy = serde_json::Value::Null;
-            strategy_error = Some("invalid_strategy_schema".into());
-        }
-        let mut batch: Self = serde_json::from_value(normalized).map_err(|_| "invalid_schema")?;
-        batch.strategy_error = strategy_error;
+        let batch: Self = serde_json::from_value(value.clone()).map_err(|_| "invalid_schema")?;
         if batch.schema_version != SCHEMA_VERSION {
             return Err("schema_version");
         }

@@ -57,28 +57,6 @@ fn emit(reply: &LiveReply, sent: &mut String, emitted: &mut bool, piece: &str) {
     }
 }
 
-/// 策略模式的緩衝結構化輸出：在整則回覆期限內取完並驗證形狀後再一次送出給學生。
-pub(super) async fn attempt_exploration_buffered(
-    ai: &dyn AiProvider,
-    state: &AppState,
-    reply: &LiveReply,
-    req: &AiRequest,
-) -> Result<(String, TurnMeta), (AiError, bool)> {
-    // Local experiment: one buffered structured completion, under the total
-    // response deadline. No JSON or unvalidated reply is streamed to students.
-    let completion = tokio::time::timeout(
-        state.config.ai_total_timeout,
-        ai.complete_json(crate::exploration_structured::request(req)),
-    )
-    .await
-    .map_err(|_| (AiError::classified(Failure::Timeout), false))?
-    .map_err(|e| (e, false))?;
-    let (text, meta) =
-        crate::exploration_structured::decode(&completion.content).map_err(|e| (e, false))?;
-    reply.delta(&text);
-    Ok((text, meta))
-}
-
 /// 一次 AI 串流呼叫。失敗時回傳「是否已經送出內容給學生」，決定能不能自動重試。
 /// 啟用 `lang_guard` 時，語言檢驗攔下會從已送出的地方接續；接續共用同一個完整回覆期限，不會延長一則回覆的總時間。
 pub(super) async fn attempt(

@@ -6,7 +6,7 @@
 ## 目前範圍
 
 - P、D、H、F 計算、事件與負債帳本、固定事件重播及離線評估。
-- 可選的本地自主收尾與語意策略；保留 F≥0.7 或 H≥0.8 的待收尾條件。
+- 可選的本地自主收尾；保留 F≥0.7 或 H≥0.8 的待收尾條件。
 - 依已保存探索分支顯示探索成果，並提供本人可讀的本地除錯圖表。
 - 使用既有登入、session、角色、修課名單與對話擁有者檢查。
 
@@ -18,7 +18,7 @@
 [`initial-parameters.json`](initial-parameters.json) 保留初始設定。
 [`local-research-parameters.json`](local-research-parameters.json) 是目前研究使用的設定快照，
 與 staging 實際設定一致（2026-12-10 版）：theta_p=1、未封頂軸與證據更新開關，
-加上防繞圈 `drill_limit=5`、語意不明的停滯上限 `ambiguous_limit=2`、
+加上防繞圈 `drill_limit=5`、`ambiguous_limit=2`（語意策略移除後沒有作用）、
 `settle_answered`（答過的題目由伺服器結清）與 `faithful_closing`（收尾語忠於學生），
 其餘公式與參數保持既有值。這些數值未經校準。
 不應將 F 解讀成已校準機率、完成率或人格評分。
@@ -31,12 +31,12 @@
 規格來源見 [ADDC v0.2](../../../docs/specs/ADDC-v0.2-draft.md)、
 [本地自主收尾](../../../docs/specs/ADDC-v0.2-local-autonomy.md)、
 [本地改良決策](../../../docs/specs/ADDC-v0.2-local-refinement.md) 與
-[Phase A 邊界](../../../docs/specs/ADDC-v0.3-phase-a.md)。
+[Phase A 紀錄（已移除）](../../../docs/specs/ADDC-v0.3-phase-a.md)。
 
 ## 離線驗證
 
 ```powershell
-cargo test --test dialogue_scoring --test argument_registry --test exploration_strategy
+cargo test --test dialogue_scoring --test argument_registry --test exploration_loops --test exploration_prompts
 python -m unittest discover -s eval/dialogue_scoring -p 'test_*.py'
 ```
 

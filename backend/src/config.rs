@@ -11,8 +11,8 @@ mod exploration;
 mod keys;
 
 pub use exploration::{
-    ExplorationMode, StrategyMode, exploration_mode, parse_classroom_list,
-    research_parameters_allowed, strategy_mode, validate_dynamic_all, validate_local_exploration,
+    ExplorationMode, exploration_mode, parse_classroom_list, research_parameters_allowed,
+    validate_dynamic_all, validate_local_exploration,
 };
 #[doc(hidden)]
 pub use keys::gather_keys;
@@ -26,10 +26,6 @@ pub struct Config {
     pub exploration_dynamic_experiment: bool,
     pub exploration_view_enabled: bool,
     pub exploration_parameters: crate::dialogue_scoring::Parameters,
-    pub exploration_strategy: Option<crate::exploration_strategy::Policy>,
-    /// staging 語意策略 A/B（`EXPLORATION_STRATEGY_MODE=ab`）：新對話依對話 ID 分組，這個百分比的對話開語意策略，
-    /// 其餘是對照組。`None` 表示不分組（策略全開或全關，看 `exploration_strategy`）。正式環境不設定。
-    pub exploration_strategy_ab: Option<u8>,
     /// 動態維度模式（取消兩反例／六維）只對這些教室裡新建立的對話啟用；release build 也能用，
     /// 供 staging 體驗（`EXPLORATION_ACTIVE_CLASSROOMS`，逗號分隔的教室 UUID）。正式環境不設定。
     pub exploration_active_classrooms: Vec<uuid::Uuid>,
@@ -559,8 +555,6 @@ impl Config {
             exploration_dynamic_experiment: exploration.dynamic_experiment,
             exploration_view_enabled: exploration.view_enabled,
             exploration_parameters: exploration.parameters,
-            exploration_strategy: exploration.strategy,
-            exploration_strategy_ab: exploration.strategy_ab,
             exploration_active_classrooms: exploration.active_classrooms,
             exploration_dynamic_all: exploration.dynamic_all,
             exploration_ledger_model: exploration.ledger_model,

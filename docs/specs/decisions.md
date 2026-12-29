@@ -1129,6 +1129,8 @@ v2 以前建立的對話照原文字。雷達評分（`radar-scoring-v2`／`rada
 
 需求方要求先驗證語意候選目標、局部／全域收斂區分、中立矛盾釐清及非誘導式追問；Q不接管選擇或終止。保留 theta_p=1、未封頂P、既有H/F公式及待收尾機制。AI造成的重複不作全域H收斂證據；無目標未達標記診斷、不增加固定回合或強制終止條件。只對本地新對話啟用，正式環境與舊快照不變。詳見 [Phase A 實作及驗證邊界](ADDC-v0.3-phase-a.md)。Phase B須待人工確認策略效果，不因小量測試成功自動啟用。
 
+**2026-12-29 需求方決定：移除語意策略。** A/B 看不出策略有效（自然結束率 0.80 對 0.69，p=0.47），回覆卻慢約 54%、輸出 token 多約 67%。策略層的提示、狀態、驗證、`EXPLORATION_STRATEGY_*` 與 `EXPLORATION_STRUCTURED_OUTPUT` 設定、緩衝結構化輸出和 `scripts/strategy-ab/` 都刪除。分到策略組的既有對話由 migration 改用同一版的對照組提示（`addc-local-v0.3.0-phase-a` 改用 `addc-local-v0.2.10`），可以繼續聊；當時每回合的策略分析仍留在 `exploration_evaluations`。研究參數 `ambiguous_limit` 只有策略模式會用到，保留欄位但不再有作用。本節以下的策略與 A/B 內容只作紀錄。
+
 **2026-12-11 staging 實驗：語意策略開／關 A/B（#801，正式環境不使用）。** 需求方決定正式版全面採用動態維度、但不開語意策略，因為 staging 的數據分不出策略的效果：35 場動態對話有 34 場開著策略，沒有對照組；期間換過 6 個參數版本；開策略的回合較慢（回覆中位數約 10.9 對 8.1 秒、輸出約 1732 對 1124 token），但兩組版本不同，有混雜因素。為了在同一版本下乾淨比較，staging 新增分組模式：
 
 - 設定：`EXPLORATION_STRATEGY_MODE=ab`，只能搭配 `EXPLORATION_MODE=dynamic-experiment`（否則啟動失敗）；`EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT`（1–99，預設 50）是開策略的比例，只能和 `ab` 一起設。

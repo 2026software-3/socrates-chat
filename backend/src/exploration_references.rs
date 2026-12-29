@@ -77,11 +77,6 @@ impl LocalReferences {
                 self.encode_id(d);
             }
         }
-        if let Some(state) = &mut r.strategy
-            && let Some(a) = &mut state.analysis
-        {
-            a.map_references(|s| self.encode.get(s).cloned().unwrap_or_else(|| s.into()));
-        }
         r
     }
     /// Rewrite reference fields only. Never alter evidence, questions, labels or propositions.

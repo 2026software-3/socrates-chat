@@ -32,7 +32,7 @@ use crate::{
         control::{self, Decision},
         guidance,
     },
-    observability::diagnostics::{self, AiActivity, AiSnapshot, Failure},
+    observability::diagnostics::{self, AiActivity, Failure},
 };
 
 pub(crate) use live::Abandoned;
@@ -44,7 +44,7 @@ pub(crate) use persistence::{current_suggest_end, release_generation, save_heard
 
 use live::event_stream;
 use persistence::{GenerationClaim, dimension_context, save_off_topic_reply, save_reply};
-use stream::{Guard, attempt, attempt_exploration_buffered};
+use stream::{Guard, attempt};
 
 const CLASSROOM_UNAVAILABLE: &str = "classroom_ai_unavailable";
 
@@ -273,7 +273,6 @@ struct RequestInputs<'a> {
     repair_mode: &'a repair::Mode,
     vague_note: Option<&'a str>,
     local: bool,
-    exploration_structured: bool,
     risky: bool,
 }
 
@@ -419,63 +418,8 @@ fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiReques
             req.system
                 .push_str(&crate::exploration_store::prompt(context, &conv.language));
         }
-        if context.registry.strategy.is_some() {
-            if crate::exploration_strategy::bounds_history(&context.prompt_version) {
-                crate::exploration_strategy::bound_messages(&mut req.messages);
-            }
-            if !inputs.exploration_structured && !structured {
-                crate::exploration_strategy::append_protocol_note(&mut req, inputs.note_tag);
-            }
-        }
     }
     req
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "記錄單次本地實驗 AI 呼叫的各項量測指標"
-)]
-fn record_local_measurements(
-    measurements: &mut Vec<serde_json::Value>,
-    exploration: Option<&crate::exploration_store::Context>,
-    req: &AiRequest,
-    retry: i32,
-    elapsed_ms: f64,
-    trace: &AiSnapshot,
-    ok: bool,
-    exploration_structured: bool,
-    structured: bool,
-) {
-    measurements.push(crate::exploration_debug::measurement(
-        "chat_reply",
-        retry,
-        elapsed_ms,
-        trace,
-        ok,
-    ));
-    if exploration.is_some_and(|c| c.registry.strategy.is_some())
-        && let Some(m) = measurements.last_mut()
-    {
-        m["prompt_window"] = json!({
-            "messages": req.messages.len(),
-            "message_characters": req.messages.iter().map(|m| m.content.chars().count()).sum::<usize>(),
-            "system_characters": req.system.chars().count(),
-            "semantic_analysis": "shared_chat_call"
-        });
-        m["structured_output"] = json!(exploration_structured);
-        m["streamed_structured"] = json!(structured);
-        if exploration_structured {
-            m["structured_schema_version"] = json!(crate::exploration_structured::VERSION);
-            m["response_delivery"] = json!("buffered_after_shape_validation");
-            m["schema_characters"] = json!(
-                crate::exploration_structured::schema()
-                    .to_string()
-                    .chars()
-                    .count()
-            );
-            m["prompt_window"]["scope"] = json!("context_before_structured_transport_wrapper");
-        }
-    }
 }
 
 async fn generate(
@@ -494,10 +438,6 @@ async fn generate(
     let repair_mode = repair::mode(&state.pool, conv.id, exploration.as_ref())
         .await
         .map_err(|_| event("error", json!({"code":"internal"})))?;
-    let exploration_structured = exploration
-        .as_ref()
-        .and_then(|c| c.registry.strategy.as_ref())
-        .is_some_and(|s| s.policy.structured_output);
     if local && !state.config.exploration_dynamic_available() {
         return Err(event("error", json!({"code":"local_experiment_disabled"})));
     }
@@ -558,10 +498,10 @@ async fn generate(
         }
     };
     // 維度對話且供應商能用 JSON schema 強制格式時，回覆是一個 JSON 物件。其餘情況沿用分隔標記格式。
-    // 動態維度對話也一樣：回覆是 `reply` 排第一的 JSON 物件，邊收邊顯示（策略模式另有自己的緩衝結構化輸出，不在此列）。
+    // 動態維度對話也一樣：回覆是 `reply` 排第一的 JSON 物件，邊收邊顯示。
     let mut structured = route.ai.supports_structured_chat()
         && if exploration.is_some() {
-            local && !exploration_structured
+            local
         } else {
             conv.dimension_rules
         };
@@ -589,7 +529,6 @@ async fn generate(
         repair_mode: &repair_mode,
         vague_note: vague_note.as_deref(),
         local,
-        exploration_structured,
         risky,
     };
     // 供應商拒絕 schema 時要能退回分隔標記格式，所以請求依格式各組一次
@@ -610,28 +549,24 @@ async fn generate(
             "chat_reply",
             diagnostics::traced_usage(
                 async {
-                    if exploration_structured {
-                        attempt_exploration_buffered(route.ai.as_ref(), state, reply, &req).await
-                    } else {
-                        let use_guard = exploration.is_none() || structured;
-                        let schema = structured.then(|| {
-                            if local {
-                                repair_mode.reply_schema(exploration.as_ref())
-                            } else {
-                                crate::chat::dimension_dialogue::reply_schema()
-                            }
-                        });
-                        attempt(
-                            route.ai.as_ref(),
-                            state,
-                            reply,
-                            &req,
-                            use_guard.then_some(guard),
-                            use_guard && conv.dimension_rules && !local,
-                            schema,
-                        )
-                        .await
-                    }
+                    let use_guard = exploration.is_none() || structured;
+                    let schema = structured.then(|| {
+                        if local {
+                            repair_mode.reply_schema(exploration.as_ref())
+                        } else {
+                            crate::chat::dimension_dialogue::reply_schema()
+                        }
+                    });
+                    attempt(
+                        route.ai.as_ref(),
+                        state,
+                        reply,
+                        &req,
+                        use_guard.then_some(guard),
+                        use_guard && conv.dimension_rules && !local,
+                        schema,
+                    )
+                    .await
                 },
                 local,
             ),
@@ -646,17 +581,13 @@ async fn generate(
             &trace,
         );
         if local {
-            record_local_measurements(
-                &mut measurements,
-                exploration.as_ref(),
-                &req,
+            measurements.push(crate::exploration_debug::measurement(
+                "chat_reply",
                 retry,
-                started.elapsed().as_secs_f64() * 1000.,
+                started.elapsed().as_secs_f64() * 1000.0,
                 &trace,
                 result.is_ok(),
-                exploration_structured,
-                structured,
-            );
+            ));
         }
         match result {
             Ok(r) => {
