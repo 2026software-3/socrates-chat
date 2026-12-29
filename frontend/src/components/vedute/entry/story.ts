@@ -71,7 +71,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   let screen: Screen = { width: 1, height: 1, visible: 1, mode: 'desk', formTop: 0 }
   let place: Framing = framing(screen)
   let pace = 16, slow = 0
-  let titleEnd = 0, talkTop = 0, time = 0, gaze = 0, shownPlace: Place | null = null
+  let titleEnd = 0, talkTop = 0, tallest = 0, time = 0, gaze = 0, shownPlace: Place | null = null
 
   const sideBySide = () => screen.mode === 'desk' || screen.mode === 'low'
   const phone = () => screen.mode === 'phone'
@@ -228,6 +228,10 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
 
   let timeline: gsap.core.Timeline, trigger: ScrollTrigger
 
+  /** 對話最高的一句；換語言或字型載好時會變 */
+  const lines = [...root.querySelectorAll<HTMLElement>('.entry-say')]
+  const tallestLine = () => Math.max(...lines.map((line) => line.offsetHeight))
+
   function build() {
     const { width: W, height: H } = screen, small = phone(), side = sideBySide()
     const views = stops(small), { near, far, full, end, map } = place
@@ -238,8 +242,15 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
       const { y } = veduta.project(worldX(step.x), place.tall * 0.36, worldZ(step.y))
       place.dot = Math.min(place.dot, (y - (side ? (screen.mode === 'low' ? 56 : 72) : titleEnd + 16)) / 7.4)
     }
-    if (!side) { // 對話貼著圓的上緣
-      const top = Math.max(far.y - far.r * 1.07 - (small ? 14 : 26), small ? 186 : 260)
+    if (!side) { // 對話貼著圓的上緣，最高的一句也不頂到頁首
+      const gap = small ? 14 : 26, bar = small ? 84 : 100
+      tallest = tallestLine()
+      const top = Math.max(far.y - far.r * 1.07 - gap, small ? 186 : 260, bar + tallest)
+      for (const circle of [near, far]) { // 放不下時圓從上面縮小，下緣留在原處
+        const bottom = circle.y + circle.r
+        circle.r = Math.min(circle.r, (bottom - top - gap) / 2.07)
+        circle.y = bottom - circle.r
+      }
       talkTop = top - 56
       root.style.setProperty('--entry-talk', `${top}px`)
     }
@@ -264,7 +275,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
       tl.to(shot, vars, at)
     }
     const hero = find('hero'), cue = find('cue'), whole = find('full'), banner = whole.querySelector('h2')!
-    const [say1, ask1, say2, ask2, say3, ask3, say4] = [...root.querySelectorAll('.entry-say')] as [Element, Element, Element, Element, Element, Element, Element]
+    const [say1, ask1, say2, ask2, say3, ask3, say4] = lines as Element[] as [Element, Element, Element, Element, Element, Element, Element]
 
     gsap.set([hero, cue], { opacity: 1 })
     tl.to(hero, { opacity: 0, ...(side ? { x: -30 } : { y: -18 }), duration: 2.6, ease: 'power1.in' }, 0.5).to(v, { roam: 0, duration: 2 }, 0.3)
@@ -613,6 +624,10 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     formHeight = height
   })
   if (login.firstElementChild) grown.observe(login.firstElementChild)
+  const reworded = new ResizeObserver(() => {
+    if (tallestLine() !== tallest && !sideBySide() && !(phase === 'story' && quick) && !printed) rebuild(true)
+  })
+  for (const line of lines) reworded.observe(line)
 
   return {
     toggle: () => (phase === 'story' ? enter() : back()),
@@ -622,6 +637,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
       life.abort()
       stopGlide()
       grown.disconnect()
+      reworded.disconnect()
       window.clearTimeout(lost)
       window.clearTimeout(release)
       gsap.ticker.remove(tick)

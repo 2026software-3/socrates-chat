@@ -83,6 +83,23 @@ test.describe('入口的動態版', () => {
     await expect(account(page)).toBeFocused({ timeout: 30_000 })
   })
 
+  test('直放時對話不會頂到頁首，換語言後也一樣', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === 'desktop', '左右並排的版面，對話在畫面中間')
+    const sizes = testInfo.project.name === 'mobile' ? [[320, 568], [540, 720]] as const : [[1032, 1376], [1000, 1000]] as const
+    const room = () => page.evaluate(() => {
+      const lines = [...document.querySelectorAll('.entry-say')].map((line) => line.getBoundingClientRect().top)
+      return Math.min(...lines) - document.querySelector('.entry-top')!.getBoundingClientRect().bottom
+    })
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height })
+      for (const language of ['en', 'es', 'zh-TW']) {
+        await page.locator('.entry-lang select').selectOption(language)
+        await expect(page.locator('html')).toHaveAttribute('lang', language)
+        await expect.poll(room, { message: `${width}×${height} ${language}` }).toBeGreaterThanOrEqual(0)
+      }
+    }
+  })
+
   test('裝置掉格、最後一段一格就捲到底時，焦點仍停在登入表單', async ({ page }) => {
     const down = page.getByRole('button', { name: '往下看下一段' })
     for (let i = 0; i < 8; i++) await down.click()
