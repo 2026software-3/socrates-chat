@@ -4,10 +4,33 @@ import { createCompanion, type Companion } from './model'
 import { defaultOutfit, isPart, partIds, slots, type Slot } from './parts-index'
 import { pigments, type Pigment } from './pigments'
 
+/** Shoes with shafts that reach under a hem and swallow trouser legs. */
+const tallShoes: (string | null)[] = ['boots', 'santa_boots']
+/** Clothes that end in trouser legs instead of a hem. */
+const trousers: (string | null)[] = ['top_06', 'painter_smock', 'santa_suit']
 const everyId = (slot: Slot) => [...partIds[slot], null]
 const meshes = (root: Object3D) => root.getObjectsByProperty('isMesh', true) as Mesh<BufferGeometry>[]
-const withTrousers = ['top_06', 'painter_smock']
 const bounds = (root: Object3D) => new Box3().setFromObject(root, true)
+
+/** Lowest and highest point in each of 16 directions around the head. A triangle counts in every direction it reaches. */
+function around(root: Object3D) {
+  const directions = Array.from({ length: 16 }, () => ({ min: Infinity, max: -Infinity }))
+  root.updateWorldMatrix(true, true)
+  for (const { geometry, matrixWorld } of meshes(root)) {
+    const vertices = geometry.getAttribute('position')
+    const corners = geometry.index?.array ?? Array.from({ length: vertices.count }, (_, i) => i)
+    for (let i = 0; i < corners.length; i += 3) {
+      const triangle = [0, 1, 2].map((k) => new Vector3().fromBufferAttribute(vertices, corners[i + k]!).applyMatrix4(matrixWorld))
+      const heights = triangle.map(({ y }) => y)
+      for (const { x, z } of triangle) {
+        const direction = directions[Math.floor((Math.atan2(x, z) / (2 * Math.PI) + 1) * 16) % 16]!
+        direction.min = Math.min(direction.min, ...heights)
+        direction.max = Math.max(direction.max, ...heights)
+      }
+    }
+  }
+  return directions
+}
 
 let companion: Companion
 beforeEach(() => { companion = createCompanion({ light: new Vector3(), color: () => 'white' }) })
@@ -22,10 +45,10 @@ it('starts in the robe and sandals with the other slots empty', () => {
 
 it('offers every part under a stable identifier', () => {
   expect(partIds).toEqual({
-    clothes: ['robe_classic', 'robe_trim', 'top_06', 'lunar_gown', 'painter_smock'],
-    shoes: ['sandals', 'sneakers', 'boots', 'embroidered_shoes'],
+    clothes: ['robe_classic', 'robe_trim', 'top_06', 'lunar_gown', 'painter_smock', 'santa_suit'],
+    shoes: ['sandals', 'sneakers', 'boots', 'embroidered_shoes', 'santa_boots'],
     accessory: ['round', 'sunglasses', 'hoop', 'ear_brush'],
-    hat: ['olive_wreath', 'mortarboard', 'straw_hat', 'fortune_hat', 'beret'],
+    hat: ['olive_wreath', 'mortarboard', 'straw_hat', 'fortune_hat', 'beret', 'santa_hat'],
   })
 })
 
@@ -86,13 +109,13 @@ it('keeps every clothes and shoes pair grounded and clear of each other', () => 
       const feet = bounds(companion.slots.shoes)
       expect(feet.min.y).toBeCloseTo(0.2, 2)
       // Boots reach under the hem; the next test keeps their shafts inside the cloth.
-      if (!withTrousers.includes(clothes!) && shoes !== 'boots') expect(bounds(companion.slots.clothes).min.y).toBeGreaterThan(feet.max.y)
+      if (!trousers.includes(clothes) && !tallShoes.includes(shoes)) expect(bounds(companion.slots.clothes).min.y).toBeGreaterThan(feet.max.y)
     }
   }
 })
 
-it('hides the boot shafts inside long clothes and tucks trousers into them', () => {
-  companion.equip('shoes', 'boots')
+it.each(tallShoes)('hides the shafts of %s inside long clothes and tucks trousers into them', (shoes) => {
+  companion.equip('shoes', shoes)
   const intersects = (slot: Slot, y: number) => reach(companion.slots[slot], y)
   for (const clothes of ['robe_classic', 'robe_trim', 'lunar_gown', null]) {
     companion.equip('clothes', clothes)
@@ -101,7 +124,7 @@ it('hides the boot shafts inside long clothes and tucks trousers into them', () 
     expect(top).toBeGreaterThan(hem)
     for (let y = hem + 0.08; y < top; y += 0.04) expect(intersects('shoes', y)).toBeLessThan(intersects('clothes', y))
   }
-  for (const clothes of withTrousers) {
+  for (const clothes of trousers) {
     companion.equip('clothes', clothes)
     const cuff = bounds(companion.slots.clothes).min.y
     const top = bounds(companion.slots.shoes).max.y
@@ -109,14 +132,25 @@ it('hides the boot shafts inside long clothes and tucks trousers into them', () 
   }
 })
 
+it('lets the tip of the Santa hat hang to one side, clear of the hair', () => {
+  companion.equip('hat', 'santa_hat')
+  const { min, max } = bounds(companion.slots.hat)
+  expect(max.x + min.x).toBeGreaterThan(0.2)
+  // The camera cuts the picture off above this height.
+  expect(max.y).toBeLessThan(5.25)
+})
+
 it('keeps every hat above the glasses and the brush behind the ear', () => {
+  const worn = (slot: Slot, id: string) => {
+    companion.equip(slot, id)
+    return around(companion.slots[slot])
+  }
+  const hats = partIds.hat.map((id) => [id, worn('hat', id)] as const)
   for (const accessory of ['round', 'sunglasses', 'ear_brush']) {
-    companion.equip('accessory', accessory)
-    const top = bounds(companion.slots.accessory).max.y
-    for (const hat of partIds.hat) {
-      companion.equip('hat', hat)
-      expect(bounds(companion.slots.hat).min.y).toBeGreaterThan(top)
-    }
+    worn('accessory', accessory).forEach(({ max }, direction) => {
+      // A hat may hang lower where nothing is worn, such as the tip of the Santa hat.
+      for (const [id, hat] of hats) expect(hat[direction]!.min, `${id} over ${accessory}`).toBeGreaterThan(max)
+    })
   }
 })
 

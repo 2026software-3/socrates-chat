@@ -5,7 +5,7 @@ import {
 import { arm } from './figure'
 import { paintSplash } from './paint-splash'
 import type { PigmentName } from './pigments'
-import { blossom, cord, group, mesh, oval, ring, sides, turned, type Triple } from './shapes'
+import { blossom, cord, furBand, furStrip, group, mesh, oval, ring, sides, turned, type Triple } from './shapes'
 
 type Point = [number, number]
 const flat: Triple = [Math.PI / 2, 0, 0]
@@ -266,5 +266,34 @@ export function painterSmock(part: Group) {
     mesh(sleeve, new CylinderGeometry(0.178, 0.178, 0.09, 24), 'lapel', { position: [0, -0.635, 0] })
     paintSplash(sleeve, (x, y) => [Math.sin(x / 0.276) * 0.276, y, Math.cos(x / 0.276) * 0.276],
       s > 0 ? { paint: 'paintBlue', x: 0.02, y: -0.3, size: 0.1, seed: 25 } : { paint: 'paintGreen', x: -0.25, y: -0.48, size: 0.06, seed: 23 })
+  }
+}
+
+/** A belted red jacket with fur edges and matching trousers. */
+export function santaSuit(part: Group) {
+  const depth = 0.68
+  fabric(part, 'cinnabar', [
+    [0, 1.2], [0.5, 1.2], [0.63, 1.23], [0.62, 1.4], [0.57, 1.66], [0.57, 1.98], [0.55, 2.32], [0.51, 2.46], [0.37, 2.56], [0.21, 2.59], [0, 2.59],
+  ], depth)
+  furBand(part, 0.6, 0.085, { position: [0, 1.24, 0], scale: [1, 1, depth + 0.02] })
+  furStrip(part, 0.055, [[0, 1.26, 0.43], [0, 1.45, 0.415], [0, 1.66, 0.365], [0, 1.98, 0.388], [0, 2.3, 0.375], [0, 2.46, 0.345]])
+  furBand(part, 0.3, 0.095, { position: [0, 2.53, 0], scale: [1, 1, 0.85] })
+
+  turned(part, 'black', [[0.58, 1.55], [0.615, 1.56], [0.6, 1.73], [0.565, 1.74]], { scale: [1, 1, depth + 0.04] })
+  const buckle = group(part, { position: [0, 1.645, 0.455] })
+  cord(buckle, 'gold', 0.026, [
+    [-0.13, -0.08, 0], [-0.13, 0.08, 0], [-0.11, 0.1, 0], [0.11, 0.1, 0],
+    [0.13, 0.08, 0], [0.13, -0.08, 0], [0.11, -0.1, 0], [-0.11, -0.1, 0],
+  ], true)
+  cord(buckle, 'gold', 0.016, [[-0.12, 0, 0.005], [0.03, 0, 0.018]])
+
+  trouserLegs(part, 'cinnabar')
+  for (const s of sides) {
+    const sleeve = arm(part, s)
+    // The sleeve ends inside its cuff.
+    mesh(sleeve, new SphereGeometry(1, 28, 18, 0, Math.PI * 2, 0, Math.acos(-0.32 / 0.49)), 'cinnabar', {
+      position: [0, -0.32, 0], scale: [0.215, 0.49, 0.24],
+    })
+    furBand(sleeve, 0.14, 0.062, { position: [0, -0.62, 0] })
   }
 }
