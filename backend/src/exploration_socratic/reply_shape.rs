@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.9.0";
+const DIALOGUE_VERSION: &str = "G6.9.1";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -274,7 +274,7 @@ mod tests {
             "how that person could tell whether it is so",
             "put the two steps side by side",
             "do not apologize for it, say that they are right or swap its details",
-            "If they cannot say or find it too abstract, tell a simpler story",
+            "If they only repeat it, leave it standing",
             "For a ground question take up their claim in their own words",
         ]);
     }
@@ -414,6 +414,16 @@ mod tests {
         ]);
         assert!(!visible(&prompt("en")).contains("their own experience"));
         assert_rules(&["ask for its reason in plain words"]);
+    }
+
+    /// 2026-12-29 試 G6.9.0：學生順著討論說出的想法，也一直被問「你怎麼知道」。
+    #[test]
+    fn a_plain_thought_is_not_asked_for_its_ground() {
+        assert_rules(&[
+            "Ask for the reason of one claim once",
+            "Ask for no ground when the claim is plainly possible",
+            "Take it as said, and tell a story in which it makes a difference",
+        ]);
     }
 
     /// 需求方 2026-12-29 試 G6.8.2：情境寫明在做夢，再問能不能確定不是做夢。
