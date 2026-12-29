@@ -1,10 +1,16 @@
 import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ExplorationChart } from './exploration-chart'
 import { renderApp, makeMe, mockMe } from '@/test/render'
 import type { ExplorationView } from '@/lib/types'
 
 const make = (n: number): ExplorationView => ({ schema_version: 'addc-exploration-v0.2', parameter_version: 'initial', experimental: true, status: 'partial', termination_reason: null, remaining_questions: [], axes: Array.from({ length: n }, (_, i) => ({ branch_id: `b${i}`, label: `核心論點${i}`, score: i === 0 ? 0 : 25, debt: 10, stance_summary: `完整主張${i}`, evidence_refs: [], status: 'active' as const })) })
+
+const openInfo = async (name = '說明') => {
+  await userEvent.setup().click(await screen.findByRole('button', { name }))
+  return screen.findByRole('tooltip')
+}
 
 describe('ExplorationChart', () => {
   it.each([0, 1, 2, 3, 5, 9])('renders %i actual axes without inventing dimensions', async (n) => {
@@ -17,7 +23,6 @@ describe('ExplorationChart', () => {
     }
     else expect(screen.queryByTestId('exploration-radar')).not.toBeInTheDocument()
     if (n) expect(screen.getByText('完整主張0')).toBeInTheDocument()
-    expect(screen.getByText(/不是完成率/)).toBeInTheDocument()
   })
 })
 
@@ -43,7 +48,7 @@ it('marks a line the student has since replaced as revised and keeps it on the m
   expect(screen.getAllByTestId('exploration-axis')).toHaveLength(3)
   const marks = screen.getAllByTestId('exploration-superseded')
   expect(marks).toHaveLength(1)
-  expect(marks[0]).toHaveTextContent('已修正')
+  expect(marks[0]!.textContent).toBe('已修正')
   expect(screen.getAllByTestId('exploration-axis')[0]).toContainElement(marks[0]!)
 })
 
@@ -61,7 +66,8 @@ it('shows uncapped axis evidence above 100 without a percentage denominator or c
   expect(await screen.findByText('核心論點0: 185')).toBeInTheDocument()
   expect(screen.getAllByTestId('exploration-axis')).toHaveLength(1)
   expect(screen.queryByText(/185 \/ 100/)).not.toBeInTheDocument()
-  expect(screen.getByText('圖表畫到 185 分，這不是分數上限。')).toBeInTheDocument()
+  expect(screen.queryByText(/分數上限/)).not.toBeInTheDocument()
+  expect(await openInfo()).toHaveTextContent('圖表畫到 185 分，這不是分數上限。')
 })
 
 it('shows a student no internal numbers or notes meant for developers', async () => {
@@ -109,8 +115,40 @@ it.each([
   expect(axis.textContent).toBe(`${label}: 0 / 100${claim}`)
 })
 
-it('says in plain words when the analysis is unfinished or found no main point', async () => {
-  renderApp(<ExplorationChart view={make(0)} />)
-  expect(await screen.findByText('有些內容還沒分析完。')).toBeInTheDocument()
-  expect(screen.getByText('這場對話還整理不出主要論點。')).toBeInTheDocument()
+it('keeps every explanation behind the info icon and the empty state on the page', async () => {
+  renderApp(<ExplorationChart view={{ ...make(0), axis_cap: null }} />)
+  expect(await screen.findByText('這場對話還整理不出主要論點。')).toBeInTheDocument()
+  expect(screen.queryByText(/不是完成率|沒有涵蓋/)).not.toBeInTheDocument()
+  const info = await openInfo()
+  expect(info).toHaveTextContent('分數表示這場對話已累積的探索成果，不是完成率、立場或人格評分。')
+  expect(info).toHaveTextContent('這份成果可能沒有涵蓋整場對話。')
+  expect(info).not.toHaveTextContent(/圖表|已修正/)
+})
+
+it('explains only what applies to this result', async () => {
+  renderApp(<ExplorationChart view={{ ...make(1), status: 'complete' }} />)
+  const info = await openInfo()
+  expect(info.textContent).toBe('分數表示這場對話已累積的探索成果，不是完成率、立場或人格評分。')
+})
+
+it.each([
+  ['zh-TW', '說明', '標示「已修正」的論點，是你後來改採其他立場，保留作紀錄。'],
+  ['en', 'Info', 'Points marked "Revised" are ones you later replaced with another position; they are kept as a record.'],
+  ['es', 'Información', 'Los argumentos marcados como «Revisado» son los que después cambiaste por otra postura; se conservan como registro.'],
+] as const)('explains the revised mark to the student only when it appears (%s)', async (lang, name, text) => {
+  mockMe(makeMe({ student: true }, { language: lang }))
+  const view = make(2)
+  view.axes[1]!.status = 'superseded'
+  renderApp(<ExplorationChart view={view} />)
+  await screen.findByRole('button', { name })
+  expect(screen.queryByText(text)).not.toBeInTheDocument()
+  expect(await openInfo(name)).toHaveTextContent(text)
+})
+
+it('keeps the short label on the radar when the list shows the full claim', async () => {
+  const view = make(3)
+  Object.assign(view.axes[0]!, { label: '說謊有時對', stance_summary: '我認為說謊有時對。' })
+  renderApp(<ExplorationChart view={view} />)
+  expect((await screen.findAllByTestId('exploration-axis'))[0]).toHaveTextContent('我認為說謊有時對: 0 / 100')
+  expect(screen.getByTestId('exploration-radar').querySelector('text')).toHaveTextContent(/^說謊有時對$/)
 })
