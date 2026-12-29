@@ -1,4 +1,4 @@
-//! R3.16. Deterministic normalisation of one metadata batch, run before validation.
+//! R3.17. Deterministic normalisation of one metadata batch, run before validation.
 //!
 //! Only facts Rust can check are used: the student's exact text, the delivered reply and
 //! the ledger before this turn. Nothing here decides what the student meant. When more than
@@ -7,7 +7,7 @@
 //! `jobs.original_batch`; `debug.normalization` lists which rule touched which field.
 use super::patch::{fold_spans, folded};
 use crate::{
-    argument_registry::{Registry, key},
+    argument_registry::{Debt, Registry, bounded, key},
     dialogue_scoring::Progress,
     exploration_events::{EventType, SCHEMA_VERSION},
     exploration_references::LocalReferences,
@@ -16,7 +16,7 @@ use crate::{
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.16";
+pub(crate) const LEDGER_VERSION: &str = "R3.17";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
 const NEGATIONS: &str = "不沒没別别未無无非";
@@ -51,7 +51,8 @@ pub(crate) fn normalize(raw: &Value, c: &Context) -> Normalized {
     let merged = one_event_per_quote(&mut out);
     lines_repeating_an_event(&mut out);
     invalidated_events(&mut out, &ledger);
-    question_on_closed_debt(&mut out);
+    question_complained_about(&mut out, &ledger, &c.student_text);
+    question_on_closed_debt(&mut out, &ledger);
     source_events(&mut out, &ledger);
     let merged = restated_answer(&mut out, &ledger) || merged;
     if merged || out.value.get("progress_class").is_none() {
@@ -577,33 +578,81 @@ pub(super) fn is_bare_answer(proposition: &str) -> bool {
     ANSWERS.contains(&answer)
 }
 
-/// The next question cannot wait on a debt that this same turn closes. If one debt was opened
-/// for exactly this question, that is the one. With no other new debt on the line it is an
-/// ordinary follow-up. Anything else is left to validation.
-fn question_on_closed_debt(out: &mut Normalized) {
+/// The student complains about the question instead of answering it, for example because they
+/// answered it before. The reply moves on, so the ledger must not keep waiting: an open debt
+/// makes later replies ask the same thing and holds the closing back.
+fn question_complained_about(out: &mut Normalized, ledger: &Registry, student: &str) {
+    if !ledger.parameters.guidance
+        || out.value["student_added"] != "complaint"
+        || out.value["engagement"] == "refusal"
+        || !bounded(student)
+    {
+        return;
+    }
+    let Some(debt) = pending_debt(ledger) else {
+        return;
+    };
+    if list(&out.value, "debt_operations")
+        .iter()
+        .any(|op| op["debt"] == debt.id.as_str())
+    {
+        return;
+    }
+    let withdraw = json!({"op":"WITHDRAW","debt":debt.id,"evidence":student});
+    if let Some(ops) = out.value["debt_operations"].as_array_mut() {
+        ops.push(withdraw);
+        let path = format!("/debt_operations/{}", ops.len() - 1);
+        out.note("complaint_withdraws_question", path);
+    }
+}
+
+fn pending_debt(ledger: &Registry) -> Option<&Debt> {
+    let id = ledger.pending_question.as_ref()?.debt.as_ref()?;
+    ledger
+        .debts
+        .iter()
+        .find(|d| d.id == *id && d.status == "open")
+}
+
+/// The debt that `settle_answered` closes on its own when this batch is applied.
+fn settled_by_the_answer<'a>(b: &Value, ledger: &'a Registry) -> Option<&'a Debt> {
+    pending_debt(ledger).filter(|debt| {
+        ledger.parameters.settle_answered
+            && b["engagement"] == "answer"
+            && list(b, "events")
+                .iter()
+                .any(|e| e["branch"] == debt.branch.as_str())
+    })
+}
+
+/// The next question cannot wait on a debt that this same turn closes, or the whole answer would
+/// be thrown away with it. If one debt was opened for exactly this question, that is the one.
+/// Otherwise it is an ordinary follow-up.
+fn question_on_closed_debt(out: &mut Normalized, ledger: &Registry) {
     let q = &out.value["next_question"];
     let ops = list(&out.value, "debt_operations");
+    let settled = settled_by_the_answer(&out.value, ledger);
     let closed = q["debt"].is_string()
-        && ops
-            .iter()
-            .any(|op| op["op"] != "OPEN" && op["debt"] == q["debt"]);
+        && (settled.is_some_and(|debt| q["debt"] == debt.id.as_str())
+            || ops
+                .iter()
+                .any(|op| op["op"] != "OPEN" && op["debt"] == q["debt"]));
     if !closed {
         return;
     }
     let text = |v: &Value| v.as_str().map(core);
-    let opened: Vec<_> = ops
+    let same: Vec<_> = ops
         .iter()
         .enumerate()
-        .filter(|(_, op)| op["op"] == "OPEN" && op["branch"] == q["branch"])
+        .filter(|(_, op)| {
+            op["op"] == "OPEN"
+                && op["branch"] == q["branch"]
+                && text(&op["question"]) == text(&q["text"])
+        })
         .collect();
-    let same: Vec<_> = opened
-        .iter()
-        .filter(|(_, op)| text(&op["question"]) == text(&q["text"]))
-        .collect();
-    let (rule, debt) = match (same.as_slice(), opened.as_slice()) {
-        ([(i, _)], _) => ("question_debt_rebound", json!(format!("debt:{i}"))),
-        ([], []) => ("question_debt_closed", Value::Null),
-        _ => return,
+    let (rule, debt) = match same.as_slice() {
+        [(i, _)] => ("question_debt_rebound", json!(format!("debt:{i}"))),
+        _ => ("question_debt_closed", Value::Null),
     };
     out.value["next_question"]["debt"] = debt;
     out.note(rule, "/next_question/debt".into());
@@ -1147,14 +1196,65 @@ mod tests {
             r.pending_question.unwrap().debt,
             Some(r.debts[1].id.clone())
         );
-        // Another question was opened: which debt is meant is not known here.
+        // Another question was opened: only the link is dropped, never the answer.
         b["debt_operations"][1]["question"] = json!("朋友呢？");
-        assert!(normalize(&b, &c).changes.is_empty());
+        let n = normalize(&b, &c);
+        assert_eq!(rules(&n), ["question_debt_closed"]);
+        assert!(validate(&c, &n.value, "規則錯了呢？").is_ok());
         // Nothing was opened: an ordinary follow-up.
         b["debt_operations"].as_array_mut().unwrap().pop();
         let n = normalize(&b, &c);
         assert_eq!(rules(&n), ["question_debt_closed"]);
         assert!(n.value["next_question"]["debt"].is_null());
+    }
+
+    /// Seen on 2026-12-29: the answer 「算」 was thrown away because the next question was still
+    /// linked to the debt that the answer itself settled.
+    #[test]
+    fn an_answer_is_kept_when_the_next_question_names_the_debt_it_settles() {
+        let mut c = asked_about_a_premise("看規則");
+        c.registry.parameters.settle_answered = true;
+        let mut b = reason("看規則");
+        b["next_question"] = json!({"text":"規則錯了呢？","branch":"B1","debt":"D1",
+            "opens_topic":false,"pending_label":null});
+        assert_eq!(
+            validate(&c, &b, "規則錯了呢？").err(),
+            Some("unknown_target_debt")
+        );
+        let n = normalize(&b, &c);
+        assert_eq!(rules(&n), ["question_debt_closed"]);
+        let r = validate(&c, &n.value, "規則錯了呢？").unwrap();
+        assert_eq!(r.debts[0].status, "resolved");
+        assert_eq!(r.pending_question.unwrap().debt, None);
+        // Nothing was answered: the question may go on waiting for the same debt.
+        b["events"] = json!([]);
+        b["progress_class"] = json!("NO_PROGRESS");
+        let n = normalize(&b, &c);
+        assert_eq!(n.value["next_question"]["debt"], "D1");
+    }
+
+    #[test]
+    fn a_complaint_about_the_question_stops_the_ledger_waiting_for_it() {
+        let mut c = asked_about_a_premise("前面問過了");
+        let mut b = reason("前面問過了");
+        b["events"] = json!([]);
+        b["progress_class"] = json!("NO_PROGRESS");
+        b["engagement"] = json!("continue");
+        b["student_added"] = json!("complaint");
+        assert!(normalize(&b, &c).changes.is_empty(), "only with guidance");
+        c.registry.parameters.guidance = true;
+        let n = normalize(&b, &c);
+        assert_eq!(rules(&n), ["complaint_withdraws_question"]);
+        let r = validate(&c, &n.value, "換個角度。").unwrap();
+        assert_eq!(r.debts[0].status, "withdrawn");
+        for (field, value) in [
+            ("student_added", "did_not_understand"),
+            ("engagement", "refusal"),
+        ] {
+            let mut other = b.clone();
+            other[field] = json!(value);
+            assert!(normalize(&other, &c).changes.is_empty(), "{value}");
+        }
     }
 
     #[test]

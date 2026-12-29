@@ -320,7 +320,7 @@ fn with_reminders(
     let managed = !matches!(inputs.repair_mode, repair::Mode::Original);
     let closing = closes_now(inputs.repair_mode, hints);
     let asked = (managed && !closing)
-        .then(|| crate::exploration_socratic::asked_before(ai_replies(inputs.history)))
+        .then(|| crate::exploration_socratic::asked_before(answered(inputs.history)))
         .flatten();
     let turn_state = if let Some(asked) = asked {
         format!("{turn_state}\n\n{asked}")
@@ -842,6 +842,15 @@ async fn persist_generated(
             Err(event("error", json!({"code": "internal"})))
         }
     }
+}
+
+/// 討論用的每則 AI 回覆，和學生緊接著的回答。
+fn answered(history: &[ChatTurn]) -> impl Iterator<Item = (&str, &str)> {
+    history
+        .windows(2)
+        .filter(|pair| pair[0].role == ChatRole::Assistant && pair[1].role != ChatRole::Assistant)
+        .map(|pair| (pair[0].content.as_str(), pair[1].content.as_str()))
+        .filter(|(reply, _)| !crate::care::is_care(reply))
 }
 
 /// 討論用的 AI 回覆；關心學生安危的那幾則不是題目，不拿來重問，也不算總結過。

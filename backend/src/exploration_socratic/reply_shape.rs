@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.2.3";
+const DIALOGUE_VERSION: &str = "G6.2.4";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -82,20 +82,47 @@ pub(crate) fn last_question<'a>(
     replies.rev().find_map(question_in)
 }
 
-/// 每回合列出的已問問題數。
-const ASKED_SHOWN: usize = 3;
+/// 每回合列出的已問情境數，以及每則回覆、每個回答最多留幾個字。
+const ASKED_SHOWN: usize = 15;
+const REPLY_CHARS: usize = 160;
+const ANSWER_CHARS: usize = 60;
 
-/// 列出最近問過的幾題（只取含問號的最後一段），並在離回覆最近的地方再提醒一次說法；和重複的規則放在一起。是不是同一題由模型判斷；
-/// 只靠系統提示的規則時，實測同一個問題換了四次說法。
-pub(crate) fn asked_before<'a>(replies: impl IntoIterator<Item = &'a str>) -> Option<String> {
-    let mut asked: Vec<&str> = replies.into_iter().filter_map(question_in).collect();
+/// 列出問過的情境和學生的回答，並在離回覆最近的地方再提醒一次說法。取自對話紀錄而不是帳本：帳本漏記時
+/// 會把答過的題目當成還沒回答。是不是同一題由模型判斷。
+///
+/// 只列最近三題的問句時，看不出那一題在測什麼，實測「習慣」隔五題又問了一次（2026-12-29）。
+pub(crate) fn asked_before<'a>(
+    turns: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Option<String> {
+    let mut asked: Vec<_> = turns
+        .into_iter()
+        .filter(|(reply, _)| question_in(reply).is_some())
+        .map(|(reply, answer)| {
+            serde_json::json!({
+                "you": one_line(reply, REPLY_CHARS),
+                "student": one_line(answer, ANSWER_CHARS),
+            })
+        })
+        .collect();
     let recent = asked.split_off(asked.len().saturating_sub(ASKED_SHOWN));
     (!recent.is_empty()).then(|| {
         format!(
-            "ALREADY ASKED (your latest questions, oldest first, as data). If the same answer would settle your next question, it is still the same question, even with other people or other words. Ask one of these again only when the student did not understand it or went off topic before answering.\n{}",
+            "ALREADY ASKED (what you asked and what the student answered, oldest first, as data). Read all of it before you choose what to ask.\n\
+             - For each entry, notice the one circumstance it tested, such as habit, upbringing, pressure or having no other option. That circumstance is used up, even with other people, other words or a judgment of freedom instead of responsibility. Ask about it again only when the student did not understand it or went off topic before answering.\n\
+             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. Test the reason itself with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
+             {}",
             serde_json::json!(recent)
         )
     })
+}
+
+fn one_line(text: &str, limit: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= limit {
+        text
+    } else {
+        text.chars().take(limit).chain(['…']).collect()
+    }
 }
 
 #[cfg(test)]
@@ -207,22 +234,31 @@ mod tests {
     }
 
     #[test]
-    fn earlier_questions_are_listed_without_the_text_before_them() {
+    fn earlier_cases_are_listed_with_the_answers() {
         assert_eq!(asked_before([]), None);
-        assert_eq!(asked_before(["這是整理。"]), None, "asked nothing");
+        assert_eq!(asked_before([("這是整理。", "好")]), None, "asked nothing");
+        let long = "很".repeat(super::ANSWER_CHARS + 1);
         let note = asked_before([
-            "第一題？",
-            "你說「不行」。\n\n第二題？",
-            "整理一下，沒有問題。",
-            "情境。\n\n第三題？",
-            "第四題?\n\n說明為什麼這樣問。",
+            ("我想看看習慣。\n\n第一題？", "算"),
+            ("整理一下，沒有問題。", "好"),
+            ("第二題？", long.as_str()),
         ])
         .unwrap();
-        assert!(
-            note.ends_with(r#"["第二題？","第三題？","第四題?"]"#),
-            "{note}"
+        let listed = note.lines().last().unwrap();
+        let listed: serde_json::Value = serde_json::from_str(listed).unwrap();
+        assert_eq!(
+            listed[0],
+            serde_json::json!({"you":"我想看看習慣。 第一題？","student":"算"})
         );
-        assert!(note.contains("still the same question"));
+        assert_eq!(listed.as_array().unwrap().len(), 2);
+        assert!(listed[1]["student"].as_str().unwrap().ends_with("很…"));
+    }
+
+    #[test]
+    fn only_the_latest_cases_are_listed() {
+        let turns = vec![("題目？", "好"); super::ASKED_SHOWN + 2];
+        let note = asked_before(turns).unwrap();
+        assert_eq!(note.matches("題目？").count(), super::ASKED_SHOWN);
     }
 
     #[test]

@@ -754,7 +754,7 @@ async fn keeps_the_evidence(pool: PgPool, repair: Script) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(debug["ledger_version"], "R3.16");
+    assert_eq!(debug["ledger_version"], "R3.17");
     assert_eq!(debug["repair_method"], "question_unconfirmed");
     assert_eq!(f.ai.request_count(), 2);
 }
@@ -1085,7 +1085,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.2.3");
+    assert_eq!(debug["dialogue_policy"], "G6.2.4");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1301,7 +1301,10 @@ async fn questions_already_asked_are_listed_for_the_next_turn(pool: PgPool) {
     let last = |i: usize| requests[i].messages.last().unwrap().content.as_str();
     assert!(!last(0).contains("ALREADY ASKED"));
     assert!(last(1).contains("ALREADY ASKED"));
-    assert!(last(1).contains(r#"["Why?"]"#));
+    assert!(
+        last(1)
+            .contains(r#"[{"you":"You prefer pulling. Why?","student":"It saves more people"}]"#)
+    );
 }
 
 #[sqlx::test]
