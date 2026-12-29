@@ -1015,10 +1015,22 @@ mod tests {
             assert!(!parts.system.contains("nearest comparison"));
             assert!(parts.system.contains("Silently predict"));
             assert!(parts.system.contains("a blank line"));
-            assert!(parts.system.contains("First acknowledge the latest answer neutrally"));
+            assert!(
+                parts
+                    .system
+                    .contains("First acknowledge the latest answer neutrally")
+            );
             assert!(parts.system.contains("read your last three questions"));
-            assert!(parts.system.contains("Every 3 to 5 substantive student answers"));
-            assert!(parts.system.contains("connect the next question explicitly"));
+            assert!(
+                parts
+                    .system
+                    .contains("Every 3 to 5 substantive student answers")
+            );
+            assert!(
+                parts
+                    .system
+                    .contains("connect the next question explicitly")
+            );
             assert!(note.contains("SAFETY FIRST"));
             assert!(note.contains("a message that also answers your last question"));
             assert!(parts.system.contains("interpret short replies"));
