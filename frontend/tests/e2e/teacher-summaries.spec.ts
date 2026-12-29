@@ -116,3 +116,46 @@ test('administrator sees only masked contents on the student detail page', async
   await expect(page.getByText(/合成主張|合成理由|合成最終主張/u)).toHaveCount(0)
   await checkLayout(page)
 })
+
+for (const brand of ['Google Chrome', 'Microsoft Edge']) {
+  test(`teacher switches between translated and original summaries in ${brand}`, async ({ page, loginAs }) => {
+    await loginAs('teacher')
+    await open(page, 'summaries', 'en')
+    const main = page.getByRole('main')
+    const claim = main.getByText('合成最終主張', { exact: true })
+    await expect(claim).toBeVisible()
+    await page.evaluate(browser => {
+      Object.defineProperty(navigator, 'userAgentData', { value: { brands: [{ brand: browser }] } })
+      const translations = new Map([
+        ['合成最終主張', 'Fairness requires taking differences into account.'],
+        ['合成主張：先了解不同情境。', 'Consider each situation first.'],
+        ['合成理由：規則可能被不同方式理解。', 'People may interpret the same rule differently.'],
+      ])
+      Object.defineProperty(window, 'Translator', { value: {
+        availability: async () => 'available',
+        create: async () => ({ translate: async (text: string) => translations.get(text) ?? '' }),
+      } })
+    }, brand)
+    await main.getByRole('button', { name: 'Translate to English' }).click()
+    await expect(main.getByText('Consider each situation first.')).toBeVisible()
+    await expect(main.getByText('People may interpret the same rule differently.')).toBeVisible()
+    const translated = main.getByText('Fairness requires taking differences into account.')
+    const original = main.getByText('Original', { exact: true })
+    if (brand === 'Google Chrome') {
+      await expect(translated).toBeVisible()
+      await expect(original).toHaveCount(0)
+    } else {
+      await expect(original).toBeVisible()
+      await expect(main.getByText('合成最終主張')).toBeVisible()
+      await expect(translated).toHaveCount(0)
+    }
+    await checkLayout(page)
+    const card = main.getByRole('listitem').filter({ hasText: 'Consider each situation first.' })
+    await card.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await card.screenshot({ path: test.info().outputPath('summary-card.png') })
+    await main.getByRole('button', { name: 'Show original' }).click()
+    await expect(claim).toBeVisible()
+    await expect(original).toHaveCount(0)
+    await expect(main.getByText('合成主張：先了解不同情境。')).toBeVisible()
+  })
+}
