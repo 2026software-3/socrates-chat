@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import type { ArgumentNode, ArgumentTree } from '@/features/chat/argument-tree'
 import { ArgumentTreeExplorer } from '@/features/chat/argument-tree-explorer'
@@ -35,7 +36,7 @@ const shifted = treeOf(
   ]),
 )
 const show = (tree: ArgumentTree, labelLang: 'zh-TW' | 'en' = 'zh-TW') => {
-  const view = render(<I18nProvider initial="zh-TW"><ArgumentTreeExplorer tree={tree} labelLang={labelLang} /></I18nProvider>)
+  const view = render(<I18nProvider initial="zh-TW"><MemoryRouter><ArgumentTreeExplorer tree={tree} labelLang={labelLang} /></MemoryRouter></I18nProvider>)
   const asList = screen.queryByRole('button', { name: '改看清單' })
   if (asList) fireEvent.click(asList)
   return view
