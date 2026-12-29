@@ -343,65 +343,56 @@ async fn keys_rotate_between_calls(pool: PgPool) {
     assert_ne!(seen[0], seen[1], "輪流使用：{seen:?}");
 }
 
+async fn assert_next_key_is_tried(pool: PgPool, behavior: Behavior, expected: KeyStatus) {
+    let w = world(pool).await;
+    let bad = w.add_key(w.owner, "openai", KEY_1).await;
+    let good = w.add_key(w.owner, "openai", KEY_2).await;
+    w.configure().await;
+    w.fake.set(KEY_1, behavior);
+    let events = w.say().await;
+    assert_eq!(error_code(&events), None, "{events:?}");
+    assert!(reply_text(&events).contains("請說說你的理由"), "{events:?}");
+    assert_eq!(w.fake.keys_seen().last().map(String::as_str), Some(KEY_2));
+    assert_eq!(w.status_of(good).await, KeyStatus::Ok);
+    if w.fake.keys_seen().contains(&KEY_1.to_string()) {
+        assert_eq!(w.status_of(bad).await, expected);
+    }
+    assert_eq!(w.system.request_count(), 0);
+}
+
 #[sqlx::test]
-async fn rejected_limited_or_exhausted_key_is_recorded_and_the_next_key_is_tried(pool: PgPool) {
-    for (behavior, expected) in [
-        (
-            Behavior::Status(401, r#"{"error":{"message":"bad key"}}"#),
-            KeyStatus::Invalid,
-        ),
-        (
-            Behavior::Status(429, r#"{"error":{"message":"slow down"}}"#),
-            KeyStatus::RateLimited,
-        ),
-        (
-            Behavior::Status(429, r#"{"error":{"code":"insufficient_quota"}}"#),
-            KeyStatus::QuotaExhausted,
-        ),
-        (Behavior::Status(402, "{}"), KeyStatus::QuotaExhausted),
-    ] {
-        let w = world(truncate_for_next_round(&pool).await).await;
-        let bad = w.add_key(w.owner, "openai", KEY_1).await;
-        let good = w.add_key(w.owner, "openai", KEY_2).await;
-        w.configure().await;
-        w.fake.set(KEY_1, behavior);
-        let events = w.say().await;
-        assert_eq!(error_code(&events), None, "{events:?}");
-        assert!(reply_text(&events).contains("請說說你的理由"), "{events:?}");
-        assert_eq!(w.fake.keys_seen().last().map(String::as_str), Some(KEY_2));
-        assert_eq!(w.status_of(good).await, KeyStatus::Ok);
-        if w.fake.keys_seen().contains(&KEY_1.to_string()) {
-            assert_eq!(w.status_of(bad).await, expected);
-        }
-        assert_eq!(w.system.request_count(), 0);
-    }
+async fn rejected_key_is_recorded_and_the_next_key_is_tried(pool: PgPool) {
+    assert_next_key_is_tried(
+        pool,
+        Behavior::Status(401, r#"{"error":{"message":"bad key"}}"#),
+        KeyStatus::Invalid,
+    )
+    .await;
 }
 
-async fn truncate_for_next_round(pool: &PgPool) -> PgPool {
-    wait_until_no_other_db_activity(pool).await;
-    sqlx::query("TRUNCATE users, classrooms, teachers RESTART IDENTITY CASCADE")
-        .execute(pool)
-        .await
-        .unwrap();
-    pool.clone()
+#[sqlx::test]
+async fn rate_limited_key_is_recorded_and_the_next_key_is_tried(pool: PgPool) {
+    assert_next_key_is_tried(
+        pool,
+        Behavior::Status(429, r#"{"error":{"message":"slow down"}}"#),
+        KeyStatus::RateLimited,
+    )
+    .await;
 }
 
-async fn wait_until_no_other_db_activity(pool: &PgPool) {
-    for _ in 0..1000 {
-        let busy: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity
-             WHERE datname = current_database() AND pid <> pg_backend_pid()
-               AND state IN ('active', 'idle in transaction')",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap();
-        if busy == 0 {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    panic!("上一輪的背景寫入沒有在時限內結束");
+#[sqlx::test]
+async fn key_without_quota_is_recorded_and_the_next_key_is_tried(pool: PgPool) {
+    assert_next_key_is_tried(
+        pool,
+        Behavior::Status(429, r#"{"error":{"code":"insufficient_quota"}}"#),
+        KeyStatus::QuotaExhausted,
+    )
+    .await;
+}
+
+#[sqlx::test]
+async fn key_without_balance_is_recorded_and_the_next_key_is_tried(pool: PgPool) {
+    assert_next_key_is_tried(pool, Behavior::Status(402, "{}"), KeyStatus::QuotaExhausted).await;
 }
 
 #[sqlx::test]
@@ -757,33 +748,37 @@ async fn a_stored_position_beyond_the_current_list_starts_from_the_primary(pool:
     assert_eq!(w.models_seen(), vec![MODEL]);
 }
 
+async fn assert_primary_failure_switches(pool: PgPool, behavior: Behavior) {
+    let w = world(pool).await;
+    w.add_key(w.owner, "openai", KEY_1).await;
+    w.add_key(w.owner, "deepseek", KEY_2).await;
+    w.configure_with_fallback().await;
+    w.fake.set(KEY_1, behavior);
+    assert_eq!(error_code(&w.say().await), None);
+    assert_eq!(
+        w.models_seen().last().map(String::as_str),
+        Some(FALLBACK_MODEL)
+    );
+    assert_eq!(w.position().await, 1);
+}
+
 #[sqlx::test]
-async fn invalid_or_exhausted_primary_keys_also_trigger_the_switch(pool: PgPool) {
-    for (i, behavior) in [
-        Behavior::Status(401, "{}"),
-        Behavior::Status(402, "{}"),
+async fn invalid_primary_key_also_triggers_the_switch(pool: PgPool) {
+    assert_primary_failure_switches(pool, Behavior::Status(401, "{}")).await;
+}
+
+#[sqlx::test]
+async fn primary_key_without_balance_also_triggers_the_switch(pool: PgPool) {
+    assert_primary_failure_switches(pool, Behavior::Status(402, "{}")).await;
+}
+
+#[sqlx::test]
+async fn primary_key_without_quota_also_triggers_the_switch(pool: PgPool) {
+    assert_primary_failure_switches(
+        pool,
         Behavior::Status(429, r#"{"error":{"code":"insufficient_quota"}}"#),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let w = world(if i == 0 {
-            pool.clone()
-        } else {
-            truncate_for_next_round(&pool).await
-        })
-        .await;
-        w.add_key(w.owner, "openai", KEY_1).await;
-        w.add_key(w.owner, "deepseek", KEY_2).await;
-        w.configure_with_fallback().await;
-        w.fake.set(KEY_1, behavior);
-        assert_eq!(error_code(&w.say().await), None);
-        assert_eq!(
-            w.models_seen().last().map(String::as_str),
-            Some(FALLBACK_MODEL)
-        );
-        assert_eq!(w.position().await, 1);
-    }
+    )
+    .await;
 }
 
 #[sqlx::test]
