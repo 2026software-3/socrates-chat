@@ -88,7 +88,8 @@ impl Resolution {
         };
         original
             .original_work()
-            .is_some_and(|work| work.matches(book))
+            .is_some_and(|work| work.matches(book) || work.english_variant(book))
+            || self.proposal.english_variant(book)
             || super::selection::translated_candidate(&self.proposal, book)
             || super::selection::title_matches(&self.proposal.title, &book.title)
                 && (super::selection::abbreviated_author(&self.proposal.author, names)

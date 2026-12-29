@@ -37,7 +37,7 @@ use crate::{
 use selection::{Candidate, INVALID_OUTPUT};
 use store::Snapshot;
 
-const RULES_VERSION: &str = "book-recommendations-v37";
+const RULES_VERSION: &str = "book-recommendations-v41";
 const INTERRUPTED: &str = "recommendation_interrupted";
 const BOOKKEEPING_FAILED: &str = "recommendation_unavailable";
 

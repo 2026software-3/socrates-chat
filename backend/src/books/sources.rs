@@ -446,8 +446,7 @@ impl HttpBookSource {
                 && let Some(mut actual) = text(info, "title")
             {
                 if let Some(subtitle) = text(info, "subtitle") {
-                    actual.push_str(": ");
-                    actual.push_str(&subtitle);
+                    append_subtitle(&mut actual, &subtitle);
                 }
                 exact_title = super::recommendations::title_matches(title, &actual);
                 if !super::recommendations::possible_search_title(title, &actual) {
@@ -544,12 +543,15 @@ impl HttpBookSource {
         isbn: Option<&String>,
         concurrency: usize,
     ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
-        let details: Vec<_> = stream::iter(ids)
-            .map(|id| self.google_detail(id, isbn))
-            .buffered(concurrency)
-            .try_collect()
+        let mut details = stream::iter(ids.into_iter().enumerate())
+            .map(|(index, id)| async move {
+                self.google_detail(id, isbn).await.map(|item| (index, item))
+            })
+            .buffer_unordered(concurrency)
+            .try_collect::<Vec<_>>()
             .await?;
-        Ok(details.into_iter().flatten().collect())
+        details.sort_by_key(|(index, _)| *index);
+        Ok(details.into_iter().filter_map(|(_, item)| item).collect())
     }
 
     async fn google_detail(
@@ -636,7 +638,7 @@ impl HttpBookSource {
             .get("volumeInfo")
             .and_then(|info| text(info, "subtitle"))
         {
-            book.title = format!("{}: {}", book.title, subtitle);
+            append_subtitle(&mut book.title, &subtitle);
         }
         Ok(Some(RecommendationEdition {
             work_id: None,
@@ -695,6 +697,17 @@ impl HttpBookSource {
         query: &str,
         recommendation: bool,
     ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
+        // Share the existing one-hour search cache, with a provider-specific
+        // key. Only a complete, successful zero-hit response is a miss.
+        let miss = recommendation
+            .then(|| cache::Lookup::new("search", &format!("ol-empty-v1:{}", search_key(query))))
+            .flatten();
+        if let Some(cache) = &miss
+            && cache.read::<bool>().await == Some(true)
+        {
+            super::recommendations::trace::record("open_library_empty_hit", serde_json::json!({}));
+            return Ok(Vec::new());
+        }
         let payload=self.json(self.client.get(&self.openlibrary).query(&[("q",query),("limit","5"),("fields","key,title,author_name,editions,editions.key,editions.title,editions.language")]),BookProvider::OpenLibrary).await?;
         let docs = payload
             .get("docs")
@@ -703,6 +716,13 @@ impl HttpBookSource {
                 BookSourceError::new(BookProvider::OpenLibrary, Failure::InvalidOutput)
             })?;
         let mut results = Vec::new();
+        if docs.is_empty()
+            && payload.get("error").is_none()
+            && payload["numFound"].as_u64() == Some(0)
+            && let Some(cache) = miss
+        {
+            cache.save(&true).await;
+        }
         // Keep one edition per work in the teacher search. Recommendation search can
         // spend any remaining lookups on editions already returned under the same work.
         let mut edition_keys = Vec::new();
@@ -951,6 +971,17 @@ impl BookSource for HttpBookSource {
 // Search credits only determine detail priority. Drop a result only when
 // both sides are unambiguous full names in the same script with no overlap.
 // Missing, translated, abbreviated and multi-author credits still get details.
+// A volume may repeat its entire subtitle in both fields.
+fn append_subtitle(title: &mut String, subtitle: &str) {
+    if !title
+        .split_once([':', '：'])
+        .is_some_and(|(_, s)| search_key(s) == search_key(subtitle))
+    {
+        title.push_str(": ");
+        title.push_str(subtitle);
+    }
+}
+
 fn search_author(wanted: &str, item: &Value) -> Option<bool> {
     let names = item["volumeInfo"]["authors"].as_array()?;
     let wanted = hanconv::t2s(search_key(wanted));
@@ -1345,10 +1376,52 @@ mod tests {
         (url, handle)
     }
 
+    #[sqlx::test]
+    async fn ol_only_caches_complete_empty_recommendation_searches(pool: sqlx::PgPool) {
+        let (url, server) = mock_server(
+            StatusCode::OK,
+            "{}".into(),
+            StatusCode::OK,
+            json!({"numFound":0,"docs":[]}).to_string(),
+            false,
+        )
+        .await;
+        let source =
+            HttpBookSource::with_urls(None, format!("{url}/volumes"), format!("{url}/search.json"));
+        let query = r#""Test Book" "Test Author""#;
+        let search = || source.search_recommendations(RecommendationSource::OpenLibrary, query);
+        assert!(
+            with_volume_cache(Some(&pool), search())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        server.abort();
+        let _ = server.await;
+        assert!(
+            with_volume_cache(Some(&pool), search())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            with_volume_cache(Some(&pool), source.search(query))
+                .await
+                .is_err()
+        );
+        sqlx::query("UPDATE google_book_cache SET expires_at=now()-interval '1 hour'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(with_volume_cache(Some(&pool), search()).await.is_err());
+        assert!(with_volume_cache(Some(&pool), search()).await.is_err());
+    }
+
     #[tokio::test]
     async fn google_prioritizes_exact_title_and_author_without_dropping_uncertain_authors() {
         let body = json!({"items":[
             {"id":"partial","volumeInfo":{"title":"Justice and Society","authors":["Test Author"]}},
+            {"id":"duplicate","volumeInfo":{"title":"Justice : The Choice","subtitle":"The Choice","authors":["Test Author"]}},
             {"id":"uncredited","volumeInfo":{"title":"Justice"}},
             {"id":"other","volumeInfo":{"title":"Justice","authors":["Different Writer"]}},
             {"id":"exact","volumeInfo":{"title":"Justice","authors":["Test Author"],"language":"fr"}}
@@ -1375,8 +1448,18 @@ mod tests {
             )
             .await
             .unwrap();
+        assert_eq!(ids, ["duplicate", "exact", "partial", "uncredited"]);
+        let ids = source
+            .google_ids(
+                r#""Justice: The Choice" "Test Author""#,
+                None,
+                Some("Test Author"),
+                "subtitle",
+            )
+            .await
+            .unwrap();
         server.abort();
-        assert_eq!(ids, ["exact", "partial", "uncredited"]);
+        assert_eq!(ids.first().unwrap(), "duplicate");
     }
 
     #[tokio::test]

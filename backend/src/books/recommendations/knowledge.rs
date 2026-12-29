@@ -39,10 +39,27 @@ fn title_variants(title: &str) -> Vec<String> {
 }
 
 fn colon_variants(title: &str) -> Vec<String> {
-    let Some((main, sub)) = title.split_once([':', '：']) else {
+    let Some((main, sub)) = title
+        .split_once([':', '：'])
+        .or_else(|| title.split_once(" — "))
+        .or_else(|| title.split_once(" – "))
+        .or_else(|| {
+            title
+                .split_once(". ")
+                .filter(|(head, _)| head.chars().count() >= 2)
+        })
+    else {
         return vec![title.to_owned()];
     };
     let mut titles = vec![title.to_owned()];
+    for separator in [". ", " — ", " – "] {
+        titles.push(format!(
+            "{}{}{}",
+            main.trim_end(),
+            separator,
+            sub.trim_start()
+        ));
+    }
     for colon in [":", "："] {
         for left in ["", " "] {
             for right in ["", " "] {
@@ -485,6 +502,18 @@ mod tests {
         )
         .await
         .unwrap();
+        for separator in [". ", " — ", " – "] {
+            let variant = Proposal {
+                title: original.title.replace('：', separator),
+                ..original.clone()
+            };
+            assert!(find(&pool, "zh-TW", &variant).await.unwrap().is_some());
+        }
+        let different = Proposal {
+            title: "正義 — 其他副標".into(),
+            ..original.clone()
+        };
+        assert!(find(&pool, "zh-TW", &different).await.unwrap().is_none());
         let hit = find(&pool, "zh-TW", &verified).await.unwrap().unwrap();
         assert!(verified.matches(&hit.editions[0].book));
         let other = Proposal {

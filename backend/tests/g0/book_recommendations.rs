@@ -3425,6 +3425,7 @@ async fn staged_volumes(pool: &PgPool, first: bool, reject: bool, author: &'stat
     use socrates_chat_backend::books::sources::HttpBookSource;
     let calls = Arc::new(Mutex::new(Vec::new()));
     let log = calls.clone();
+    let classic = author == "Aristotle";
     let search = || async {
         let items = (1..=5)
             .map(|n| json!({"id": n.to_string()}))
@@ -3434,18 +3435,20 @@ async fn staged_volumes(pool: &PgPool, first: bool, reject: bool, author: &'stat
     let detail = move |axum::extract::Path(id): axum::extract::Path<String>| {
         log.lock().unwrap().push(id.clone());
         async move {
-            let title = if id == "5" || (first && id == "1") {
+            let title = if classic {
+                "The Nicomachean Ethics of Aristotle"
+            } else if id == "5" || (first && id == "1") {
                 "正義與社會"
             } else {
                 "不同書名"
             };
-            let credit = if id == "1" || author == "合成作者" {
+            let credit = if classic || id == "1" || author == "合成作者" {
                 author
             } else {
                 "大衛・休謨"
             };
             axum::Json(json!({
-                "id":id, "volumeInfo":{"title":title,"authors":[credit],"language":"zh"}
+                "id":id, "volumeInfo":{"title":title,"authors":[credit],"language": if classic {"en"} else {"zh"}}
             }))
         }
     };
@@ -3455,7 +3458,9 @@ async fn staged_volumes(pool: &PgPool, first: bool, reject: bool, author: &'stat
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let handle = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
-    let proposal = if author == "合成作者" {
+    let proposal = if classic {
+        r#"{"picks":[],"proposals":[{"title":"Nicomachean Ethics","author":"Aristotle"}]}"#
+    } else if author == "合成作者" {
         NEEDS_SOURCE
     } else {
         r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"大衛・休謨"}]}"#
@@ -3500,6 +3505,11 @@ async fn staged_volumes(pool: &PgPool, first: bool, reject: bool, author: &'stat
         ai.requests.lock().unwrap().len(),
         if reject { 3 } else { 2 }
     );
+}
+
+#[sqlx::test]
+async fn staged_google_reviews_an_original_with_article_and_author_suffix(pool: PgPool) {
+    staged_volumes(&pool, true, false, "Aristotle").await;
 }
 
 #[sqlx::test]
@@ -3635,14 +3645,16 @@ async fn optimized_equivalent_proposals_are_searched_once(pool: PgPool) {
 #[tokio::test]
 async fn optimized_parallel_details_keep_search_order() {
     use socrates_chat_backend::books::sources::HttpBookSource;
-    let second = Arc::new(tokio::sync::Notify::new());
+    // With two slots, the third request can only start after the second
+    // completes. Keep the first blocked until that happens.
+    let third = Arc::new(tokio::sync::Notify::new());
     let detail = move |axum::extract::Path(id): axum::extract::Path<String>| {
-        let second = second.clone();
+        let third = third.clone();
         async move {
             if id == "one" {
-                second.notified().await;
-            } else {
-                second.notify_one();
+                third.notified().await;
+            } else if id == "three" {
+                third.notify_one();
             }
             axum::Json(json!({"id":id,"volumeInfo":{"title":"書籍","language":"zh"}}))
         }
@@ -3651,7 +3663,7 @@ async fn optimized_parallel_details_keep_search_order() {
         .route(
             "/volumes",
             axum::routing::get(|| async {
-                axum::Json(json!({"items":[{"id":"one"},{"id":"two"}]}))
+                axum::Json(json!({"items":[{"id":"one"},{"id":"two"},{"id":"three"}]}))
             }),
         )
         .route("/volumes/{id}", axum::routing::get(detail));
@@ -3673,7 +3685,7 @@ async fn optimized_parallel_details_keep_search_order() {
             .iter()
             .map(|b| b.book.source_id.as_str())
             .collect::<Vec<_>>(),
-        ["one", "two"]
+        ["one", "two", "three"]
     );
 }
 
@@ -4070,7 +4082,7 @@ async fn original_metadata_retries_public_original_only_after_local_miss(pool: P
             .iter()
             .filter(|(source, _)| *source == "Google Books")
             .count(),
-        4,
+        3,
         "{calls:?}"
     );
     assert_eq!(
@@ -4656,7 +4668,16 @@ async fn google_retries_short_title_when_first_batch_has_no_matches(pool: PgPool
 
 #[sqlx::test]
 async fn one_google_match_and_two_short_title_hits_share_a_review(pool: PgPool) {
-    struct Mixed;
+    mixed_google_review(&pool, false).await;
+}
+
+#[sqlx::test]
+async fn two_editions_of_one_nomination_still_share_the_continuation_review(pool: PgPool) {
+    mixed_google_review(&pool, true).await;
+}
+
+async fn mixed_google_review(pool: &PgPool, duplicate: bool) {
+    struct Mixed(bool);
     #[async_trait]
     impl BookSource for Mixed {
         fn google_available(&self) -> bool {
@@ -4677,13 +4698,20 @@ async fn one_google_match_and_two_short_title_hits_share_a_review(pool: PgPool) 
                 r#""丙書""# => "丙書",
                 _ => return Ok(vec![]),
             };
-            Ok(vec![RecommendationEdition {
+            let mut hits = vec![RecommendationEdition {
                 work_id: None,
                 book: BookCandidate {
                     source_id: t.to_owned(),
                     ..external("Google Books", t, "zh")
                 },
-            }])
+            }];
+            if self.0 && t == "甲書" {
+                let mut other = hits[0].clone();
+                other.book.source_id = "second".into();
+                other.book.title = "甲書：另一版".into();
+                hits.push(other);
+            }
+            Ok(hits)
         }
     }
     let picks = r#"{"picks":[{"id":"0","score":80},{"id":"1","score":84},{"id":"2","score":85}],"proposals":[]}"#;
@@ -4691,11 +4719,46 @@ async fn one_google_match_and_two_short_title_hits_share_a_review(pool: PgPool) 
         choices: Mutex::new([THREE_PROPOSALS, picks].into()),
         ..Default::default()
     });
-    let (app, actors, conv) = fixture(&pool, ai.clone(), Arc::new(Mixed)).await;
+    let (app, actors, conv) = fixture(pool, ai.clone(), Arc::new(Mixed(duplicate))).await;
     finish_dialogue(&app, &actors, &conv).await;
     let result = settled(&app, &actors, &conv).await;
     let req = ai.requests.lock().unwrap();
-    assert_eq!(req[1]["candidates"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        req[1]["candidates"].as_array().unwrap().len(),
+        3 + usize::from(duplicate)
+    );
     assert_eq!(req.len(), 2);
-    assert_eq!(result["recommendations"].as_array().unwrap().len(), 3);
+    if !duplicate {
+        assert_eq!(result["recommendations"].as_array().unwrap().len(), 3);
+    }
+}
+
+#[sqlx::test]
+async fn separate_nomination_skips_empty_catalog_call(pool: PgPool) {
+    let ai = Arc::new(PhaseAi {
+        catalog: REJECT_ALL,
+        nomination: Some(
+            r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#,
+        ),
+        ..Default::default()
+    });
+    let sources = Arc::new(Sources {
+        google: Some(vec![BookCandidate {
+            authors: Some("合成作者".into()),
+            ..external("Google Books", "正義與社會", "zh")
+        }]),
+        ..Default::default()
+    });
+    let mut config = test_config();
+    config.book_proposal_mode = ProposalMode::Parallel;
+    let (app, actors, conv) = fixture_with_config(&pool, ai.clone(), sources, config).await;
+    finish_dialogue(&app, &actors, &conv).await;
+    let result = settled(&app, &actors, &conv).await;
+    let requests = ai.requests.lock().unwrap();
+    let phases: Vec<_> = requests
+        .iter()
+        .map(|r| r["phase"].as_str().unwrap())
+        .collect();
+    assert_eq!(phases, ["proposals", "external"]);
+    assert_eq!(titles(&result), ["正義與社會"]);
 }

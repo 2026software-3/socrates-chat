@@ -641,14 +641,14 @@ fn title_variants_are_distinct_and_use_only_public_metadata() {
     assert_eq!(
         lookup_queries(&resolution, &original, false).unwrap(),
         [
-            r#""《人類理解論》" "John Locke""#,
+            r#""人類理解論" "John Locke""#,
             r#""人類理解論""#,
             r#""人类理解论""#
         ]
     );
     assert_eq!(
         lookup_queries(&resolution, &original, true).unwrap(),
-        [r#""《人類理解論》" "John Locke""#, r#""人類理解論""#]
+        [r#""人類理解論" "John Locke""#, r#""人類理解論""#]
     );
     assert!(title_matches("人類理解論", "人类理觧论"));
     assert!(abbreviated_author("John Locke", "洛克；Locke"));
@@ -1002,4 +1002,51 @@ async fn existing_catalog_html_is_plain_in_responses_and_selection(pool: sqlx::P
         .unwrap();
     let c = Candidate::from_work(work, false, "en").unwrap();
     assert_eq!(c.editions[0].description.as_deref(), Some("A & B"));
+}
+
+#[test]
+fn recommendations_test_the_students_reason_and_allow_book_first_openings() {
+    let proposal = include_str!("proposal_prompt.txt");
+    let selection = include_str!("selection_prompt.txt");
+    let writing = include_str!("writing_prompt.txt");
+    assert!(proposal.contains("opposite judgment"));
+    assert!(selection.contains("same topic"));
+    assert!(writing.contains("Start with either"));
+    assert!(writing.contains("begin at least one invitation"));
+    assert!(!writing.contains("starting with the student"));
+}
+
+#[test]
+fn google_inverted_author_keeps_the_probe_and_short_title() {
+    let p = Proposal {
+        title: "Synthetic Ethics: Responsibility".into(),
+        author: "F. M. Example".into(),
+        ..Default::default()
+    };
+    let corrected = Proposal {
+        author: "Example, F. M.".into(),
+        ..p.clone()
+    };
+    let r = super::super::verification::Resolution::original(corrected.clone());
+    let queries = lookup_queries(&r, &p, true).unwrap();
+    assert_eq!(queries.len(), 2, "{queries:?}");
+    assert_eq!(
+        google_query_key(&p.query().unwrap()),
+        google_query_key(&corrected.query().unwrap())
+    );
+    assert_ne!(
+        google_query_key(&p.query().unwrap()),
+        google_query_key(r#""Synthetic Ethics: Responsibility" "Example, F. N.""#)
+    );
+    assert_ne!(
+        google_query_key(r#""One, Two" "Alice Smith""#),
+        google_query_key(r#""Two One" "Alice Smith""#)
+    );
+    assert!(author_matches("F. M. Example", "Example, F. M."));
+    assert!(!author_matches("F. M. Example", "Example, F. N."));
+    assert!(!author_matches("F. M. Example", "Example"));
+    assert!(!author_matches(
+        "F. M. Example",
+        "Translator: Example, F. M."
+    ));
 }
