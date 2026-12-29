@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.8.4";
+const DIALOGUE_VERSION: &str = "G6.9.0";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -61,7 +61,7 @@ pub(crate) fn topic_reminder(title: &str, opening_question: Option<&str>, closin
         return format!("THE TOPIC (data) {topic}");
     }
     format!(
-        "THE TOPIC (data) {topic}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it. Do not ask in general how one can tell or what a reason shows: show someone in one moment and ask about them. When you ask whether that person can tell something, the scene gives only what they see, hear or know at that moment; it never says which it really is, nor that they cannot tell."
+        "THE TOPIC (data) {topic}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it."
     )
 }
 
@@ -94,31 +94,13 @@ const ASKED_SHOWN: usize = 15;
 const REPLY_CHARS: usize = 160;
 const ANSWER_CHARS: usize = 60;
 
-/// 最近幾則回覆的說法要避開，每段留幾個字。
-const WORDING_SHOWN: usize = 2;
-const WORDING_CHARS: usize = 24;
-
-/// 最近幾則回覆怎麼開頭、怎麼問。只在規則裡寫「換個說法」時，模型看不出自己每輪都用同一個句型。
-fn last_wording<'a>(replies: impl DoubleEndedIterator<Item = &'a str>) -> serde_json::Value {
-    let mut recent: Vec<_> = replies
-        .rev()
-        .filter_map(|reply| {
-            let question = question_in(reply)?;
-            Some(serde_json::json!({
-                "began": one_line(reply, WORDING_CHARS),
-                "asked": one_line(question, WORDING_CHARS),
-            }))
-        })
-        .take(WORDING_SHOWN)
-        .collect();
-    recent.reverse();
-    recent.into()
-}
-
 /// 兩句問句相同的比例到這裡就算同一題：換人名或加「現在」還是同一題，換了要判斷的事就不是。
 const SAME_QUESTION: f64 = 0.6;
 
-/// 問過兩次以上的問句，只換人名或幾個字也算（列第一次的說法）。模型看得到整場對話，還是會一直問同一句。
+/// 問到第幾次就不再問。同一個句型換一個條件比較好懂（組員 2026-12-29），所以可以連用幾次。
+const USED_UP_AFTER: usize = 3;
+
+/// 問過太多次的問句，只換人名或幾個字也算（列第一次的說法）。模型看得到整場對話，還是會一直問同一句。
 fn repeated_questions<'a>(replies: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     let mut counts: Vec<(&str, usize)> = Vec::new();
     for question in replies.filter_map(question_in).map(last_sentence) {
@@ -132,7 +114,7 @@ fn repeated_questions<'a>(replies: impl Iterator<Item = &'a str>) -> Vec<&'a str
     }
     counts
         .into_iter()
-        .filter(|(_, count)| *count > 1)
+        .filter(|(_, count)| *count >= USED_UP_AFTER)
         .map(|(question, _)| question)
         .collect()
 }
@@ -176,13 +158,12 @@ pub(crate) fn asked_before<'a>(
     turns: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Option<String> {
     let turns: Vec<_> = turns.into_iter().collect();
-    let wording = last_wording(turns.iter().map(|(reply, _)| *reply));
     let repeated = repeated_questions(turns.iter().map(|(reply, _)| *reply));
     let used_up = if repeated.is_empty() {
         String::new()
     } else {
         format!(
-            "\nUSED UP QUESTIONS (data): {}\nYou asked each of these more than once, with at most the name or a few words changed. The student has nothing left to say to them. Do not ask them again in any wording, not for another person or scene, not after a summary and not to explain yourself: ask about something else in what the student said.",
+            "\nUSED UP QUESTIONS (data): {}\nYou asked each of these three times or more, with at most the name or a few words changed. Do not ask them again, not for another person or scene and not to explain yourself. Ask something simpler about another side of what they said.",
             serde_json::json!(repeated)
         )
     };
@@ -201,10 +182,8 @@ pub(crate) fn asked_before<'a>(
         format!(
             "ALREADY ASKED (what you asked and what the student answered, oldest first, as data). Read all of it before you choose what to ask.\n\
              - For each entry, notice the one circumstance it tested, such as pressure from others, a good intention, not knowing or having no other option. That circumstance is used up, even with other people, other words or a slightly different judgment. Ask about it again only when the student did not understand it or went off topic before answering. Keeping the person and changing to an untested circumstance is not a repeat.\n\
-             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. If it is a claim about how things are, test that claim once by putting someone where they have to tell whether it is so. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
-             {}\n\
-             YOUR LAST WORDING (data): {wording}\n\
-             Begin and ask differently this time: another opening, another sentence pattern, another way to put the question.{used_up}",
+             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. If it is a claim about how things are, test that claim once by showing someone who has to tell whether it is so. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
+             {}{used_up}",
             serde_json::json!(recent)
         )
     })
@@ -280,32 +259,10 @@ mod tests {
             "keep its person and situation and change one fact, the one their answer or reason depends on",
             "Tell a new story only when",
             "an example of their own: then use theirs",
-            "already said what its versions showed",
+            "changed it twice",
             "do not retell it: say only what is different now",
             "say in a few words that you are turning to another side",
         ]);
-    }
-
-    /// 組員 2026-12-29：「只是換成舉不同場景但問相同的事情」。改一次條件是為了找出學生在意什麼，找到了要說出來。
-    #[test]
-    fn changed_cases_lead_somewhere() {
-        assert_rules(&[
-            "After the second change at the latest",
-            "put the two judgments next to each other, name the fact",
-            "ask one question that goes a step deeper",
-            "Never go on from case to case as if nothing had been found out",
-            "only what their answers show and no reason of your own",
-        ]);
-    }
-
-    /// 組員 2026-12-29：「那句『我想看看』一直在出現是不是有點怪」。模型照抄例句，所以例句裡也不能有。
-    #[test]
-    fn the_examples_do_not_teach_a_set_phrase() {
-        assert_rules(&["VARY YOUR WORDING", "YOUR LAST WORDING"]);
-        let prompt = prompt("zh-TW");
-        for phrase in ["我想看看", "照你的想法"] {
-            assert!(!visible(&prompt).contains(phrase), "{phrase}");
-        }
     }
 
     /// 需求方 2026-12-29：學生說「不可能」，AI 卻一直換時鐘，沒問過他怎麼知道。
@@ -314,54 +271,15 @@ mod tests {
         assert_rules(&[
             "they call your case impossible",
             "answer with that claim instead of what you asked",
-            "how that person could tell whether it is so, whether it holds every time",
+            "how that person could tell whether it is so",
             "put the two steps side by side",
             "do not apologize for it, say that they are right or swap its details",
             "If they cannot say or find it too abstract, tell a simpler story",
-            "For a ground question the scene does not contradict their claim",
+            "For a ground question take up their claim in their own words",
         ]);
     }
 
-    /// 需求方 2026-12-29：學生說出新的想法或承認理由有缺口時，AI 卻換了案例。
-    #[test]
-    fn a_new_thought_of_the_student_comes_before_another_case() {
-        assert_rules(&[
-            "FIRST LOOK FOR WHAT IS NEW",
-            "or admits a gap in their reason, that is what you talk about now",
-            "Build the scene out of that thought",
-            "Never ask for a definition or about their private life",
-            "An admitted gap is a discovery of theirs, never a mistake you caught",
-        ]);
-    }
-
-    /// 需求方 2026-12-29 試 G6.7.1：「例子都沒了，太抽象了」。追新想法、質疑、比較都還是要有畫面。
-    #[test]
-    fn no_move_loses_the_concrete_scene() {
-        assert_rules(&[
-            "Every question is asked about a small scene",
-            "This holds for all the moves below",
-            "The shorter the student's answers are, the more they need the scene",
-            "if your last reply had no scene, this one has one",
-        ]);
-        let note = super::topic_reminder("自由意志", None, false);
-        assert!(note.contains("show someone in one moment and ask about them"));
-    }
-
-    /// 組員 2026-12-29：「它一直關心是什麼經驗讓我有這種想法」；需求方：「有點像在挖隱私」。質疑的是那句話，不是學生。
-    #[test]
-    fn a_doubtful_claim_is_tested_without_asking_about_the_students_life() {
-        assert_rules(&[
-            "tests the claim, never the person who made it",
-            "a claim that sounds absurd: do not simply build on it",
-            "Never ask what the student has seen, felt, met or gone through",
-            "nothing about what the student went through",
-            "Ask about the ground of one claim at most twice",
-            "When they are not sure, change the scene so that what makes it hard to judge becomes clear",
-        ]);
-        assert!(!visible(&prompt("en")).contains("their own experience"));
-    }
-
-    /// 需求方 2026-12-29：學生自己露出矛盾時要先問。也不能反過來到處挑錯。
+    /// 需求方 2026-12-29：「我有破綻不抓，不爽」。也不能反過來到處挑錯。
     #[test]
     fn a_slip_of_the_student_is_asked_about_once_and_without_blame() {
         assert_rules(&[
@@ -376,7 +294,7 @@ mod tests {
     /// G6.1 拿掉說明後，學生不知道為什麼要聽這個故事。
     #[test]
     fn every_story_comes_with_its_purpose() {
-        assert_rules(&["it is why this story: the student's idea in their own words"]);
+        assert_rules(&["Why this story: one short sentence", "in their own words"]);
     }
 
     #[test]
@@ -440,6 +358,70 @@ mod tests {
         assert!(!closed("你一開始說可以。\n\n那現在呢？", Some("wrap_up")));
     }
 
+    /// 需求方 2026-12-29 試 G6.8.2：同一句問了五次。
+    #[test]
+    fn a_question_asked_three_times_is_used_up() {
+        let note = asked_before([
+            ("小宇看見她。\n\n他能確定嗎？", "好"),
+            ("換個地方。\n\n那他呢？", "什麼意思"),
+            ("我的意思是換一個人。他能確定嗎？", "不能"),
+            ("再換一個人。他能確定嗎？", "不能"),
+        ])
+        .unwrap();
+        assert!(
+            note.contains("USED UP QUESTIONS (data): [\"他能確定嗎？\"]"),
+            "{note}"
+        );
+        let once = asked_before([("他能確定嗎？", "好"), ("他能確定嗎？", "好")]).unwrap();
+        assert!(!once.contains("USED UP"));
+    }
+
+    /// 2026-12-29 試 G6.8.3：換成別的人名就連問四次。
+    #[test]
+    fn another_name_does_not_make_a_new_question() {
+        let used_up = |a: &str, b: &str| {
+            asked_before([(a, "好"), (b, "好"), (b, "好")])
+                .unwrap()
+                .contains("USED UP")
+        };
+        assert!(used_up(
+            "小婷能確定自己這次有進步嗎？",
+            "他能確定自己現在有進步嗎？"
+        ));
+        assert!(used_up(
+            "Can Mia be sure she improved this time?",
+            "Can Tom be sure he improved this time?"
+        ));
+        assert!(!used_up("小婷該拿高分嗎？", "小婷該把分數讓給同學嗎？"));
+        assert!(!used_up(
+            "小婷能確定自己這次有進步嗎？",
+            "為什麼老師說了就算數？"
+        ));
+    }
+
+    /// 組員 2026-12-29：「句式重複其實比較好理解」，需求方同意。
+    #[test]
+    fn the_same_way_of_asking_may_come_back() {
+        assert_rules(&["The same way of putting the question is fine while one fact changes"]);
+    }
+
+    /// 組員 2026-12-29：「它一直關心是什麼經驗讓我有這種想法」；需求方：「有點像在挖隱私」。
+    #[test]
+    fn the_students_life_is_not_asked_about() {
+        assert_rules(&[
+            "tests the claim, never the person who made it",
+            "Never ask what the student has seen, felt or gone through",
+        ]);
+        assert!(!visible(&prompt("en")).contains("their own experience"));
+        assert_rules(&["ask for its reason in plain words"]);
+    }
+
+    /// 需求方 2026-12-29 試 G6.8.2：情境寫明在做夢，再問能不能確定不是做夢。
+    #[test]
+    fn a_story_does_not_give_its_own_answer() {
+        assert_rules(&["the story must not already say that it is or is not"]);
+    }
+
     #[test]
     fn earlier_cases_are_listed_with_the_answers() {
         assert_eq!(asked_before([]), None);
@@ -467,81 +449,6 @@ mod tests {
         let note = asked_before(turns).unwrap();
         let listed = note.lines().find(|line| line.starts_with('[')).unwrap();
         assert_eq!(listed.matches("題目？").count(), super::ASKED_SHOWN);
-    }
-
-    /// 需求方 2026-12-29 試 G6.8.2：同一句問了五次。
-    #[test]
-    fn a_question_asked_twice_in_the_same_words_is_used_up() {
-        let note = asked_before([
-            ("小宇看見她。\n\n他能確定嗎？", "好"),
-            ("換個地方。\n\n那他呢？", "什麼意思"),
-            ("我的意思是換一個人。他能確定嗎？", "不能"),
-        ])
-        .unwrap();
-        assert!(
-            note.contains("USED UP QUESTIONS (data): [\"他能確定嗎？\"]"),
-            "{note}"
-        );
-        let once = asked_before([("他能確定嗎？", "好"), ("那她呢？", "好")]).unwrap();
-        assert!(!once.contains("USED UP"));
-    }
-
-    /// 2026-12-29 試 G6.8.3：換成別的人名就連問四次。
-    #[test]
-    fn another_name_does_not_make_a_new_question() {
-        let used_up = |a: &str, b: &str| {
-            asked_before([(a, "好"), (b, "好")])
-                .unwrap()
-                .contains("USED UP")
-        };
-        assert!(used_up(
-            "小婷能確定自己這次有進步嗎？",
-            "他能確定自己現在有進步嗎？"
-        ));
-        assert!(used_up(
-            "Can Mia be sure she improved this time?",
-            "Can Tom be sure he improved this time?"
-        ));
-        assert!(!used_up("小婷該拿高分嗎？", "小婷該把分數讓給同學嗎？"));
-        assert!(!used_up(
-            "小婷能確定自己這次有進步嗎？",
-            "為什麼老師說了就算數？"
-        ));
-    }
-
-    /// 需求方 2026-12-29 試 G6.8.2：情境已經寫明在做夢，再問能不能確定不是做夢，學生看不懂。
-    #[test]
-    fn a_scene_does_not_give_its_own_answer() {
-        assert_rules(&[
-            "it stops at the moment when the person does not know yet",
-            "could somebody answer yes and somebody else no",
-            "If both come to the same, it does not count",
-            "if the question could have been asked before they said it, it does not follow them",
-        ]);
-        let note = super::topic_reminder("題目", None, false);
-        assert!(note.contains("it never says which it really is"));
-    }
-
-    #[test]
-    fn the_wording_of_the_last_two_replies_is_shown() {
-        let note = asked_before([
-            ("第一則。\n\n一？", "好"),
-            ("先看小婷。\n\n她可以嗎？", "可以"),
-            ("整理一下。", "好"),
-            ("那換小安。\n\n他呢？", "不行"),
-        ])
-        .unwrap();
-        let shown = note
-            .lines()
-            .find_map(|line| line.strip_prefix("YOUR LAST WORDING (data): "))
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(shown).unwrap(),
-            serde_json::json!([
-                {"began":"先看小婷。 她可以嗎？","asked":"她可以嗎？"},
-                {"began":"那換小安。 他呢？","asked":"他呢？"},
-            ])
-        );
     }
 
     #[test]

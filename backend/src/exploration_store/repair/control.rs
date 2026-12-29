@@ -227,19 +227,6 @@ mod tests {
     fn a_new_thought_is_not_left_because_earlier_turns_went_in_circles() {
         let note = instruction(&Prompts::built_in(), "zh-TW", &["circling"], "");
         assert!(note.contains("ignore this and stay with it"));
-        let new = note.find("They bring something of their own").unwrap();
-        assert!(note.find("You filled cannot_both_hold").unwrap() < new);
-        assert!(new < note.find("They reject your case as impossible").unwrap());
-    }
-
-    #[test]
-    fn cases_that_showed_something_are_compared_before_another_is_told() {
-        let note = instruction(&Prompts::built_in(), "zh-TW", &[], "");
-        let compare = note
-            .find("judged three versions of the same story")
-            .unwrap();
-        assert!(note.find("You filled cannot_both_hold").unwrap() < compare);
-        assert!(compare < note.find("Otherwise: a judgment about the case").unwrap());
     }
 
     /// 分數到門檻的那一則，學生說的話正好和自己先前的理由衝突，卻被收尾蓋過去。
@@ -308,6 +295,7 @@ mod tests {
             assert!(note.contains("They ask for a summary, also when the same message answers"));
             assert!(note.contains("Asking for a summary is not a wish to end"));
             assert!(note.contains("after a blank line ask one short question"));
+            assert!(note.contains("must follow from what you just summed up"));
             assert!(note.contains("leave the repeated issue"));
         }
     }
