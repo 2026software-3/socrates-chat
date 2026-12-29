@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, isApiError } from '@/lib/api'
 import { useI18n } from '@/i18n'
 import { isLang, type Lang } from '@/i18n/define'
 import { clearChatDrafts } from '@/lib/chat-drafts'
 import { rememberLogin } from '@/lib/returning'
+import { announceAccount, onAccountAnnounced } from '@/lib/signed-in-account'
 import type { Me, Roles } from '@/lib/types'
 
 const LOGIN_PICK_KEY = 'lang-picked-before-login'
@@ -54,7 +55,8 @@ type AuthState =
   | { status: 'error' }
   | { status: 'disabled' }
   | { status: 'maintenance' }
-  | { status: 'authed'; me: Me }
+  /** `switched`：另一個分頁改用別的帳號登入，這個分頁的 `me` 已不是 cookie 對應的帳號 */
+  | { status: 'authed'; me: Me; switched?: boolean }
 
 type AuthValue = AuthState & {
   refresh: (signal?: AbortSignal) => Promise<void>
@@ -72,9 +74,28 @@ export function useAccountLanguage() {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'loading' })
   const { setLang } = useI18n()
+  const heard = useRef<string | null>(null)
+  const latestCheck = useRef(0)
+
+  /** 通知可能比實際的登入晚到（另一個分頁載入到一半），所以以 cookie 現在對應的帳號為準。 */
+  const checkAccount = useCallback(async (mine: string, announced: string) => {
+    const check = ++latestCheck.current
+    let current = announced
+    try {
+      current = (await api.get<Me>('/api/me')).id
+    } catch (e) {
+      if (isApiError(e) && e.status === 401) return
+    }
+    if (check !== latestCheck.current) return
+    if (current === mine && announced !== mine) announceAccount(mine)
+    setState((state) => state.status === 'authed' && state.me.id === mine
+      ? { ...state, switched: current !== mine }
+      : state)
+  }, [])
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const started = Date.now()
+    heard.current = null
     try {
       let me = await api.get<Me>('/api/me', signal)
       if (signal?.aborted) return
@@ -88,8 +109,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (signal?.aborted) return
       setLang(me.language)
       rememberLogin()
+      announceAccount(me.id)
       clearChatDrafts(me.id)
       setState({ status: 'authed', me })
+      if (heard.current !== null && heard.current !== me.id) void checkAccount(me.id, heard.current)
     } catch (e) {
       if (signal?.aborted) return
       if (isApiError(e) && e.status === 401) {
@@ -100,11 +123,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       else if (isApiError(e) && e.code === 'maintenance') setState({ status: 'maintenance' })
       else setState({ status: 'error' })
     }
-  }, [setLang])
+  }, [setLang, checkAccount])
 
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  const signedInId = state.status === 'authed' ? state.me.id : null
+  const switched = state.status === 'authed' && state.switched === true
+  useEffect(() => onAccountAnnounced((id) => {
+    heard.current = id
+    if (signedInId !== null && (switched || id !== signedInId)) void checkAccount(signedInId, id)
+  }), [signedInId, switched, checkAccount])
 
   const logout = useCallback(async () => {
     try {
@@ -116,7 +146,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const update = useCallback((me: Me) => setState({ status: 'authed', me }), [])
+  const update = useCallback((me: Me) => setState((state) =>
+    state.status === 'authed' && state.me.id !== me.id ? { ...state, switched: true } : { ...state, status: 'authed', me }), [])
 
   const value = useMemo<AuthValue>(() => ({ ...state, refresh, update, logout }), [state, refresh, update, logout])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

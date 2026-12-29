@@ -12,6 +12,7 @@ import { DisabledPage } from '@/features/auth/disabled-page'
 import { LoginPage } from '@/features/auth/login-page'
 import { ChangePasswordPage } from '@/features/auth/change-password-page'
 import { PendingPage } from '@/features/auth/pending-page'
+import { SwitchedPage } from '@/features/auth/switched-page'
 import { chatFeature } from '@/features/chat'
 import { complaintsFeature } from '@/features/complaints'
 import { dashboardFeature } from '@/features/dashboard'
@@ -19,7 +20,7 @@ import { studentFeature } from '@/features/student'
 import { MyClassroomsPage } from '@/features/student/my-classrooms-page'
 import { teacherFeature } from '@/features/teacher'
 import { useT } from '@/i18n'
-import type { Roles } from '@/lib/types'
+import type { Me, Roles } from '@/lib/types'
 import { hasLoggedInBefore } from '@/lib/returning'
 import { cn } from 'cn'
 import { Suspense, useState, type ReactNode } from 'react'
@@ -45,7 +46,6 @@ function Opening() {
 
 function Shell() {
   const auth = useAuth()
-  const { pathname } = useLocation()
   if (auth.status === 'loading') return <Opening />
   if (auth.status === 'error') {
     return (
@@ -57,7 +57,16 @@ function Shell() {
   if (auth.status === 'anon') return <Navigate to="/login" replace />
   if (auth.status === 'disabled') return <DisabledPage />
   if (auth.status === 'maintenance') return <MaintenancePage />
-  const { me } = auth
+  return (
+    <>
+      <SignedIn me={auth.me} />
+      {auth.switched && <SwitchedPage />}
+    </>
+  )
+}
+
+function SignedIn({ me }: { me: Me }) {
+  const { pathname } = useLocation()
   if (me.must_change_password) return <ChangePasswordPage />
   if (!hasAnyRole(me.roles)) return <PendingPage />
   return (

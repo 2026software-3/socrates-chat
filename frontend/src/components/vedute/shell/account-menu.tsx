@@ -89,7 +89,7 @@ export function AccountMenu({
       className="absolute top-full right-0 z-40 mt-px flex w-60 flex-col gap-0.5 border border-ink bg-paper px-4 pt-3 pb-2"
     >
       <div className="mb-1.5 border-b border-ink-faint pb-2.5">
-        <p className="type-body-strong truncate text-ink">{name}</p>
+        <p className="type-body-strong wrap-anywhere text-ink">{name}</p>
         <p className="type-note text-ink-soft">{roleText}</p>
       </div>
 
