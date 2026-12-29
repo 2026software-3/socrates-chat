@@ -1746,7 +1746,9 @@ async fn closing_requests(f: &Fixture) -> Vec<(bool, bool)> {
         .iter()
         .map(|r| {
             let last = &r.messages.last().unwrap().content;
-            (last.contains("CLOSE NOW"), last.contains("Whatever story"))
+            let closing = last.contains("OPTIONAL NATURAL CLOSURE");
+            let inquiry = last.contains("For ordinary inquiry, any story question");
+            (closing, inquiry)
         })
         .collect()
 }
