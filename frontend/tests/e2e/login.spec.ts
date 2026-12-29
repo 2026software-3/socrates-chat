@@ -48,6 +48,14 @@ test.describe('靜態版（減少動態或沒有 WebGL）', () => {
     await expect(page.locator('html')).not.toHaveAttribute('data-passage-seen')
   })
 
+  test('登入表單在頁面下方，登入後內頁仍從最上面開始', async ({ page, loginAs }) => {
+    await page.setViewportSize({ width: page.viewportSize()!.width, height: 480 }) // 內頁要比畫面高，才看得出有沒有捲動
+    await loginAs('student')
+    await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeGreaterThan(0)
+    expect(await page.evaluate(() => scrollY)).toBe(0)
+  })
+
   test('眼睛按鈕切換顯示密碼，焦點留在欄位', async ({ page }) => {
     const password = page.getByLabel('密碼', { exact: true })
     await password.fill('synthetic-password')

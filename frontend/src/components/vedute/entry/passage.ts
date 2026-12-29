@@ -70,6 +70,7 @@ export function leave(entry: HTMLElement | null, print: Print | null) {
 export function arrive(main: HTMLElement | null) {
   if (!arriving) return
   arriving = false
+  window.scrollTo(0, 0) // 靜態版的登入表單在頁面下方，內頁不沿用那時的捲動位置
   if (document.activeElement === document.body) main?.focus({ preventScroll: true })
   if (!waiting) return
 
