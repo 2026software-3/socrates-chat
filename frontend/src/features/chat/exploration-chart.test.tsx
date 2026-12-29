@@ -152,3 +152,43 @@ it('keeps the short label on the radar when the list shows the full claim', asyn
   expect((await screen.findAllByTestId('exploration-axis'))[0]).toHaveTextContent('我認為說謊有時對: 0 / 100')
   expect(screen.getByTestId('exploration-radar').querySelector('text')).toHaveTextContent(/^說謊有時對$/)
 })
+
+it('names a line by the student\'s claim when the model wrote an internal identifier as its label', async () => {
+  const view = make(3)
+  view.axes[0]!.label = 'choice_vs_determinism'
+  view.axes[1]!.label = 'moral_responsibility'
+  renderApp(<ExplorationChart view={view} />)
+  const axes = await screen.findAllByTestId('exploration-axis')
+  expect(axes[0]).toHaveTextContent('完整主張0: 0')
+  expect(axes[0]!.textContent?.match(/完整主張0/g)).toHaveLength(1)
+  expect(axes[1]).toHaveTextContent('完整主張1: 25')
+  expect(axes[2]).toHaveTextContent('核心論點2: 25')
+  expect(screen.queryByText(/choice|moral/)).not.toBeInTheDocument()
+})
+
+it('keeps ordinary labels in English, single words included', async () => {
+  const view = make(2)
+  view.axes[0]!.label = 'Fairness'
+  view.axes[1]!.label = 'self-defense'
+  renderApp(<ExplorationChart view={view} />)
+  expect(await screen.findByText(/^Fairness: 0/)).toBeInTheDocument()
+  expect(screen.getByText(/^self-defense: 25/)).toBeInTheDocument()
+})
+
+it('puts the claim, not the identifier, on the radar and drops the full stop from the title', async () => {
+  const view = make(3)
+  Object.assign(view.axes[0]!, { label: 'choice_vs_determinism', stance_summary: '人的選擇仍然是自由的。' })
+  renderApp(<ExplorationChart view={view} />)
+  const axes = await screen.findAllByTestId('exploration-axis')
+  expect(axes[0]!.textContent).toBe('人的選擇仍然是自由的: 0 / 100')
+  const labels = [...screen.getByTestId('exploration-radar').querySelectorAll('text')].map((label) => label.textContent)
+  expect(labels).toEqual(['人的選擇仍然是…', '核心論點1', '核心論點2'])
+})
+
+it('names a bar by the claim too, for screen readers', async () => {
+  const view = make(2)
+  view.axes[1]!.label = 'moral_responsibility'
+  renderApp(<ExplorationChart view={view} />)
+  expect(await screen.findByRole('img', { name: '完整主張1: 25' })).toBeInTheDocument()
+  expect(screen.queryByRole('img', { name: /moral/ })).not.toBeInTheDocument()
+})
