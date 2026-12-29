@@ -13,7 +13,7 @@ export const privacyMessages = defineMessages({
 
     'privacyPage.ai': '對話會送到哪裡',
     'privacyPage.ai.classroom.term': '教室活動',
-    'privacyPage.ai.classroom': '送往教師為教室選定的 AI 供應商，教室資訊會寫明是哪一家。有些供應商會再轉給實際執行模型的其他公司。',
+    'privacyPage.ai.classroom': '送往教師為教室選定的 AI 供應商，教室資訊會寫明是哪一家。有些供應商會再轉給實際執行模型的其他公司。較早建立的教室，教師尚未設定時，使用系統管理者設定的供應商。',
     'privacyPage.ai.practice.term': '個人練習',
     'privacyPage.ai.practice': '送往系統管理者設定的 AI 供應商。',
     'privacyPage.ai.books.term': '個人化推薦書單',
@@ -31,7 +31,7 @@ export const privacyMessages = defineMessages({
     'privacyPage.voice.live.term': '即時語音對話',
     'privacyPage.voice.live': '聲音送到本系統的伺服器辨識。',
     'privacyPage.voice.kept.term': '錄音',
-    'privacyPage.voice.kept': '本系統不保存錄音，只保存辨識後的文字。',
+    'privacyPage.voice.kept': '本系統的資料庫只保存辨識後的文字，不保存錄音。',
 
     'privacyPage.keep': '保存與刪除',
     'privacyPage.keep.until': '對話會保留到你刪除它，或帳號、活動、教室被刪除為止。',
@@ -50,7 +50,7 @@ export const privacyMessages = defineMessages({
 
     'privacyPage.ai': 'Where conversations are sent',
     'privacyPage.ai.classroom.term': 'Classroom activities',
-    'privacyPage.ai.classroom': 'To the AI provider the teacher chose for the classroom, which is named in the classroom information. Some providers pass conversations on to the other companies that run the models.',
+    'privacyPage.ai.classroom': 'To the AI provider the teacher chose for the classroom, which is named in the classroom information. Some providers pass conversations on to the other companies that run the models. Older classrooms the teacher has not set up yet use the provider set by the system administrators.',
     'privacyPage.ai.practice.term': 'Personal practice',
     'privacyPage.ai.practice': 'To the AI provider set by the system administrators.',
     'privacyPage.ai.books.term': 'Personalized reading list',
@@ -68,7 +68,7 @@ export const privacyMessages = defineMessages({
     'privacyPage.voice.live.term': 'Live voice conversation',
     'privacyPage.voice.live': 'Your voice is sent to this system’s server for recognition.',
     'privacyPage.voice.kept.term': 'Recordings',
-    'privacyPage.voice.kept': 'This system does not keep recordings, only the recognized text.',
+    'privacyPage.voice.kept': 'This system’s database keeps only the recognized text, not recordings.',
 
     'privacyPage.keep': 'Keeping and deleting',
     'privacyPage.keep.until': 'A conversation is kept until you delete it, or until the account, activity or classroom is deleted.',
@@ -87,7 +87,7 @@ export const privacyMessages = defineMessages({
 
     'privacyPage.ai': 'Adónde se envían las conversaciones',
     'privacyPage.ai.classroom.term': 'Actividades del aula',
-    'privacyPage.ai.classroom': 'Al proveedor de IA que el docente eligió para el aula, que se indica en la información del aula. Algunos proveedores reenvían las conversaciones a otras empresas que ejecutan los modelos.',
+    'privacyPage.ai.classroom': 'Al proveedor de IA que el docente eligió para el aula, que se indica en la información del aula. Algunos proveedores reenvían las conversaciones a otras empresas que ejecutan los modelos. Las aulas más antiguas que el docente aún no ha configurado usan el proveedor configurado por los administradores del sistema.',
     'privacyPage.ai.practice.term': 'Práctica personal',
     'privacyPage.ai.practice': 'Al proveedor de IA configurado por los administradores del sistema.',
     'privacyPage.ai.books.term': 'Lista de lecturas personalizada',
@@ -105,7 +105,7 @@ export const privacyMessages = defineMessages({
     'privacyPage.voice.live.term': 'Conversación por voz en directo',
     'privacyPage.voice.live': 'Tu voz se envía al servidor de este sistema para reconocerla.',
     'privacyPage.voice.kept.term': 'Grabaciones',
-    'privacyPage.voice.kept': 'Este sistema no guarda las grabaciones, solo el texto reconocido.',
+    'privacyPage.voice.kept': 'La base de datos de este sistema solo guarda el texto reconocido, no las grabaciones.',
 
     'privacyPage.keep': 'Conservación y eliminación',
     'privacyPage.keep.until': 'Una conversación se conserva hasta que la eliminas o hasta que se elimina la cuenta, la actividad o el aula.',

@@ -48,8 +48,10 @@ describe('privacy page', () => {
     expect(section('教師看得到什麼').getByText(/個人練習.*看不到/)).toBeInTheDocument()
     expect(section('管理者看得到什麼').getByText(/資料庫和備份.*個人練習/)).toBeInTheDocument()
     expect(section('對話會送到哪裡').getByText(/教師為教室選定的 AI 供應商/)).toBeInTheDocument()
+    expect(section('對話會送到哪裡').getByText(/較早建立的教室，教師尚未設定時，使用系統管理者設定的供應商/)).toBeInTheDocument()
     expect(section('對話會送到哪裡').getByText(/OpenAI 依其 API 資料政策/)).toBeInTheDocument()
     expect(section('語音會送到哪裡').getByText(/瀏覽器的廠商/)).toBeInTheDocument()
+    expect(section('語音會送到哪裡').getByText('本系統的資料庫只保存辨識後的文字，不保存錄音。')).toBeInTheDocument()
     expect(section('保存與刪除').getByText(/永久刪除自己的對話/)).toBeInTheDocument()
   })
 
