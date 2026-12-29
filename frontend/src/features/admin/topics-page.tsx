@@ -163,6 +163,7 @@ function TopicForm({
 }
 
 const TOPICS_PER_PAGE = 10
+const topicDialogLayout = 'max-h-dvh min-w-0 overflow-y-auto bg-surface sm:max-w-lg sm:p-6 lg:max-w-2xl'
 
 export function TopicsPage() {
   const t = useT()
@@ -401,7 +402,7 @@ export function TopicsPage() {
       </div>
 
       <Dialog open={creating} onOpenChange={setCreating}>
-        <DialogContent showCloseButton={false}>
+        <DialogContent className={topicDialogLayout} showCloseButton={false}>
           <DialogHeader>
             <DialogTitle>{t('admin.topics.create')}</DialogTitle>
             <DialogDescription>{t('admin.topics.createDesc')}</DialogDescription>
@@ -445,7 +446,7 @@ export function TopicsPage() {
       {reviewing ? <TopicDimensionsDialog key={reviewing.id} topic={reviewing} close={() => setReviewing(undefined)} /> : null}
 
       <Dialog open={editing !== undefined} onOpenChange={(o) => !o && setEditing(undefined)}>
-        <DialogContent showCloseButton={false}>
+        <DialogContent className={topicDialogLayout} showCloseButton={false}>
           <DialogHeader>
             <DialogTitle>{t('admin.topics.editTitle')}</DialogTitle>
             <DialogDescription>{t('admin.topics.editDesc')}</DialogDescription>

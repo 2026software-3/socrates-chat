@@ -673,4 +673,22 @@ describe('TopicsPage', () => {
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByRole('button', { name: 'Cancelar' })).toBeInTheDocument()
   })
+
+  it('makes the create and edit dialogs scrollable and wider', async () => {
+    mockTopics([topic('1', { title: 'Topic 1' })])
+    render()
+    await screen.findByText('Topic 1')
+
+    await userEvent.click(screen.getByRole('button', { name: '+ 新增題目' }))
+    const createDialog = await screen.findByRole('dialog')
+    expect(createDialog).toHaveClass('max-h-dvh', 'overflow-y-auto', 'sm:max-w-lg', 'lg:max-w-2xl')
+    await userEvent.click(within(createDialog).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('button', { name: '編輯「Topic 1」' }))
+    const editDialog = await screen.findByRole('dialog')
+    expect(editDialog).toHaveClass('max-h-dvh', 'overflow-y-auto', 'sm:max-w-lg', 'lg:max-w-2xl')
+    await userEvent.click(within(editDialog).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
 })
