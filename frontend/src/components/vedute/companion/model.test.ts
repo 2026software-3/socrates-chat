@@ -19,12 +19,12 @@ it('starts in the robe and sandals with the other slots empty', () => {
   expect(companion.slots.hat.children).toHaveLength(0)
 })
 
-it('offers the first twelve parts, three per slot, under stable identifiers', () => {
+it('offers every part under a stable identifier', () => {
   expect(partIds).toEqual({
-    clothes: ['robe_classic', 'robe_trim', 'top_06'],
-    shoes: ['sandals', 'sneakers', 'boots'],
+    clothes: ['robe_classic', 'robe_trim', 'top_06', 'lunar_gown'],
+    shoes: ['sandals', 'sneakers', 'boots', 'embroidered_shoes'],
     accessory: ['round', 'sunglasses', 'hoop'],
-    hat: ['olive_wreath', 'mortarboard', 'straw_hat'],
+    hat: ['olive_wreath', 'mortarboard', 'straw_hat', 'fortune_hat'],
   })
 })
 
@@ -90,7 +90,7 @@ it('keeps every clothes and shoes pair grounded and clear of each other', () => 
 it('hides the boot shafts inside long clothes and tucks the trousers of the suit into them', () => {
   companion.equip('shoes', 'boots')
   const intersects = (slot: Slot, y: number) => reach(companion.slots[slot], y)
-  for (const clothes of ['robe_classic', 'robe_trim', null]) {
+  for (const clothes of ['robe_classic', 'robe_trim', 'lunar_gown', null]) {
     companion.equip('clothes', clothes)
     const hem = bounds(companion.slots.clothes).min.y
     const top = bounds(companion.slots.shoes).max.y
@@ -112,6 +112,13 @@ it('keeps every hat above the glasses', () => {
       expect(bounds(companion.slots.hat).min.y).toBeGreaterThan(top)
     }
   }
+})
+
+it('keeps the wings of the fortune hat within the width of the plinth', () => {
+  companion.equip('hat', 'fortune_hat')
+  const { min, max } = bounds(companion.slots.hat)
+  // The plinth, 1.76 in radius, always fits the picture.
+  expect(Math.max(-min.x, max.x)).toBeLessThan(1.76)
 })
 
 it('tips the board of the graduation cap up over the face', () => {
@@ -149,6 +156,8 @@ it('draws the hem of each robe in the colour token of its pigment', () => {
   expect(hem('linenSageHem')).toBe('ff0000')
   painted.equip('clothes', 'robe_trim')
   expect(hem('linenGoldHem')).toBe('0000ff')
+  painted.equip('clothes', 'lunar_gown')
+  expect(hem('cinnabarHem')).toBe('0000ff')
   painted.dispose()
 })
 
