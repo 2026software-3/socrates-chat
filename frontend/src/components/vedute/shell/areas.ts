@@ -1,3 +1,4 @@
+import { roundFromHash } from '@/lib/round-hash'
 import { openScreens } from '@/lib/open-screens'
 import type { MessageKey } from '@/i18n'
 import type { Roles } from '@/lib/types'
@@ -182,12 +183,6 @@ export const ROLE_HOME: Record<ShellRole, string> = {
   admin: '/admin',
 }
 
-export const ROLE_FOOTNOTE_KEY: Record<ShellRole, MessageKey> = {
-  student: 'shell.foot.student',
-  teacher: 'shell.foot.teacher',
-  admin: 'shell.foot.admin',
-}
-
 function matchesPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`)
 }
@@ -274,11 +269,13 @@ const ARGUMENT_TREE_RE = /^\/conversations\/([^/]+)\/argument-tree$/
 const TRANSCRIPT_RE = /^\/(teacher|admin)\/classrooms\/([^/]+)\/conversations\/([^/]+)$/
 const STUDENT_SUMMARY_RE = /^\/(teacher|admin)\/classrooms\/([^/]+)\/students\/([^/]+)$/
 
-export function resolveFocusConfig(pathname: string, role: ShellRole): FocusConfig | null {
+export function resolveFocusConfig(pathname: string, role: ShellRole, hash = ''): FocusConfig | null {
   if (CONVERSATION_RE.test(pathname)) {
     return {
-      backTo: '/conversations',
-      backLabelKey: 'shell.focus.backToConversations',
+      // 從邏輯樹跳到某一回合時，返回的是邏輯樹
+      ...(roundFromHash(hash) === null
+        ? { backTo: '/conversations', backLabelKey: 'shell.focus.backToConversations' as const }
+        : { backTo: `${pathname}/argument-tree`, backLabelKey: 'shell.focus.backToArgumentTree' as const }),
       titleKey: 'shell.focus.conversation',
       numeral: 'Γ',
       building: 'zeus',
@@ -287,7 +284,7 @@ export function resolveFocusConfig(pathname: string, role: ShellRole): FocusConf
   const argumentTree = pathname.match(ARGUMENT_TREE_RE)
   if (argumentTree) {
     return {
-      backTo: `/conversations/${argumentTree[1]}`,
+      backTo: `/conversations/${argumentTree[1]}#summary`,
       backLabelKey: 'shell.focus.backToConversation',
       titleKey: 'shell.focus.argumentTree',
       numeral: 'Γ',

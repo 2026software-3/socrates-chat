@@ -4,7 +4,7 @@ import { X } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/vedute/button'
 import { useT } from '@/i18n'
-import { ROLE_FOOTNOTE_KEY, buildingNameKey, type BuildingId, type ShellArea, type ShellRole } from './areas'
+import { buildingNameKey, type BuildingId, type ShellArea } from './areas'
 import { useFocusTrap } from './focus-trap'
 import { AgoraPlan } from './agora-plan'
 import { useAnimatedPresence } from './presence'
@@ -96,7 +96,6 @@ export function LegendList({
 }
 
 export type SidebarProps = {
-  role: ShellRole
   areas: ShellArea[]
   currentArea?: ShellArea
   onNavigate?: () => void
@@ -104,7 +103,7 @@ export type SidebarProps = {
   className?: string
 }
 
-export function Sidebar({ role, areas, currentArea, onNavigate, footerExtra, className }: SidebarProps) {
+export function Sidebar({ areas, currentArea, onNavigate, footerExtra, className }: SidebarProps) {
   const t = useT()
   const navigate = useNavigate()
   const [hovered, setHovered] = useState<BuildingId | null>(null)
@@ -157,8 +156,6 @@ export function Sidebar({ role, areas, currentArea, onNavigate, footerExtra, cla
       <div className="flex-1" />
 
       {footerExtra}
-
-      <p className="type-note text-ink-soft">{t(ROLE_FOOTNOTE_KEY[role])}</p>
     </div>
   )
 }
@@ -167,7 +164,6 @@ export type SidebarDrawerProps = {
   open: boolean
   onClose: () => void
   returnFocusTo?: RefObject<HTMLElement | null>
-  role: ShellRole
   areas: ShellArea[]
   currentArea?: ShellArea
   footerExtra?: ReactNode
@@ -179,7 +175,6 @@ export function SidebarDrawer({
   open,
   onClose,
   returnFocusTo,
-  role,
   areas,
   currentArea,
   footerExtra,
@@ -222,7 +217,6 @@ export function SidebarDrawer({
           </Button>
         </div>
         <Sidebar
-          role={role}
           areas={areas}
           currentArea={currentArea}
           onNavigate={onClose}

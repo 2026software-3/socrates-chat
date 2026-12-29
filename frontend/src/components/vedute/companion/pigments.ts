@@ -36,6 +36,8 @@ export const pigments = definePigments({
   shirt: { wash: 'companion-eye', hatch: 0.6, rim: 0.75 },
   lapel: { wash: 'companion-lapel', hatch: 0.7, rim: 0.75 },
   sage: { wash: 'companion-sage', hatch: 0.9, rim: 1 },
+  cinnabar: { wash: 'companion-cinnabar', hatch: 0.8, rim: 1 },
+  cinnabarHem: { wash: 'companion-cinnabar', hatch: 0.8, rim: 1, hem: 'color-ochra-graphic' },
   ivory: { wash: 'color-ochra-wash', hatch: 0, rim: 0 },
 
   // Leather, metal and other materials

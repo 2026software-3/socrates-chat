@@ -1,8 +1,7 @@
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{StatusCode, header},
-    response::IntoResponse,
+    http::StatusCode,
     routing::{delete, get},
 };
 use chrono::{DateTime, Utc};
@@ -53,7 +52,7 @@ pub(crate) struct AdminKeyItem {
 pub(crate) async fn list_keys(
     RequireAdmin(_): RequireAdmin,
     State(state): State<AppState>,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Json<Vec<AdminKeyItem>>, ApiError> {
     type Row = (
         Uuid,
         String,
@@ -87,7 +86,7 @@ pub(crate) async fn list_keys(
             },
         )
         .collect();
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(items)))
+    Ok(Json(items))
 }
 
 #[utoipa::path(

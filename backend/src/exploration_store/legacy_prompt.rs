@@ -5,7 +5,6 @@
 use super::*;
 
 /// 舊版對照組提示：v0.2.10／v0.2.11 在最後加上學生要求結束時的規則，更早的版本維持原樣。
-/// 策略版本的包裝由 `exploration_store::local_prompt` 處理。
 pub(super) fn local_prompt(context: &Context, title: &str, language: &str) -> String {
     let prompt = local_prompt_layers(context, title, language);
     if ![
@@ -32,34 +31,12 @@ fn stop_request_rule(language: &str) -> String {
     )
 }
 fn local_prompt_layers(context: &Context, title: &str, language: &str) -> String {
-    if context.prompt_version == crate::exploration_strategy::LEGACY_PROMPT_VERSION {
-        let mut base = context.clone();
-        base.prompt_version = ACKNOWLEDGING_LOCAL_PROMPT_VERSION.into();
-        let response_language = context
-            .registry
-            .strategy
-            .as_ref()
-            .and_then(|s| s.policy.test_response_language.as_deref())
-            .unwrap_or(language);
-        return format!(
-            "{}{}",
-            local_prompt_layers(&base, title, response_language).replacen(
-                ACKNOWLEDGING_LOCAL_PROMPT_VERSION,
-                crate::exploration_strategy::LEGACY_PROMPT_VERSION,
-                1
-            ),
-            crate::exploration_strategy::prompt(context)
-        );
-    }
     if !uses_local_references(context) {
         return local_prompt_inner(context, title, language);
     }
     let mut encoded = context.clone();
     encoded.registry = crate::exploration_references::LocalReferences::new(&context.registry)
         .prompt_registry(&context.registry);
-    if context.registry.strategy.is_some() {
-        encoded.registry = crate::exploration_strategy::prompt_selection(&encoded.registry);
-    }
     let prompt = local_prompt_inner(&encoded, title, language);
     let transport = format!(
         "{prompt}\nReference transport: use exact case-sensitive B1/B2 branch, E1/E2 event, D1/D2 debt and Q1 question references from this turn's ledger, never invent or retype UUIDs. For ADD use a fresh NEW1/NEW2 temporary reference and use it consistently in this response; never ADD with an existing B reference. References are turn-local; read the current ledger.\nAxis semantics: an axis is a distinct student-supported line of argument, not a fixed dimension or every reason sentence. ADD a branch with CORE_CLAIM when the student introduces an independently discussable position or criterion. UPDATE only to clarify the same position; do not overwrite an existing axis with another criterion. Reasons, assumptions and counterexample answers remain events on their relevant branch. Multiple independent student-supported positions may produce multiple ADD operations (respect operation limits); do not invent positions from AI examples or force an axis count. Stance change: when the student abandons an earlier position for a different one (not merely adding a condition or exception to it), ADD the new position with CORE_CLAIM and set supersedes to the earlier line's B reference; the server keeps that line as history, marked revised, and it accepts no further events, questions or debts, so all later content about the new position goes to the new line. Lines under superseded_lines_read_only are only for comparing old and new reasons. Use REVISE only when the student restates the same line in corrected or narrowed form. Otherwise supersedes is null. New aspect: a question that opens a different aspect of the topic sets opens_topic=true and branch=null (it is not part of an existing line). When the student substantively answers such a question with a position or criterion on that aspect, ADD it as a new line with CORE_CLAIM instead of filing it as NEW_REASON on an earlier line; use an earlier line only if the answer merely restates it. Evidence must quote the student's exact text, including typos. next_question.text must match the visible question exactly. If events is empty use NO_PROGRESS."

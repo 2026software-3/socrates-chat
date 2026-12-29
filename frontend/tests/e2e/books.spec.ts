@@ -11,10 +11,19 @@ async function open(page: Page, path = '/teacher/books', scenario = 'library') {
 }
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
-test('browses editions and imports a searched title', async ({ page, loginAs }) => {
+test('browses editions and imports a searched title', async ({ page, loginAs }, info) => {
   await loginAs('teacher')
   await open(page)
-  await expect(button(page, '編輯「正義的兩難」')).toBeVisible()
+  const more = button(page, '版本「正義的兩難」的更多操作')
+  // The actions stay on one line at every width; narrow screens edit from the menu.
+  expect((await more.boundingBox())!.y).toBe((await button(page, '查看「正義的兩難」').boundingBox())!.y)
+  if (info.project.name === 'mobile') {
+    await expect(button(page, '編輯「正義的兩難」')).toBeHidden()
+    await more.click()
+    await page.getByRole('menuitem', { name: '編輯「正義的兩難」' }).click()
+    await expect(page.getByLabel('書名（必填）')).toHaveValue('正義的兩難')
+    await button(page, '取消').click()
+  } else await expect(button(page, '編輯「正義的兩難」')).toBeVisible()
   await expect(button(page, '編輯「A Question of Justice」')).toHaveCount(0)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'library.png')
@@ -61,7 +70,7 @@ test('admin checks deletion impact and cancels', async ({ page, loginAs }) => {
   await expect(page.getByText('影響 1 份題目書單、2 份活動題目書單。')).toBeVisible()
   await expectNoA11yViolations(page)
   await button(page, '取消').click()
-  await expect(button(page, '編輯「A Question of Justice」')).toBeVisible()
+  await expect(button(page, '查看「A Question of Justice」')).toBeVisible()
 })
 
 for (const activity of [false, true])

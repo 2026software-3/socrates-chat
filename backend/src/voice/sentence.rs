@@ -48,6 +48,46 @@ impl SentenceSplitter {
         }
     }
 
+    fn emit_segment(
+        &mut self,
+        start: usize,
+        end: usize,
+        ws_from: usize,
+        out: &mut Vec<SentenceChunk>,
+    ) -> usize {
+        let sentence_end_chars = self.consumed_chars + self.buffer[start..end].chars().count();
+        let next_start = skip_whitespace(&self.buffer, ws_from);
+        self.consumed_chars += self.buffer[start..next_start].chars().count();
+        push_trimmed(out, &self.buffer[start..end], sentence_end_chars);
+        next_start
+    }
+
+    fn finalize_drain(
+        &mut self,
+        start: usize,
+        unresolved: Option<usize>,
+        final_flush: bool,
+        out: &mut Vec<SentenceChunk>,
+    ) {
+        if start > 0 {
+            if start == self.buffer.len() {
+                self.buffer.clear();
+            } else {
+                self.buffer.drain(..start);
+            }
+        }
+        self.scanned = match unresolved {
+            Some(pos) => pos.saturating_sub(start),
+            None => self.buffer.len(),
+        };
+        if final_flush && !self.buffer.is_empty() {
+            let tail = std::mem::take(&mut self.buffer);
+            self.scanned = 0;
+            self.consumed_chars += tail.chars().count();
+            push_trimmed(out, &tail, self.consumed_chars);
+        }
+    }
+
     fn drain_zh(&mut self, final_flush: bool) -> Vec<SentenceChunk> {
         let mut out = Vec::new();
         let mut start = 0usize;
@@ -85,65 +125,34 @@ impl SentenceSplitter {
             }
             let segment = &self.buffer[start..end];
             self.consumed_chars += segment.chars().count();
-            let trimmed = segment.trim();
-            if !trimmed.is_empty() {
-                out.push(SentenceChunk {
-                    text: trimmed.to_string(),
-                    text_end_chars: self.consumed_chars,
-                });
-            }
+            push_trimmed(&mut out, segment, self.consumed_chars);
             start = end;
             idx = end;
         }
 
-        if start > 0 {
-            if start == len {
-                self.buffer.clear();
-            } else {
-                self.buffer.drain(..start);
-            }
-        }
-        self.scanned = self.buffer.len();
-
-        if final_flush && !self.buffer.is_empty() {
-            let tail = std::mem::take(&mut self.buffer);
-            self.scanned = 0;
-            self.consumed_chars += tail.chars().count();
-            let trimmed = tail.trim();
-            if !trimmed.is_empty() {
-                out.push(SentenceChunk {
-                    text: trimmed.to_string(),
-                    text_end_chars: self.consumed_chars,
-                });
-            }
-        }
+        self.finalize_drain(start, None, final_flush, &mut out);
         out
     }
 
     fn drain_latin(&mut self, final_flush: bool) -> Vec<SentenceChunk> {
         let mut out = Vec::new();
         let mut start = 0usize;
-        let bytes = self.buffer.as_bytes();
-        let n = bytes.len();
+        let n = self.buffer.len();
         let mut i = self.scanned.min(n);
         let mut first_unresolved: Option<usize> = None;
 
         while i < n {
-            let b = bytes[i];
+            let b = self.buffer.as_bytes()[i];
             if matches!(b, b'.' | b'!' | b'?') {
-                if b == b'.' && is_decimal(bytes, i) {
-                    i += 1;
-                    continue;
-                }
-                if b == b'.' && is_abbreviation(&self.buffer[start..i]) {
+                if b == b'.'
+                    && (is_decimal(self.buffer.as_bytes(), i)
+                        || is_abbreviation(&self.buffer[start..i]))
+                {
                     i += 1;
                     continue;
                 }
                 let mut j = i + 1;
-                while j < n {
-                    let Some(close) = self.buffer[j..].chars().next() else {
-                        break;
-                    };
+                while let Some(close) = self.buffer[j..].chars().next() {
                     if matches!(close, '"' | '\'' | '”' | '’' | ')' | ']') {
                         j += close.len_utf8();
                     } else {
@@ -152,51 +161,20 @@ impl SentenceSplitter {
                 }
                 if j == n {
                     if final_flush {
-                        let candidate = self.buffer[start..j].trim();
-                        let sentence_end_chars =
-                            self.consumed_chars + self.buffer[start..j].chars().count();
-                        self.consumed_chars = sentence_end_chars;
-                        if !candidate.is_empty() {
-                            out.push(SentenceChunk {
-                                text: candidate.to_string(),
-                                text_end_chars: sentence_end_chars,
-                            });
-                        }
-                        start = j;
+                        start = self.emit_segment(start, j, j, &mut out);
                         first_unresolved = None;
                     } else {
                         first_unresolved = first_unresolved.or(Some(i));
                     }
                     break;
                 }
-                let at_ws = self.buffer[j..]
+                if self.buffer[j..]
                     .chars()
                     .next()
-                    .is_some_and(char::is_whitespace);
-                if at_ws {
-                    let candidate = self.buffer[start..j].trim();
-                    let sentence_end_chars =
-                        self.consumed_chars + self.buffer[start..j].chars().count();
-                    let mut next_start = j;
-                    while next_start < n {
-                        let Some(ws) = self.buffer[next_start..].chars().next() else {
-                            break;
-                        };
-                        if ws.is_whitespace() {
-                            next_start += ws.len_utf8();
-                        } else {
-                            break;
-                        }
-                    }
-                    self.consumed_chars += self.buffer[start..next_start].chars().count();
-                    if !candidate.is_empty() {
-                        out.push(SentenceChunk {
-                            text: candidate.to_string(),
-                            text_end_chars: sentence_end_chars,
-                        });
-                    }
-                    start = next_start;
-                    i = next_start;
+                    .is_some_and(char::is_whitespace)
+                {
+                    start = self.emit_segment(start, j, j, &mut out);
+                    i = start;
                     first_unresolved = None;
                     continue;
                 }
@@ -204,60 +182,38 @@ impl SentenceSplitter {
                 continue;
             }
             if b == b'\n' {
-                let candidate = self.buffer[start..i].trim();
-                let sentence_end_chars =
-                    self.consumed_chars + self.buffer[start..i].chars().count();
-                let mut next_start = i + 1;
-                while next_start < n {
-                    let Some(ws) = self.buffer[next_start..].chars().next() else {
-                        break;
-                    };
-                    if ws.is_whitespace() {
-                        next_start += ws.len_utf8();
-                    } else {
-                        break;
-                    }
-                }
-                self.consumed_chars += self.buffer[start..next_start].chars().count();
-                if !candidate.is_empty() {
-                    out.push(SentenceChunk {
-                        text: candidate.to_string(),
-                        text_end_chars: sentence_end_chars,
-                    });
-                }
-                start = next_start;
-                i = next_start;
+                start = self.emit_segment(start, i, i + 1, &mut out);
+                i = start;
                 first_unresolved = None;
                 continue;
             }
             i += 1;
         }
 
-        if start > 0 {
-            if start == n {
-                self.buffer.clear();
-            } else {
-                self.buffer.drain(..start);
-            }
-        }
-        self.scanned = match first_unresolved {
-            Some(pos) => pos.saturating_sub(start),
-            None => self.buffer.len(),
-        };
-        if final_flush && !self.buffer.is_empty() {
-            let tail = std::mem::take(&mut self.buffer);
-            self.scanned = 0;
-            self.consumed_chars += tail.chars().count();
-            let trimmed = tail.trim();
-            if !trimmed.is_empty() {
-                out.push(SentenceChunk {
-                    text: trimmed.to_string(),
-                    text_end_chars: self.consumed_chars,
-                });
-            }
-        }
+        self.finalize_drain(start, first_unresolved, final_flush, &mut out);
         out
     }
+}
+
+fn push_trimmed(out: &mut Vec<SentenceChunk>, segment: &str, text_end_chars: usize) {
+    let trimmed = segment.trim();
+    if !trimmed.is_empty() {
+        out.push(SentenceChunk {
+            text: trimmed.to_string(),
+            text_end_chars,
+        });
+    }
+}
+
+fn skip_whitespace(buf: &str, mut pos: usize) -> usize {
+    while let Some(ws) = buf[pos..].chars().next() {
+        if ws.is_whitespace() {
+            pos += ws.len_utf8();
+        } else {
+            break;
+        }
+    }
+    pos
 }
 
 #[inline]

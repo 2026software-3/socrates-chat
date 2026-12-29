@@ -4,7 +4,7 @@ import {
 } from 'three'
 import { arm } from './figure'
 import type { PigmentName } from './pigments'
-import { cord, group, mesh, oval, ring, sides, type Triple } from './shapes'
+import { blossom, cord, group, mesh, oval, ring, sides, turned, type Triple } from './shapes'
 
 type Point = [number, number]
 const flat: Triple = [Math.PI / 2, 0, 0]
@@ -15,6 +15,18 @@ function fabric(part: Group, pigment: PigmentName, profile: Point[], depth: numb
   for (const point of outline) point.x = Math.max(0, point.x)
   mesh(part, new LatheGeometry(outline, 44), pigment, { scale: [1, 1, depth] })
   return outline
+}
+
+/** Depth of the front of a garment at a point of its pattern, so details can lie on the cloth. */
+const frontOf = (outline: Vector2[], depth: number) => (x: number, y: number) => {
+  let radius = 0
+  for (let i = 1; i < outline.length; i++) {
+    const a = outline[i - 1]!
+    const b = outline[i]!
+    const t = (y - a.y) / (b.y - a.y)
+    if (t >= 0 && t <= 1) radius = Math.max(radius, a.x + t * (b.x - a.x))
+  }
+  return depth * Math.sqrt(Math.max(0.002, radius * radius - x * x))
 }
 
 function shortSleeves(part: Group) {
@@ -73,16 +85,8 @@ export function plainShirt(part: Group) {
 
 // Follow the jacket surface with a separate shirt and two folded lapels.
 function tailoring(part: Group, outline: Vector2[]) {
-  function surface(x: number, y: number) {
-    let radius = 0
-    for (let i = 1; i < outline.length; i++) {
-      const a = outline[i - 1]!
-      const b = outline[i]!
-      const t = (y - a.y) / (b.y - a.y)
-      if (t >= 0 && t <= 1) radius = Math.max(radius, a.x + t * (b.x - a.x))
-    }
-    return 0.65 * Math.sqrt(Math.max(0.002, radius * radius - x * x)) + 0.016
-  }
+  const front = frontOf(outline, 0.65)
+  const surface = (x: number, y: number) => front(x, y) + 0.016
 
   // Subdivide the flat pattern before projecting it onto the curved torso.
   function patch(points: Point[], pigment: PigmentName, lift = 0) {
@@ -137,5 +141,41 @@ export function suit(part: Group) {
     const sleeve = arm(part, s)
     oval(sleeve, 'linen', [0, -0.32, 0], [0.21, 0.49, 0.235])
     mesh(sleeve, new CylinderGeometry(0.168, 0.17, 0.075, 24), 'lapel', { position: [0, -0.64, 0] })
+  }
+}
+
+/** A red New Year gown: standing collar, a slanted closing with knotted buttons and a gold fret along the hem. */
+export function lunarGown(part: Group) {
+  const depth = 0.69
+  const outline = fabric(part, 'cinnabarHem', [
+    [0, 0.6], [0.6, 0.6], [0.7, 0.66], [0.685, 0.85], [0.62, 1.42], [0.575, 1.85],
+    [0.565, 2.28], [0.53, 2.43], [0.38, 2.54], [0.2, 2.58], [0, 2.58],
+  ], depth)
+  const front = frontOf(outline, depth)
+  const on = (x: number, y: number, lift: number): Triple => [x, y, front(x, y) + lift]
+  ring(part, 'gold', 0.69, 0.022, { position: [0, 0.68, 0], rotation: flat, scale: [1, depth, 1] })
+  turned(part, 'cinnabar', [[0.2, 2.5], [0.29, 2.52], [0.27, 2.7], [0.22, 2.7]], { scale: [1, 1, 0.85] }, 28)
+  ring(part, 'gold', 0.255, 0.02, { position: [0, 2.7, 0], rotation: flat, scale: [1, 0.85, 1] })
+
+  // The closing slants from the collar to the wearer's right side, then runs straight down.
+  const closing: Point[] = [[0, 2.5], [-0.08, 2.36], [-0.23, 2.2], [-0.38, 2.07], [-0.435, 1.9], [-0.44, 1.5], [-0.46, 1.1], [-0.48, 0.92]]
+  cord(part, 'gold', 0.021, closing.map(([x, y]) => on(x, y, 0.008)))
+  for (const [x, y, tilt] of [[-0.1, 2.335, -0.7], [-0.29, 2.145, -0.8], [-0.437, 1.72, 0], [-0.445, 1.38, 0]] as const) {
+    const knot = group(part, { position: on(x, y, 0.03), rotation: [0, 0.85 * Math.asin(x / 0.62), tilt] })
+    for (const s of sides) ring(knot, 'gold', 0.034, 0.012, { position: [0.072 * s, 0, 0], scale: [1.35, 0.8, 1] })
+    oval(knot, 'gold', [0, 0, 0.012], [0.032, 0.032, 0.026])
+  }
+
+  const roundel = group(part, { position: on(0, 1.62, 0.014), rotation: [-0.06, 0, 0] })
+  ring(roundel, 'gold', 0.18, 0.012)
+  blossom(roundel, 'gold', 'cinnabar', 0.085)
+
+  const shoulder = new SplineCurve([
+    [0.27, -0.7], [0.258, -0.5], [0.24, -0.25], [0.222, -0.06], [0.17, 0.07], [0.09, 0.125], [0, 0.14],
+  ].map(([r, y]) => new Vector2(r, y))).getPoints(18)
+  for (const s of sides) {
+    const sleeve = arm(part, s)
+    turned(sleeve, 'cinnabar', [[0.2, -0.7], ...shoulder.map(({ x, y }): Point => [Math.max(0, x), y])], {}, 28)
+    turned(sleeve, 'gold', [[0.262, -0.71], [0.284, -0.71], [0.278, -0.6], [0.258, -0.6]], {}, 28)
   }
 }

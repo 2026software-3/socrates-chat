@@ -243,7 +243,6 @@ html:has(.entry[data-motion='moving']:not([data-lit], [data-phase='login'])) { b
     .entry-hero { top: 128px; width: min(600px, 80vw); translate: none; }
     .entry-say { top: auto; bottom: calc(100% - var(--entry-talk, 40%)); width: min(600px, 80vw); translate: none; }
     .entry-login { inset: var(--entry-form, auto) 0 0; place-items: start center; width: auto; padding: 0 24px max(20px, env(safe-area-inset-bottom)); }
-    .entry-form:has(> [data-kind='error']) .entry-or ~ .entry-hint { display: none; } /* 有錯誤訊息時讓出一行，按鈕不被擠出去 */
   }
   &[data-mode='phone'] {
     --entry-title: clamp(33px, 11.2vw, 54px);
@@ -263,7 +262,9 @@ html:has(.entry[data-motion='moving']:not([data-lit], [data-phase='login'])) { b
     .entry-full { top: 84px; }
     .entry-full h2 { padding-inline: 24px; font-size: var(--entry-line); }
     .entry-full br { display: inline; }
-    .entry-form { width: min(440px, 100%); }
+    /* 長螢幕：欄位與按鈕之間平均拉開，最多多 120px，其餘上下均分；出現錯誤訊息時自己收緊 */
+    .entry-login { grid-template-rows: minmax(min-content, 1fr); align-items: safe center; }
+    .entry-form { width: min(440px, 100%); min-height: min(100%, var(--entry-airy, 0px)); align-content: space-between; }
     .entry-heading { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; }
     .entry-heading .entry-greek { font-size: 13px; }
     .entry-field { margin-top: 8px; }
@@ -305,12 +306,19 @@ html:has(.entry[data-motion='moving']:not([data-lit], [data-phase='login'])) { b
   color: var(--color-ink);
   font-size: 14px;
   line-height: 1.5;
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100vw - 16px); /* 最窄的手機放不下時換行 */
   pointer-events: none;
   opacity: 0;
 }
 .entry-tag[data-shown] { opacity: 1; transition: opacity .18s; }
 .entry-tag b { font-size: 16px; color: var(--color-chalk-deep); }
+
+/* 登入後的轉場（passage.ts）：疊在內頁上，碰不到，也不攔操作 */
+.entry-passage { position: fixed; z-index: 60; inset: 0; overflow: clip; pointer-events: none; }
+.entry-passage > .entry { position: absolute; inset: 0; will-change: opacity; }
+:is(.entry-print, .entry-hoop) { position: absolute; will-change: transform, opacity; }
+.entry-hoop { border: 0 solid var(--color-ink); border-radius: 50%; }
 
 /* ==== 靜態版：減少動態，或沒有 WebGL ==== */
 .entry[data-motion='still'] {
