@@ -297,7 +297,7 @@ const e2eHandlers = [
   http.get('/api/classrooms', () => HttpResponse.json(CLASSROOMS)),
   http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [E2E_ACCOUNTS.teacher] })),
   http.get('/api/dashboard/class', () =>
-    HttpResponse.json({ masked: true, students_total: 1, students_participating: 0, completed: 0, activities: [] }),
+    HttpResponse.json({ masked: true, students_total: 1, students_participating: 0, activities: [] }),
   ),
   http.get('/api/topics', () => HttpResponse.json(CATALOG.topics)),
   http.get('/api/topics/:id', ({ params }) =>
@@ -637,7 +637,7 @@ export function startWorker() {
   }
   const rosterScenario = sessionStorage.getItem('e2e-classroom-roster-scenario')
   if (rosterScenario === 'roster' || rosterScenario === 'error-then-empty') {
-    mockClassroomRoster(worker, rosterScenario)
+    mockClassroomRoster(worker, rosterScenario, currentRole() === 'admin')
   }
   const summaryScenario = sessionStorage.getItem('e2e-summary-scenario')
   if (summaryScenario) {
