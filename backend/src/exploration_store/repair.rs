@@ -38,6 +38,7 @@ pub(super) fn eligible(c: &Context) -> bool {
 /// message. The caller holds the conversation lock and has already deleted every later
 /// message, which cascades to their evaluations and jobs but not to the stored registry.
 /// Jobs of earlier turns stay queued; they were built on the state restored here.
+/// Applies to every dynamic conversation, with or without the background repair.
 pub(crate) async fn rewind(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
@@ -45,16 +46,15 @@ pub(crate) async fn rewind(
 ) -> Result<(), sqlx::Error> {
     let prior: Option<Json<Registry>> = sqlx::query_scalar(
         "SELECT state FROM exploration_states WHERE conversation_id=$1
-           AND repair_enabled AND mode='dynamic' AND prompt_version=$2 FOR UPDATE",
+           AND mode='dynamic' FOR UPDATE",
     )
     .bind(id)
-    .bind(LOCAL_PROMPT_VERSION)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(Json(old)) = prior else {
         return Ok(());
     };
-    if !old.local_autonomy || old.strategy.is_some() || old.strategy_ab.is_some() {
+    if !old.local_autonomy {
         return Ok(());
     }
     let kept: Option<(i64, Option<Json<Registry>>)> = sqlx::query_as(
@@ -76,6 +76,10 @@ pub(crate) async fn rewind(
             let mut fresh = Registry::new(old.parameters.clone())
                 .map_err(|_| sqlx::Error::Protocol("invalid rewind parameters".into()))?;
             fresh.local_autonomy = true;
+            fresh.strategy = old
+                .strategy
+                .map(|s| crate::exploration_strategy::State::new(s.policy));
+            fresh.strategy_ab = old.strategy_ab;
             if let Some((revision, _)) = unknown {
                 fresh.revision = revision as u64;
                 fresh.partial = true;
@@ -564,7 +568,17 @@ impl Work {
             return None;
         }
         let b = &self.original_batch.as_ref()?.0;
-        Some(patch::paths(&self.initial_reason, b))
+        let paths = patch::paths(&self.initial_reason, b);
+        // Without a field that may be corrected, only a new recording can keep the answer.
+        (!paths.is_empty() || self.about_the_question()).then_some(paths)
+    }
+
+    /// Settled from the reply alone, without asking a model.
+    fn about_the_question(&self) -> bool {
+        matches!(
+            self.initial_reason.as_str(),
+            "question_reply_mismatch" | "missing_question_binding"
+        )
     }
 
     /// The described question is not in the reply, and the reply has no question mark. It may ask
@@ -802,6 +816,18 @@ async fn finish(
     )
     .await?
     .is_some();
+    // The model still says that the student added something, and still recorded nothing. The turn
+    // stands, but the answer is missing: that is no repair.
+    let missing = accepted
+        && fixed.is_some_and(|b| {
+            b["student_added"] == "something_new"
+                && b["events"].as_array().is_some_and(Vec::is_empty)
+        });
+    let method = if missing {
+        "answer_still_missing"
+    } else {
+        method
+    };
     let paths = match (job.original_batch.as_ref(), fixed) {
         (Some(old), Some(new)) => policy::changes(&old.0, new),
         _ => Value::Null,
@@ -813,7 +839,16 @@ async fn finish(
         WHERE conversation_id=$1 AND student_message_id=$2 AND ai_message_id=$3 AND rule_version=$5")
         .bind(job.conversation_id).bind(job.student_message_id).bind(job.ai_message_id)
         .bind(Json(audit)).bind(super::local_rule_version(&c.registry)).execute(&mut *tx).await?;
-    mark(&mut tx, job, if accepted { "applied" } else { "rejected" }).await?;
+    mark(
+        &mut tx,
+        job,
+        if accepted && !missing {
+            "applied"
+        } else {
+            "rejected"
+        },
+    )
+    .await?;
     tx.commit().await
 }
 
@@ -861,11 +896,7 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
             return Ok(true);
         }
         let scope = job.scope(&c);
-        if matches!(
-            job.initial_reason.as_str(),
-            "question_reply_mismatch" | "missing_question_binding"
-        ) && !job.question_unclear()
-        {
+        if job.about_the_question() && !job.question_unclear() {
             // A stale or ambiguous reference is never an excuse to guess an old binding.
             let original = job
                 .original_batch
@@ -892,18 +923,6 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
                 )
                 .await?;
             }
-            return Ok(true);
-        }
-        if scope.as_ref().is_some_and(Vec::is_empty) {
-            finish(
-                &state.pool,
-                &job,
-                &c,
-                job.original_batch.as_ref().map(|v| &v.0),
-                "no_safe_field",
-                &normalized,
-            )
-            .await?;
             return Ok(true);
         }
         // Save the attempt before sending. A crash after this point sacrifices

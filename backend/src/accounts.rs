@@ -54,7 +54,7 @@ pub fn routes() -> Router<AppState> {
         ("id" = Uuid, Path, description = "教室 ID"),
         ("limit" = Option<u16>, Query, description = "1–200，預設 50"),
         ("cursor" = Option<String>, Query, description = "前頁 next_cursor；只對產生它時的 q 有效，換搜尋條件要從第一頁開始"),
-        ("q" = Option<String>, Query, description = "搜尋電子郵件或顯示名稱（不分大小寫的子字串，最多 100 字元），涵蓋所有頁"),
+        ("q" = Option<String>, Query, description = "搜尋電子郵件、學號或顯示名稱（不分大小寫的子字串，最多 100 字元），涵蓋所有頁"),
     ),
     responses((status = 200, description = "學生分頁，依帳號 UUID 排序，帶符合條件的 total", body = StudentPage), (status = 400, description = "invalid_limit / invalid_cursor / invalid_filter", body = crate::error::ErrorBody), crate::error::CommonErrors)
 )]

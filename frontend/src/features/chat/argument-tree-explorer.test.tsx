@@ -1,5 +1,6 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ArgumentNode, ArgumentTree } from '@/features/chat/argument-tree'
 import { ArgumentTreeExplorer } from '@/features/chat/argument-tree-explorer'
@@ -20,11 +21,11 @@ const shifted: ArgumentTree = {
   original_root: node('claim', '全面取消考試', 1, [node('premise', '考試壓力太大', 1)]),
   transitions: [{ from_root: 'a', to_root: 'b', source_round: 3, label: '改依課程性質決定', evidence: '原句：後來改變' }],
 }
-const show = (tree = shifted) => render(<I18nProvider initial="zh-TW"><ArgumentTreeExplorer tree={tree} labelLang="zh-TW" /></I18nProvider>)
+const show = (tree = shifted) => render(<I18nProvider initial="zh-TW"><MemoryRouter><ArgumentTreeExplorer tree={tree} labelLang="zh-TW" /></MemoryRouter></I18nProvider>)
 const card = (label: string) => screen.queryAllByRole('button').find((button) => button.querySelector('[data-label]')?.textContent === label)
 const lens = async (name: string) => userEvent.click(within(screen.getByRole('group', { name: '想看什麼' })).getByRole('button', { name }))
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('argument tree camera', () => {
   it('starts at the current claim with its first level, and says where more can grow', () => {
@@ -142,5 +143,72 @@ describe('argument tree camera', () => {
     await userEvent.click(card('如果人人都用呢')!)
     expect(card('如果人人都用呢')).toHaveTextContent('蘇格拉底的假設')
     expect(screen.getByText('蘇格拉底在第 2 回合問')).toBeInTheDocument()
+  })
+})
+
+describe('the whole argument tree', () => {
+  let width = 1100
+  let resize: (() => void)[] = []
+  const wide = () => {
+    width = 1100
+    resize = []
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
+    vi.stubGlobal('ResizeObserver', class { constructor(update: () => void) { resize.push(update) } observe() {} disconnect() {} })
+    show()
+  }
+  const setWidth = (next: number) => act(() => { width = next; for (const update of [...resize]) update() })
+
+  it('shows every thought at once, named with what it answers', () => {
+    wide()
+    for (const label of ['保留部分考試', '例如數學', '體育不確定', '比例還沒想好', '改依課程性質決定', '全面取消考試', '考試壓力太大']) expect(card(label)).toBeDefined()
+    expect(card('例如數學')).toHaveTextContent('補充說明：基礎課需要考試')
+    expect(card('基礎課需要考試')).not.toHaveTextContent('再長出')
+    expect(screen.queryByRole('button', { name: '看起初的主張' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the quote at the bottom, and Escape returns to the thought', async () => {
+    wide()
+    card('例如數學')!.focus()
+    await userEvent.keyboard('{Enter}')
+    const quote = screen.getByRole('region', { name: '你在第 4 回合說' })
+    expect(quote).toHaveTextContent('原句：例如數學')
+    expect(quote).toHaveFocus()
+    expect(card('例如數學')).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.keyboard('{Escape}')
+    expect(quote).not.toBeInTheDocument()
+    expect(card('例如數學')).toHaveFocus()
+  })
+
+  it('leaves focus on the thought when it is clicked, and closes from the panel', async () => {
+    wide()
+    await userEvent.click(card('改依課程性質決定')!)
+    expect(card('改依課程性質決定')).toHaveFocus()
+    expect(screen.getByText('原句：後來改變')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '關閉' }))
+    expect(screen.queryByText('原句：後來改變')).not.toBeInTheDocument()
+    expect(card('改依課程性質決定')).toHaveFocus()
+  })
+
+  it('points out matching thoughts without moving or opening anything', async () => {
+    wide()
+    await lens('還沒想清楚的')
+    expect(screen.getByRole('status')).toHaveTextContent('符合的想法：2')
+    expect(card('體育不確定')).toHaveAttribute('data-match', 'true')
+    expect(card('例如數學')).toHaveAttribute('data-match', 'false')
+    expect(screen.queryByText('原句：體育不確定')).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: '符合的想法' })).not.toBeInTheDocument()
+  })
+
+  it('changes to the camera when the window gets narrow, keeping the thought, the quote and focus', async () => {
+    wide()
+    await userEvent.click(card('基礎課需要考試')!)
+    setWidth(700)
+    expect(card('基礎課需要考試')).toHaveAttribute('aria-expanded', 'true')
+    expect(card('基礎課需要考試')).toHaveFocus()
+    expect(card('比例還沒想好')).toBeUndefined()
+    setWidth(1100)
+    expect(card('比例還沒想好')).toBeDefined()
+    expect(card('基礎課需要考試')).toHaveFocus()
+    expect(screen.getByText('原句：基礎課需要考試')).toBeInTheDocument()
   })
 })

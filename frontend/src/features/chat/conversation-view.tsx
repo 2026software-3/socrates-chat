@@ -15,10 +15,12 @@ import { useMediaQuery } from '@/hooks/use-media-query'
 import { createChatAdapter } from '@/features/chat/chat-adapter'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
 import { dropUnsent, syncSavedThread, toThreadMessages } from '@/features/chat/saved-thread'
+import { useChatDraft } from '@/lib/use-chat-draft'
 import { useMessageSource } from '@/features/chat/use-message-source'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
 import { createVoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
+import { roundsOf } from '@/features/chat/argument-tree'
 import { ChatThread } from '@/features/chat/chat-thread'
 import { createEditHandoff, MessageEditProvider, useMessageEdit } from '@/features/chat/message-edit-context'
 import { DiscussionCompleted, EndConfirmation } from '@/features/chat/dialogue-end-dialogs'
@@ -29,6 +31,7 @@ import { translate, useI18n, useT } from '@/i18n'
 import { DEFAULT_LANG, isLang } from '@/i18n/define'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
+import { roundFromHash } from '@/lib/round-hash'
 import { useServerResource } from '@/lib/use-server-resource'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
 
@@ -90,6 +93,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   )
   const initialMessages = useMemo(() => toThreadMessages(loaded), [loaded])
   const runtime = useLocalRuntime(adapter, { initialMessages })
+  useChatDraft(runtime, loaded.id, status === 'ended')
 
   const resumed = useRef(false)
   useEffect(() => {
@@ -212,13 +216,21 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   }
 
   // 從邏輯樹返回時直接停在總結；只看進頁當下的網址
-  const returning = useRef(useLocation().hash === '#summary' && detail.status === 'ended')
+  const { hash } = useLocation()
+  const returning = useRef(hash === '#summary' && detail.status === 'ended')
   const summaryRef = useCallback((element: HTMLElement | null) => {
     endedSummary.current = element
     if (!element || !returning.current) return
     returning.current = false
     showSummary(element)
   }, [])
+
+  // 從邏輯樹的原句過來：依回合標出，不比對文字，因為原句的個資可能被遮住
+  const round = useMemo(() => {
+    const number = loaded.status === 'ended' ? roundFromHash(hash) : null
+    const messages = number === null ? undefined : roundsOf(loaded.messages)[number - 1]
+    return number !== null && messages ? { number, ids: messages.map((message) => message.id) } : undefined
+  }, [loaded, hash])
 
   function goToSummary() {
     if (endedSummary.current) showSummary(endedSummary.current)
@@ -318,6 +330,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
             <VeduteButton variant="primary" onClick={goToSummary}>{t('chat.end.summary')}<ArrowRight aria-hidden /></VeduteButton>
           </div>}
           viewport={viewport}
+          round={round}
         />
       </div>
         {ended ? (
