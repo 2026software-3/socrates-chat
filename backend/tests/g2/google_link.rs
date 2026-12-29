@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::common;
 use async_trait::async_trait;
@@ -13,8 +13,11 @@ use sqlx::PgPool;
 
 const STUDENT: &str = "11234567A";
 
-fn password_of(student_id: &str) -> String {
-    format!("Fresh-{student_id}")
+/// 每次執行隨機產生的合成密碼，這裡的學生共用。
+static PASSWORD: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
+
+fn wrong_password() -> String {
+    uuid::Uuid::new_v4().to_string()
 }
 
 async fn emailless_student(app: &Router, a: &Actors, student_id: &str) -> String {
@@ -44,7 +47,7 @@ async fn emailless_student(app: &Router, a: &Actors, student_id: &str) -> String
     .await;
     assert_eq!(res.status(), StatusCode::OK);
     let temp_cookie = session_cookie(&res).unwrap();
-    let new_password = password_of(student_id);
+    let new_password = PASSWORD.as_str();
     let changed = send(
         app,
         json_req(
@@ -66,7 +69,7 @@ async fn sign_in(app: &Router, student_id: &str) -> String {
             "POST",
             "/api/auth/login",
             None,
-            Some(json!({"account": student_id, "password": password_of(student_id)})),
+            Some(json!({"account": student_id, "password": PASSWORD.as_str()})),
         ),
     )
     .await;
@@ -94,7 +97,7 @@ async fn unlink(app: &Router, cookie: Option<&str>, password: &str) -> Response<
 }
 
 async fn start(app: &Router, cookie: &str) -> String {
-    let res = link(app, Some(cookie), &password_of(STUDENT)).await;
+    let res = link(app, Some(cookie), &PASSWORD).await;
     assert_eq!(res.status(), StatusCode::OK);
     let body = json_body(res).await;
     let url = body["authorize_url"].as_str().unwrap();
@@ -120,12 +123,12 @@ async fn only_a_signed_in_student_can_start_linking(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
     assert_eq!(
-        link(&app, None, "x").await.status(),
+        link(&app, None, &wrong_password()).await.status(),
         StatusCode::UNAUTHORIZED
     );
     for cookie in [&a.teacher, &a.admin] {
         assert_eq!(
-            link(&app, Some(cookie), "x").await.status(),
+            link(&app, Some(cookie), &wrong_password()).await.status(),
             StatusCode::FORBIDDEN
         );
     }
@@ -258,7 +261,7 @@ async fn unlinking_clears_the_email_and_the_student_id_still_signs_in(pool: PgPo
     let cookie = emailless_student(&app, &a, STUDENT).await;
     let state = start(&app, &cookie).await;
     finish(&app, Some(&cookie), "ok:sub-u:u@example.com", &state).await;
-    let res = unlink(&app, Some(&cookie), &password_of(STUDENT)).await;
+    let res = unlink(&app, Some(&cookie), &PASSWORD).await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     assert_eq!(me(&app, &cookie).await["email"], json!(null));
     assert_eq!(
@@ -266,11 +269,11 @@ async fn unlinking_clears_the_email_and_the_student_id_still_signs_in(pool: PgPo
         StatusCode::OK
     );
     for c in [&a.teacher, &a.admin] {
-        let res = unlink(&app, Some(c), &password_of(STUDENT)).await;
+        let res = unlink(&app, Some(c), &PASSWORD).await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
     assert_eq!(
-        unlink(&app, None, &password_of(STUDENT)).await.status(),
+        unlink(&app, None, &PASSWORD).await.status(),
         StatusCode::UNAUTHORIZED
     );
 }
@@ -284,7 +287,7 @@ async fn linking_and_unlinking_are_audited_by_account_id_only(pool: PgPool) {
     let state = start(&app, &cookie).await;
     finish(&app, Some(&cookie), "ok:sub-a:audited@example.com", &state).await;
     let other = emailless_student(&app, &a, "11234567B").await;
-    let started = json_body(link(&app, Some(&other), &password_of("11234567B")).await).await;
+    let started = json_body(link(&app, Some(&other), &PASSWORD).await).await;
     let state = started["authorize_url"]
         .as_str()
         .unwrap()
@@ -293,7 +296,7 @@ async fn linking_and_unlinking_are_audited_by_account_id_only(pool: PgPool) {
         .unwrap();
     let refused = finish(&app, Some(&other), "ok:sub-a:audited@example.com", state).await;
     assert!(location(&refused).contains("link_error=email_in_use"));
-    let res = unlink(&app, Some(&cookie), &password_of(STUDENT)).await;
+    let res = unlink(&app, Some(&cookie), &PASSWORD).await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
     let rows: Vec<(String, String, String)> = sqlx::query_as(
@@ -340,7 +343,7 @@ async fn when_google_is_unreachable_the_browser_is_sent_back_with_an_error(pool:
         format!("{APP_URL}/login?error=login_failed")
     );
 
-    let res = link(&down, Some(&cookie), &password_of(STUDENT)).await;
+    let res = link(&down, Some(&cookie), &PASSWORD).await;
     assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
     assert_eq!(json_body(res).await["error"]["code"], "google_unavailable");
 }
@@ -366,9 +369,9 @@ async fn linking_and_unlinking_need_the_current_password_and_lock_after_repeated
 
     for attempt in 0..5 {
         let res = if attempt % 2 == 0 {
-            link(&app, Some(&cookie), "wrong").await
+            link(&app, Some(&cookie), &wrong_password()).await
         } else {
-            unlink(&app, Some(&cookie), "wrong").await
+            unlink(&app, Some(&cookie), &wrong_password()).await
         };
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
         assert_eq!(
@@ -377,8 +380,8 @@ async fn linking_and_unlinking_need_the_current_password_and_lock_after_repeated
         );
     }
     for res in [
-        link(&app, Some(&cookie), &password_of(STUDENT)).await,
-        unlink(&app, Some(&cookie), &password_of(STUDENT)).await,
+        link(&app, Some(&cookie), &PASSWORD).await,
+        unlink(&app, Some(&cookie), &PASSWORD).await,
     ] {
         assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
     }
@@ -399,7 +402,7 @@ async fn a_correct_password_clears_earlier_mistakes(pool: PgPool) {
     let cookie = emailless_student(&app, &a, STUDENT).await;
     for _ in 0..2 {
         for _ in 0..4 {
-            let res = link(&app, Some(&cookie), "wrong").await;
+            let res = link(&app, Some(&cookie), &wrong_password()).await;
             assert_eq!(res.status(), StatusCode::BAD_REQUEST);
         }
         start(&app, &cookie).await;
@@ -450,7 +453,7 @@ async fn linking_and_unlinking_sign_out_the_other_devices(pool: PgPool) {
     assert!(signed_in(&app, &cookie).await);
 
     let google = login_as(&app, "sub-d", "d@example.com").await;
-    let res = unlink(&app, Some(&cookie), &password_of(STUDENT)).await;
+    let res = unlink(&app, Some(&cookie), &PASSWORD).await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     assert!(!signed_in(&app, &google).await);
     assert!(signed_in(&app, &cookie).await);
