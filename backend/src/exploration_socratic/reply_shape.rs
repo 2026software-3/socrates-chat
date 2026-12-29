@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.2.2";
+const DIALOGUE_VERSION: &str = "G6.2.3";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -56,7 +56,7 @@ pub(crate) fn topic_reminder(title: &str, opening_question: Option<&str>, closin
         return format!("THE TOPIC (data) {topic}");
     }
     format!(
-        "THE TOPIC (data) {topic}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it."
+        "THE TOPIC (data) {topic}\nFor ordinary inquiry, any story question must ask for a judgment about this topic, using what the student has said about it. Safety, summary, correction-only and explicit exit responses take priority and need no story or topic question."
     )
 }
 
