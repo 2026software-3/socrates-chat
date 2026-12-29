@@ -214,6 +214,11 @@ span:has(> .vedute-switch:disabled) + .vedute-label.type-switch-label {
   transition: background-size var(--vedute-motion);
 }
 
+/* Edge 自帶的顯示密碼按鈕，和我們的重複 */
+.vedute-password::-ms-reveal {
+  display: none;
+}
+
 .vedute-input::placeholder,
 .vedute-input[data-placeholder] {
   @apply text-placeholder;

@@ -14,7 +14,7 @@ export type TabBarProps = {
 
 function PlazaMiniIcon() {
   return (
-    <svg viewBox="0 0 30 21" aria-hidden="true" focusable="false" className="block h-[21px] w-[30px]">
+    <svg viewBox="0 0 30 21" aria-hidden="true" focusable="false" data-passage="door" className="block h-[21px] w-[30px]">
       <rect x="0.5" y="0.5" width="29" height="20" fill="none" stroke="currentColor" />
       <path d="M6 3h4v2H8v3h2v2H6z" fill="currentColor" />
       <circle cx="7.6" cy="14" r="2" fill="currentColor" />

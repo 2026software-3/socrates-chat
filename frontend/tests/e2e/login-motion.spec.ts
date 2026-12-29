@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { E2E_ACCOUNTS, E2E_PASSWORD } from '../../src/test/e2e-accounts'
 import { expect, expectNoA11yViolations, FIXED_NOW, test } from './fixtures'
 
 const account = (page: Page) => page.getByLabel('學號或電子郵件')
@@ -82,6 +83,23 @@ test.describe('入口的動態版', () => {
     await expect(account(page)).toBeFocused({ timeout: 30_000 })
   })
 
+  test('直放時對話不會頂到頁首，換語言後也一樣', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === 'desktop', '左右並排的版面，對話在畫面中間')
+    const sizes = testInfo.project.name === 'mobile' ? [[320, 568], [540, 720]] as const : [[1032, 1376], [1000, 1000]] as const
+    const room = () => page.evaluate(() => {
+      const lines = [...document.querySelectorAll('.entry-say')].map((line) => line.getBoundingClientRect().top)
+      return Math.min(...lines) - document.querySelector('.entry-top')!.getBoundingClientRect().bottom
+    })
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height })
+      for (const language of ['en', 'es', 'zh-TW']) {
+        await page.locator('.entry-lang select').selectOption(language)
+        await expect(page.locator('html')).toHaveAttribute('lang', language)
+        await expect.poll(room, { message: `${width}×${height} ${language}` }).toBeGreaterThanOrEqual(0)
+      }
+    }
+  })
+
   test('裝置掉格、最後一段一格就捲到底時，焦點仍停在登入表單', async ({ page }) => {
     const down = page.getByRole('button', { name: '往下看下一段' })
     for (let i = 0; i < 8; i++) await down.click()
@@ -124,6 +142,71 @@ test.describe('入口的動態版', () => {
     await expect(account(page)).toHaveValue('student@example.com')
   })
 
+  test.describe('登入後的轉場', () => {
+    const password = (page: Page) => page.getByLabel('密碼', { exact: true })
+    const submit = (page: Page) => page.getByRole('button', { name: '登入', exact: true })
+
+    test.beforeEach(async ({ page }) => {
+      await page.getByRole('button', { name: '前往登入' }).click()
+      await expect(page.locator('.entry-login')).toHaveCSS('opacity', '1', { timeout: 30_000 })
+      // 轉場不到一秒就結束，先記下來，結束後再檢查
+      await page.evaluate(() => {
+        new MutationObserver((changes) => {
+          for (const node of changes.flatMap((change) => [...change.addedNodes])) {
+            if (!(node instanceof HTMLElement) || !node.matches('.entry-passage')) continue
+            const typed = [...node.querySelectorAll<HTMLInputElement>('.vedute-password')].map((field) => `${field.type}:${field.value}`)
+            document.documentElement.dataset.passageSeen = JSON.stringify({ hidden: node.ariaHidden, inert: node.inert, typed })
+          }
+        }).observe(document.body, { childList: true })
+      })
+    })
+
+    test('地圖縮進內頁後自己消失，焦點落在主內容', async ({ page }) => {
+      await account(page).fill(E2E_ACCOUNTS.student)
+      await password(page).fill(E2E_PASSWORD)
+      await submit(page).click()
+      await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible({ timeout: 30_000 })
+      await expect(page).toHaveURL((url) => url.pathname === '/')
+      const seen = JSON.parse((await page.locator('html').getAttribute('data-passage-seen'))!)
+      expect(seen).toMatchObject({ hidden: 'true', inert: true })
+      expect(seen.typed).toEqual([`password:${'•'.repeat(E2E_PASSWORD.length)}`]) // 複本不帶真的密碼
+      await expect(page.locator('.entry-passage')).toHaveCount(0, { timeout: 30_000 })
+      await expect(page.getByRole('main')).toBeFocused()
+      await expectNoA11yViolations(page)
+    })
+
+    test('登入失敗時留在表單，改對後照常轉場', async ({ page }) => {
+      await account(page).fill(E2E_ACCOUNTS.student)
+      await password(page).fill('wrong-password')
+      await submit(page).click()
+      await expect(page.getByRole('alert')).toHaveText('學號、電子郵件或密碼錯誤。')
+      await expect(page.locator('html')).not.toHaveAttribute('data-passage-seen')
+      await expectNoA11yViolations(page)
+
+      await password(page).fill(E2E_PASSWORD)
+      await submit(page).click()
+      await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible({ timeout: 30_000 })
+      await expect(page.locator('html')).toHaveAttribute('data-passage-seen')
+      await expect(page.locator('.entry-passage')).toHaveCount(0, { timeout: 30_000 })
+    })
+  })
+
+  test('手機的登入表單不用捲動就看得完，出現錯誤訊息時也一樣', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile', '只有手機把地圖和表單疊成一欄')
+    const login = page.locator('.entry-login')
+    const spill = () => login.evaluate((form) => form.scrollHeight - form.clientHeight)
+    await page.setViewportSize({ width: 360, height: 640 })
+    await page.getByRole('button', { name: '前往登入' }).click()
+    await expect(login).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await expect.poll(spill).toBeLessThanOrEqual(0)
+
+    await account(page).fill('student@example.com')
+    await page.getByLabel('密碼', { exact: true }).fill('wrong-password')
+    await page.getByRole('button', { name: '登入', exact: true }).click()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await expect.poll(spill, { timeout: 30_000 }).toBeLessThanOrEqual(0)
+  })
+
   test.describe('觸控', () => {
     test.use({ hasTouch: true })
 
@@ -134,12 +217,25 @@ test.describe('入口的動態版', () => {
 
       const tag = page.locator('.entry-tag')
       await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000)) // 留足餘裕，電腦再忙也不會變成過去的時間
-      await page.touchscreen.tap(130, 280)
+      await page.touchscreen.tap(200, 282)
       await page.clock.runFor(3000) // 超過 60 格沒有變化，已經停止重畫
       await expect(tag).toHaveAttribute('data-shown', '')
       await expect(tag).toContainText('南柱廊')
       await page.clock.runFor(1000)
       await expect(tag).not.toHaveAttribute('data-shown')
+    })
+
+    test('靠近頁首的建築，標籤不會被頁首蓋住', async ({ page }, testInfo) => {
+      test.skip(testInfo.project.name !== 'mobile', '點的位置照手機版面')
+      await page.getByRole('button', { name: '前往登入' }).click()
+      await expect(page.locator('.entry-login')).toHaveCSS('opacity', '1', { timeout: 30_000 })
+      const tag = page.locator('.entry-tag')
+      await expect(async () => { // 地圖停定後才點得到
+        await page.touchscreen.tap(107, 92)
+        await expect(tag).toContainText('王者柱廊', { timeout: 1000 })
+      }).toPass({ timeout: 30_000 })
+      const [head, label] = await Promise.all([page.locator('.entry-top').boundingBox(), tag.boundingBox()])
+      expect(label!.y).toBeGreaterThanOrEqual(head!.y + head!.height)
     })
   })
 })

@@ -80,6 +80,7 @@ export function AgoraPlan({
       viewBox={`0 0 ${PLAN.width} ${PLAN.height}`}
       aria-hidden="true"
       focusable="false"
+      data-passage="plan"
       className={cn('block h-auto w-full select-none', className)}
     >
       <rect x="0.5" y="0.5" width="219" height="149" fill="var(--color-surface)" stroke="var(--color-ink-faint)" />

@@ -34,6 +34,22 @@ describe('built-in login', () => {
     expect(body).toEqual({ account: 'a@example.com', password: 'password-123' })
   })
 
+  it('shows the password on request and hides it again on submit', async () => {
+    mockMe(null)
+    server.use(http.post('/api/auth/login', () => apiError(401, 'invalid_credentials')))
+    renderApp(null, { route: '/login' })
+    await userEvent.type(await screen.findByLabelText('學號或電子郵件'), 'a@example.com')
+    const password = screen.getByLabelText('密碼')
+    await userEvent.type(password, 'password-123')
+    await userEvent.click(screen.getByRole('button', { name: '顯示密碼' }))
+    expect(password).toHaveAttribute('type', 'text')
+    expect(password).toHaveFocus()
+    await userEvent.click(screen.getByRole('button', { name: '登入' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(password).toHaveAttribute('type', 'password')
+    expect(password).toHaveValue('password-123')
+  })
+
   it('lets a student sign in with a student id', async () => {
     let body: unknown
     server.use(

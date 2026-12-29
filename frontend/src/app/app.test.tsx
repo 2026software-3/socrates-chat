@@ -195,8 +195,7 @@ describe('app shell', () => {
 
   function mockOpsData() {
     server.use(
-      http.get('/api/admin/teachers', () => HttpResponse.json({ emails: ['t@example.com'] })),
-      http.get('/api/dashboard/class', () => HttpResponse.json({ ...emptyClass, masked: true, students_total: 2 })),
+      http.get('/api/admin/teachers', () => HttpResponse.json({ emails: ['t@example.com', 'u@example.com'] })),
       http.get('/api/topics', () => HttpResponse.json([])),
       http.get('/api/admin/status', () => HttpResponse.json(opsStatus)),
     )
@@ -319,7 +318,7 @@ describe('sidebar stays in view on long pages', () => {
       http.get('/api/admin/status', () => HttpResponse.json(opsStatus)),
       http.get('/api/admin/*', ({ request }) => {
         const path = new URL(request.url).pathname
-        return path === '/api/admin/health' || path === '/api/admin/health/timeseries'
+        return path === '/api/admin/health' || path === '/api/admin/health/timeseries' || path === '/api/admin/system-ai'
           ? undefined
           : HttpResponse.json([])
       }),
