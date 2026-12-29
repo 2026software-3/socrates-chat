@@ -108,7 +108,7 @@ function TopicForm({
 
   return (
     <form onSubmit={submit} className="min-w-0 space-y-4" noValidate>
-      <div className="space-y-3 **:scroll-mb-24">
+      <div className="space-y-3">
       <div className="space-y-1.5">
         <Label htmlFor={`${idPrefix}-title`}>{t('admin.topics.titleLabel')}</Label>
         <Input

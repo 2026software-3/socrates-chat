@@ -203,15 +203,29 @@ test('a long topic form scrolls to its end and keeps save and cancel reachable',
   await expect(row(page, '公平與正義（修訂）')).toBeVisible()
 })
 
-test('keyboard focus never lands behind the fixed actions of the topic form', async ({ page, loginAs }) => {
+test('tabbing through the topic form never lands behind the fixed actions', async ({ page, loginAs }, info) => {
+  // 視窗越矮，按 Tab 時欄位越容易停在固定按鈕列的後面
+  if (info.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 568 })
+  if (info.project.name === 'desktop') await page.setViewportSize({ width: 1280, height: 620 })
   await loginAs('teacher')
   const { dialog } = await openLongForm(page)
-  const footerTop = (await dialog.getByRole('button', { name: '儲存' }).boundingBox())!.y
-  for (const field of await dialog.getByRole('textbox').all()) {
-    await field.focus()
-    const box = (await field.boundingBox())!
-    expect(box.y + box.height).toBeLessThanOrEqual(footerTop)
+  const cancel = dialog.getByRole('button', { name: '取消' })
+  const footerTop = (await cancel.boundingBox())!.y
+  const last = dialog.getByRole('textbox', { name: `es — ${LONG_FORM_QUESTIONS.at(-1)}` })
+  await expect(dialog.getByRole('textbox', { name: '題目名稱' })).toBeFocused()
+  // 只用 Tab：focus() 會把整個欄位捲進來，瀏覽器對 Tab 停到的多行欄位只保證游標看得到
+  for (let stops = 0; stops < 60; stops += 1) {
+    const focused = dialog.locator(':focus')
+    const box = (await focused.boundingBox())!
+    const name = await focused.evaluate((el) => el.id || el.getAttribute('aria-label'))
+    expect(box.y, `${name} top`).toBeGreaterThanOrEqual(0)
+    expect(box.y + box.height, `${name} bottom`).toBeLessThanOrEqual(footerTop)
+    if (await last.evaluate((el) => el === document.activeElement)) break
+    await page.keyboard.press('Tab')
   }
+  await expect(last).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(cancel).toBeFocused()
 })
 
 test('the topic form stays above an open phone keyboard', async ({ page, loginAs }, info) => {
