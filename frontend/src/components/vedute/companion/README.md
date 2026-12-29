@@ -59,7 +59,7 @@ import { Companion } from '@/components/vedute/companion/companion'
 3. 每個形狀都要指定 `pigments.ts` 裡的顏料。銅版線條、外框與淡彩由顏料決定，不用另外設定材質；沒有合用的才新增，色碼寫在 `src/styles/tokens.css` 的 `--companion-*`。
 4. 在 `parts.ts` 登記這個函式。漏掉時 `npm run typecheck` 會失敗。
 5. 執行 `npm run dev`，打開 `/__design/companion`，換上部件並轉一圈，搭配其他部件檢查有沒有穿模。
-6. 產生縮圖：`npm run companion:images -- <識別碼>`，輸出 `src/assets/companion-parts/<識別碼>.webp`（512×512、透明）；衣服、配件與帽子另外輸出頭像用的 `src/assets/companion-avatars/<識別碼>.webp`。新帽子還要在 `avatar-layers.ts` 的 `crops` 選取景，漏掉時 `npm run typecheck` 會失敗。改到 `figure.ts` 或素色長衫時，用 `avatar` 重新產生頭像的底圖。
+6. 產生縮圖：`npm run companion:images -- <識別碼>`，輸出 `src/assets/companion-parts/<識別碼>.webp`（512×512、透明）；衣服、配件與帽子另外輸出頭像用的 `src/assets/companion-avatars/<識別碼>.webp`。新帽子還要在 `avatar-layers.ts` 的 `crops` 選取景（`width` 越小，臉越小、帽子越完整；`middle` 越小，畫面越往下移），在 `/account` 確認整頂帽子看得到，漏掉時 `npm run typecheck` 會失敗。改到 `figure.ts` 或素色長衫時，用 `avatar` 重新產生頭像的底圖。
 7. 執行 `npx vitest run src/components/vedute/companion`。它會檢查每個部件的幾何、換裝後釋放資源，以及最重的一套穿搭不超過 45 個網格、10 萬個三角形。
 
 `model.test.ts` 裡的部件清單也要加上新的識別碼。
