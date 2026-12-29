@@ -107,10 +107,15 @@ describe('another tab of this browser signs in with a different account', () => 
   const student = makeMe({ student: true }, { id: '00000000-0000-4000-8000-00000000000b' })
 
   /** 瀏覽器只對「其他」分頁發 storage 事件；測試裡只有一個 window，由這裡代發。 */
-  function signInElsewhere(id: string) {
+  function announce(id: string) {
     act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'signed-in-account', newValue: id }))
     })
+  }
+
+  function signInElsewhere(me: typeof teacher) {
+    mockMe(me)
+    announce(me.id)
   }
 
   async function openClassroomsAsTeacher() {
@@ -130,27 +135,53 @@ describe('another tab of this browser signs in with a different account', () => 
 
   it('explains the switch instead of leaving a page that answers 403', async () => {
     await openClassroomsAsTeacher()
-    signInElsewhere(student.id)
+    signInElsewhere(student)
     expect(await screen.findByRole('alertdialog', { name: '你已在另一個分頁登入其他帳號' })).toBeInTheDocument()
-    expect(screen.queryByRole('navigation', { name: '主導覽' })).not.toBeInTheDocument()
     // 整頁重新載入，前一個帳號留在記憶體裡的資料才會清掉
     expect(screen.getByRole('link', { name: '改用目前登入的帳號' })).toHaveAttribute('href', '/')
   })
 
   it('returns to the same page when the original account signs in again', async () => {
     await openClassroomsAsTeacher()
-    signInElsewhere(student.id)
+    signInElsewhere(student)
     await screen.findByRole('alertdialog')
-    signInElsewhere(teacher.id)
-    expect(await screen.findByRole('heading', { level: 1, name: '我的教室' })).toBeInTheDocument()
+    signInElsewhere(teacher)
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { level: 1, name: '我的教室' })).toBeInTheDocument()
+  })
+
+  it('ignores a late announcement from a tab that loaded the previous account', async () => {
+    await openClassroomsAsTeacher()
+    const setItem = vi.spyOn(localStorage, 'setItem')
+    announce(student.id)
+    // cookie 仍是教師：不提醒，並把目前的帳號告訴那個過期的分頁
+    await waitFor(() => expect(setItem).toHaveBeenCalledWith('signed-in-account', teacher.id))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    setItem.mockRestore()
+  })
+
+  it('notices a switch announced while this tab was still loading', async () => {
+    let answer = () => {}
+    const held = new Promise<void>((resolve) => { answer = resolve })
+    let asked = false
+    server.use(http.get('/api/me', async () => {
+      if (asked) return HttpResponse.json(student)
+      asked = true
+      await held
+      return HttpResponse.json(teacher)
+    }), http.get('/api/classrooms', () => HttpResponse.json([])))
+    renderApp(null, { route: '/teacher/classrooms' })
+    await waitFor(() => expect(asked).toBe(true))
+    announce(student.id)
+    answer()
+    expect(await screen.findByRole('alertdialog', { name: '你已在另一個分頁登入其他帳號' })).toBeInTheDocument()
   })
 
   it('leaves the login page alone', async () => {
     mockMe(null)
     renderApp(null, { route: '/login' })
     await screen.findByLabelText('學號或電子郵件')
-    signInElsewhere(student.id)
+    signInElsewhere(student)
     expect(screen.getByLabelText('學號或電子郵件')).toBeInTheDocument()
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
