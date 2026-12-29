@@ -81,4 +81,28 @@ test.describe('profile tabs (settings, stats, privacy) and activity detail', () 
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'activity-detail.png')
   })
+
+  test('the avatar wears the outfit in use and falls back to the first letter', async ({ page, loginAs }) => {
+    await page.addInitScript(() => {
+      sessionStorage.setItem('socrates:e2e-student-shop', 'shop')
+      sessionStorage.setItem('socrates:e2e-outfits', JSON.stringify([1, 2, 3].map((number) => (
+        { number, active: number === 2, clothes: 'top_06', shoes: 'sandals', accessory: 'round', hat: 'mortarboard' }
+      ))))
+    })
+    await loginAs('student')
+    await page.goto('/account')
+    const card = page.getByRole('region', { name: '個人檔案' })
+    const account = page.getByRole('banner').locator('[aria-controls="vedute-account-menu"]')
+    await expect(account.locator('[data-slot="avatar"] img')).toHaveCount(4)
+    const name = await account.textContent()
+    await expect(account).toHaveAccessibleName(name!)
+    await expectNoA11yViolations(page)
+    await expectScreenshot(card, 'account-avatar-outfit.png')
+
+    await page.addInitScript(() => sessionStorage.setItem('socrates:e2e-student-shop', 'outfits-error'))
+    await page.reload()
+    await expect(account.locator('[data-slot="avatar"]')).toHaveText([...name!][0]!)
+    await expect(account).toHaveAccessibleName(name!)
+    await expect(account.locator('img')).toHaveCount(0)
+  })
 })

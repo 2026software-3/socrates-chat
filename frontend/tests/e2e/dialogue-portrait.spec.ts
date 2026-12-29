@@ -10,6 +10,8 @@ test.describe('dialogue portrait', () => {
     const requests: string[] = []
     page.on('request', request => {
       const path = new URL(request.url()).pathname
+      // The home page after login reads the outfit for the avatar and may still be doing so.
+      if (!new URL(page.url()).pathname.startsWith('/conversations/')) return
       if (path === '/api/outfits' || path.includes('/companion/view.') || path.includes('/three.')) requests.push(path)
     })
     await page.evaluate(() => sessionStorage.setItem('socrates:e2e-student-shop', 'ready'))
