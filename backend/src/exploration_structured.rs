@@ -119,6 +119,10 @@ pub fn reply_schema(with_strategy: bool) -> crate::ai::ReplySchema {
 /// 學生自己露出的矛盾會被收尾或新情境蓋過去（2026-12-29 實測）。
 const CANNOT_BOTH_HOLD: &str = "cannot_both_hold";
 
+/// 寫回覆之前先填的第三個欄位：這一題要弄清楚什麼。提醒清單放在提示最後也擋不住，
+/// 模型換了情境還是問同一題（2026-12-29 實測），所以先寫下來和問過的題目比。
+const QUESTION_FINDS_OUT: &str = "question_finds_out";
+
 /// 啟用帳本修復的對話：先判斷這則訊息是不是在談這場討論、和先前說的話合不合，再寫回覆。
 pub(crate) fn ask_subject_first(schema: &mut Value) {
     use crate::ai::json_reply::{SUBJECT, Subject};
@@ -134,6 +138,9 @@ pub(crate) fn ask_subject_first(schema: &mut Value) {
         "type":["string","null"],
         "description":"Decide this before writing the reply too. Take the reason or rule the student gave earlier and apply it to what they say or judge now, with the facts of the case they are judging. If it gives the opposite result, copy the earlier words exactly from the student's own message. Otherwise null. \
     Null as well when they add a condition or an exception, say that they changed their mind, are unsure, joke, complain or did not understand; when the two only conflict if you guess what they mean; and when you already asked them about this pair. Most messages conflict with nothing."
+    }, QUESTION_FINDS_OUT: {
+        "type":["string","null"],
+        "description":"Decide this last before writing the reply. In at most 15 words, without a name or a scene: the one thing about the student's view that your question will find out. First go through every question you have asked so far, above all those under USED UP QUESTIONS. If one of them already found this out, or would be answered the same way, choose something else: what follows from their answers, what they say matters to them, or a part of what they said that you have not taken up. New people, objects or clues do not make it something else. The only exceptions: they did not understand your last question, or they asked for a summary without answering it. The reply then asks this one thing and nothing more, in a single question. Null when the reply asks nothing."
     }});
     if let (Some(first), Some(rest)) = (
         properties.as_object_mut(),
@@ -143,7 +150,10 @@ pub(crate) fn ask_subject_first(schema: &mut Value) {
     }
     schema["properties"] = properties;
     if let Some(required) = schema["required"].as_array_mut() {
-        required.splice(0..0, [json!(SUBJECT), json!(CANNOT_BOTH_HOLD)]);
+        required.splice(
+            0..0,
+            [SUBJECT, CANNOT_BOTH_HOLD, QUESTION_FINDS_OUT].map(|field| json!(field)),
+        );
     }
 }
 

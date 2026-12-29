@@ -1149,7 +1149,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.10.0");
+    assert_eq!(debug["dialogue_policy"], "G6.10.1");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1577,8 +1577,13 @@ async fn an_off_topic_request_is_answered_by_the_server(pool: PgPool) {
     let schema = &ai.schemas.lock().unwrap()[0].schema;
     let fields: Vec<_> = schema["properties"].as_object().unwrap().keys().collect();
     assert_eq!(
-        fields[..3],
-        ["student_is_about", "cannot_both_hold", "reply"]
+        fields[..4],
+        [
+            "student_is_about",
+            "cannot_both_hold",
+            "question_finds_out",
+            "reply"
+        ]
     );
     assert_eq!(schema["required"][0], "student_is_about");
 }
