@@ -13,6 +13,7 @@ import { dashboardMessages } from '@/features/dashboard/messages'
 import { studentMessages } from '@/features/student/messages'
 import { companionMessages } from '@/features/student/companion.messages'
 import { taskMessages } from '@/features/tasks/messages'
+import { privacyMessages } from '@/features/privacy/messages'
 import { purchaseMessages } from '@/features/purchase/messages'
 import { common } from '@/i18n/common.messages'
 import { onboardingMessages } from '@/i18n/onboarding.messages'
@@ -30,6 +31,7 @@ const bundles = [
   companionFigureMessages,
   entryMessages,
   taskMessages,
+  privacyMessages,
   purchaseMessages,
   chatMessages,
   recommendationMessages,

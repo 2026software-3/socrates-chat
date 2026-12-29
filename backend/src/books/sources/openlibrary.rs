@@ -90,6 +90,25 @@ impl HttpBookSource {
         query: &str,
         recommendation: bool,
     ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
+        // Share the existing one-hour search cache, with a provider-specific
+        // key. Only a complete, successful zero-hit response is a miss.
+        let miss = recommendation
+            .then(|| {
+                super::cache::Lookup::new(
+                    "search",
+                    &format!("ol-empty-v1:{}", super::search_key(query)),
+                )
+            })
+            .flatten();
+        if let Some(cache) = &miss
+            && cache.read::<bool>().await == Some(true)
+        {
+            crate::books::recommendations::trace::record(
+                "open_library_empty_hit",
+                serde_json::json!({}),
+            );
+            return Ok(Vec::new());
+        }
         let payload = self
             .json(
                 self.client.get(&self.openlibrary).query(&[
@@ -109,6 +128,13 @@ impl HttpBookSource {
             .ok_or_else(|| {
                 BookSourceError::new(BookProvider::OpenLibrary, Failure::InvalidOutput)
             })?;
+        if docs.is_empty()
+            && payload.get("error").is_none()
+            && payload["numFound"].as_u64() == Some(0)
+            && let Some(cache) = miss
+        {
+            cache.save(&true).await;
+        }
         // Keep one edition per work in the teacher search. Recommendation search can
         // spend any remaining lookups on editions already returned under the same work.
         let mut edition_keys = Vec::new();

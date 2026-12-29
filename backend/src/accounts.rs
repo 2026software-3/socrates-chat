@@ -347,6 +347,9 @@ pub(crate) async fn set_status(
     )
     .await?;
     tx.commit().await?;
+    if body.disabled {
+        state.api_limiter.forget_user(id, None);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -431,5 +434,6 @@ pub(crate) async fn delete_student(
     )
     .await?;
     tx.commit().await?;
+    state.api_limiter.forget_user(user_id, None);
     Ok(StatusCode::NO_CONTENT)
 }

@@ -28,4 +28,5 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      - run: node --test scripts/figma-map/build.test.mjs
       - run: node scripts/figma-map/build.mjs --check

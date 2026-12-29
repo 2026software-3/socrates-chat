@@ -4,7 +4,13 @@ use async_trait::async_trait;
 use reqwest::multipart;
 use serde_json::{Value, json};
 
-use crate::voice::with_traceparent;
+use crate::{
+    ai::read_bounded_body,
+    voice::{
+        upstream::{self, MAX_TRANSCRIPT_BYTES, SpeechFormat},
+        with_traceparent,
+    },
+};
 
 /// 辨識遇到暫時性錯誤（節點逾時、5xx、連不上）時，同一段音訊再試的間隔；用完還失敗才放棄這一句。
 /// 學生說的話不能因為一次網路抖動就丟掉。
@@ -19,7 +25,7 @@ const ASR_TOTAL_BUDGET: Duration = Duration::from_secs(45);
 pub enum VoiceBackendError {
     /// 這個請求本身被拒或回應不能用（4xx、格式不符）：換節點也沒用，不影響節點的健康判斷
     Failed,
-    /// 節點出錯或逾時（5xx、逾時、其他傳輸錯誤）：可換節點重試，但不計入健康判斷
+    /// 節點出錯或逾時（5xx、重新導向、逾時、回應超過大小上限、其他傳輸錯誤）：可換節點重試，但不計入健康判斷
     /// （學生的輸入可能造成，只有背景探測能降級節點）
     ServerError,
     /// 連不上節點（連線被拒、DNS 失敗）：與輸入無關，計入連續失敗
@@ -36,7 +42,7 @@ impl VoiceBackendError {
     }
 
     fn status(status: reqwest::StatusCode) -> Self {
-        if status.is_server_error() {
+        if status.is_server_error() || status.is_redirection() {
             Self::ServerError
         } else {
             Self::Failed
@@ -98,10 +104,7 @@ pub struct HttpRealtimeAsr {
 impl HttpRealtimeAsr {
     pub fn new(base_url: impl Into<String>, model: impl Into<String>) -> Self {
         Self {
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
-                .build()
-                .unwrap_or_default(),
+            http: upstream::client(Duration::from_secs(30)),
             base_url: base_url.into().trim_end_matches('/').to_string(),
             model: model.into(),
         }
@@ -137,7 +140,10 @@ impl RealtimeAsr for HttpRealtimeAsr {
             tracing::warn!(status = %res.status(), "realtime ASR returned non-success status");
             return Err(VoiceBackendError::status(res.status()));
         }
-        let body: Value = res.json().await.map_err(|_| VoiceBackendError::Failed)?;
+        let body = read_bounded_body(res, MAX_TRANSCRIPT_BYTES)
+            .await
+            .ok_or(VoiceBackendError::ServerError)?;
+        let body: Value = serde_json::from_slice(&body).map_err(|_| VoiceBackendError::Failed)?;
         body["text"]
             .as_str()
             .map(|t| t.trim().to_string())
@@ -159,10 +165,7 @@ impl HttpRealtimeTts {
         voice: Option<String>,
     ) -> Self {
         Self {
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(45))
-                .build()
-                .unwrap_or_default(),
+            http: upstream::client(Duration::from_secs(45)),
             base_url: base_url.into().trim_end_matches('/').to_string(),
             model: model.into(),
             voice,
@@ -200,9 +203,8 @@ impl RealtimeTts for HttpRealtimeTts {
             tracing::warn!(status = %res.status(), "realtime TTS returned non-success status");
             return Err(VoiceBackendError::status(res.status()));
         }
-        res.bytes()
+        read_bounded_body(res, SpeechFormat::Pcm.max_bytes(text))
             .await
-            .map(Vec::from)
-            .map_err(|_| VoiceBackendError::Failed)
+            .ok_or(VoiceBackendError::ServerError)
     }
 }

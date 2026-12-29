@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate, useNavigate, useSearchParams } from 'react-router'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { hasAnyRole, useAuth } from '@/auth/auth-context'
 import { LangSwitcher } from '@/components/lang-switcher'
 import { Alert } from '@/components/vedute/alert'
@@ -10,7 +10,7 @@ import { PasswordField } from '@/components/vedute/password-field'
 import { dictionaries, errorText, useT, type MessageKey } from '@/i18n'
 import { AnnouncementBanners } from '@/features/announcements/announcement-banner'
 import { useAnnouncements } from '@/features/announcements/use-announcements'
-import { api } from '@/lib/api'
+import { ANSWER_LIMIT_MS, api, ApiError, isApiError } from '@/lib/api'
 import { hasLoggedInBefore } from '@/lib/returning'
 import { DemoAccounts } from './demo-accounts'
 
@@ -40,7 +40,11 @@ export function LoginPage() {
     setFormError(null)
     try {
       await api.post('/api/auth/login', { account: account.trim(), password })
-      await auth.refresh()
+      const limit = AbortSignal.timeout(ANSWER_LIMIT_MS)
+      const failure = await auth.refresh(limit)
+      if (!failure) return // 接著由轉場或換頁離開這裡
+      if (isApiError(failure) && (failure.code === 'maintenance' || failure.code === 'account_disabled')) return void navigate('/', { replace: true })
+      throw limit.aborted ? new ApiError(0, 'network', '') : failure
     } catch (err) {
       setFormError(err)
       setSubmitting(false)
@@ -104,6 +108,11 @@ export function LoginPage() {
             setFormError(null)
           }}
         />
+        <p className="entry-privacy">
+          <Button variant="link" asChild>
+            <Link to="/privacy" state={{ from: '/login?login' }}>{t('shell.colophon.privacy')}</Link>
+          </Button>
+        </p>
       </form>
     </Entry>
   )

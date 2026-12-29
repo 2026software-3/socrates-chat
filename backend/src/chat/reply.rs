@@ -267,6 +267,8 @@ struct RequestInputs<'a> {
     state: &'a AppState,
     conv: &'a Conversation,
     history: &'a [ChatTurn],
+    /// 先前的回覆裡已經有總結或收尾
+    summed_up: bool,
     note_tag: &'a str,
     dimension_context: Option<&'a (serde_json::Value, Vec<String>, Vec<String>)>,
     exploration: Option<&'a crate::exploration_store::Context>,
@@ -279,12 +281,12 @@ struct RequestInputs<'a> {
 fn turn_hints(
     state: &AppState,
     context: &crate::exploration_store::Context,
-    history: &[ChatTurn],
+    summed_up: bool,
 ) -> guidance::Hints {
     guidance::hints(
         &state.config.exploration_parameters,
         &context.registry,
-        crate::exploration_socratic::closed_before(ai_replies(history)),
+        summed_up,
     )
 }
 
@@ -303,6 +305,30 @@ fn answers_while_closing(meta: &mut TurnMeta) {
     {
         *engagement = json!("answer");
     }
+}
+
+/// 補上的問句最多幾個字；再長就不像一句問句，寧可不補。
+const LEFT_OUT_QUESTION_CHARS: usize = 120;
+
+/// 模型在 `next_question` 寫了問題，回覆裡卻沒有任何問題：學生看不到，帳本也會因為對不上而整回合重記，
+/// 連學生的回答都弄丟（2026-12-29 實測）。伺服器把那句接在回覆後面。學生要結束時不接。
+fn left_out_question(meta: &TurnMeta, text: &str, guard: Guard<'_>) -> Option<String> {
+    let exploration = meta.exploration.as_ref()?;
+    let question = exploration["next_question"]["text"].as_str()?.trim();
+    let asked = text.contains(['?', '？']);
+    if text.trim().is_empty()
+        || asked
+        || repair::asks_without_a_mark(text)
+        || exploration["engagement"] == "end"
+        || !question.ends_with(['?', '？'])
+        || question.chars().count() > LEFT_OUT_QUESTION_CHARS
+    {
+        return None;
+    }
+    // 回覆會過語言檢驗，這一句也要
+    let mut monitor = crate::ai::lang_check::Monitor::new(guard.language, guard.settings);
+    let rejected = monitor.push(question).rejected.is_some() || monitor.finish().rejected.is_some();
+    (!rejected).then(|| question.to_owned())
 }
 
 /// 這回合的狀態後面再接已問過的問題、第一次回答的提醒與題目，離模型寫回覆的地方最近。
@@ -345,7 +371,15 @@ fn with_reminders(
     };
     let opening = crate::chat::opening::pick(conv.id, &conv.guiding_questions);
     let topic = crate::exploration_socratic::topic_reminder(&conv.title, opening, closing);
-    format!("{turn_state}\n\n{topic}")
+    let check = (!closing)
+        .then(|| {
+            crate::exploration_socratic::last_check(answered(inputs.history), &context.student_text)
+        })
+        .flatten();
+    match check {
+        Some(check) => format!("{turn_state}\n\n{topic}\n\n{check}"),
+        None => format!("{turn_state}\n\n{topic}"),
+    }
 }
 
 fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiRequest {
@@ -421,7 +455,7 @@ fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiReques
         if inputs.local {
             let mut parts =
                 crate::exploration_store::local_prompt_parts(context, &conv.title, &conv.language);
-            let hints = turn_hints(inputs.state, context, inputs.history);
+            let hints = turn_hints(inputs.state, context, inputs.summed_up);
             inputs
                 .repair_mode
                 .adjust(&mut parts, context, &conv.title, &conv.language, hints);
@@ -547,6 +581,13 @@ async fn generate(
     let previous_reply = messages.iter().rev().find(|m| m.role == "ai");
     let after_care = previous_reply.is_some_and(|m| crate::care::is_care(&m.content));
     let helpline_shown = previous_reply.is_some_and(|m| crate::care::names_helpline(&m.content));
+    let summed_up = crate::exploration_socratic::closed_before(
+        messages
+            .iter()
+            .filter(|m| m.role == "ai" && !crate::care::is_care(&m.content))
+            .map(|m| (m.content.as_str(), m.question_type.as_deref())),
+        control::button_label(&conv.language),
+    );
     let history: Vec<ChatTurn> = messages
         .into_iter()
         .map(|m| ChatTurn {
@@ -560,6 +601,7 @@ async fn generate(
         state,
         conv,
         history: &history,
+        summed_up,
         note_tag: &note_tag,
         dimension_context: dimension_context.as_ref(),
         exploration: exploration.as_ref(),
@@ -683,9 +725,21 @@ async fn generate(
         )
         .await;
     }
-    if let Some(context) = exploration.as_ref().filter(|_| local)
-        && closes_now(&repair_mode, turn_hints(state, context, &history))
+    let closing = exploration
+        .as_ref()
+        .filter(|_| local)
+        .is_some_and(|c| closes_now(&repair_mode, turn_hints(state, c, summed_up)));
+    if !closing
+        && !matches!(repair_mode, repair::Mode::Original)
+        && meta.subject == Subject::Discussion
+        && let Some(question) = left_out_question(&meta, &text, guard)
     {
+        tracing::info!(conversation_id = %conv.id, "added the question the reply left out");
+        let question = format!("\n\n{question}");
+        reply.delta(&question);
+        text.push_str(&question);
+    }
+    if closing {
         answers_while_closing(&mut meta);
         if !meta.subject.is_care()
             && let Some(line) = control::how_to_end(&conv.language, &text)

@@ -219,6 +219,7 @@ export type TeacherSummary = {
   ended_at: string
   student_user_id: string
   student_name: string | null
+  student_number?: string | null
   student_email: string
   language: Lang
   stance: string | null
@@ -302,14 +303,26 @@ export type PersonalDashboard = {
   }[]
 }
 
-export type ClassDashboard = {
-  /** 管理者身分看不到分析結果（S-02.2），只有人數 */
-  masked: boolean
+export type TopicParticipation = Pick<TopicDistribution, 'topic_id' | 'title' | 'students_participating'>
+
+/** 教師的論點分布。 */
+export type TeacherClassDashboard = {
+  masked: false
   students_total: number
   students_participating: number
   completed: number
   activities: ActivityDistribution[]
 }
+
+/** 管理者看不到分析結果（S-02.2），`masked` 為 `true`；參與人數是真實數字。 */
+export type AdminClassDashboard = {
+  masked: true
+  students_total: number
+  students_participating: number
+  activities: { activity_id: string; title: string; topics: TopicParticipation[] }[]
+}
+
+export type ClassDashboard = TeacherClassDashboard | AdminClassDashboard
 
 export type EmailList = { emails: string[] }
 

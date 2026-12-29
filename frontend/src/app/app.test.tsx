@@ -23,6 +23,21 @@ const opsStatus = {
 }
 
 describe('app shell', () => {
+  it('draws no page skeleton before it knows whether the visitor goes to the entry', async () => {
+    let answer = () => {}
+    const asked = new Promise<void>((resolve) => { answer = resolve })
+    server.use(http.get('/api/me', async () => {
+      await asked
+      return apiError(401, 'unauthorized')
+    }))
+    const { container } = renderApp(null, { route: '/' })
+    expect(screen.getByRole('status')).toHaveTextContent('載入中')
+    expect(container.querySelector('[data-slot="skeleton"]')).not.toBeInTheDocument()
+
+    answer()
+    expect(await screen.findByRole('button', { name: '使用 Google 登入' })).toBeInTheDocument()
+  })
+
   it('sends anonymous visitors to the login page', async () => {
     mockMe(null)
     renderApp(null, { route: '/' })

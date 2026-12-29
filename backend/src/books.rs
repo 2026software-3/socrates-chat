@@ -1,3 +1,4 @@
+mod description;
 pub mod editions;
 mod http;
 pub mod import;
@@ -117,7 +118,11 @@ pub fn normalize_book(mut data: BookData) -> Result<BookData, ApiError> {
         Ok(value)
     }
     data.authors = optional(data.authors, 1000, "invalid_book_authors")?;
-    data.description = optional(data.description, 5000, "invalid_book_description")?;
+    data.description = optional(
+        data.description.as_deref().and_then(description::plain),
+        5000,
+        "invalid_book_description",
+    )?;
     data.recommendation_note = optional(
         data.recommendation_note,
         2000,

@@ -328,7 +328,7 @@ describe('skipping and replaying', () => {
   it('has no guide in the footer for teachers', async () => {
     server.use(http.get('/api/classrooms', () => HttpResponse.json([])))
     open('/teacher/classrooms', makeMe({ teacher: true }))
-    expect(await screen.findByRole('button', { name: '紀錄與隱私' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: '紀錄與隱私' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '使用說明' })).not.toBeInTheDocument()
   })
 })

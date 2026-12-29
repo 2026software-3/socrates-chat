@@ -7,6 +7,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { UsagePanel } from '@/features/keys/usage-panel'
 import { errorText, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
@@ -34,7 +35,7 @@ export function ClassroomAiSettingsPage() {
   const [settingsData, providersData, keysData] = [settings.data, providers.data, keys.data]
   const ready = settingsData && providersData && keysData && classrooms.data
   return (
-    <Page title={title} description={classroom?.name} crumbs={[{ label: t('aiSettings.back'), to: back }, { label: title }]}>
+    <Page title={title} description={classroom?.name} hint={t('aiSettings.intro')} crumbs={[{ label: t('aiSettings.back'), to: back }, { label: title }]}>
       {failed ? (
         <ErrorBlock
           error={failed}
@@ -49,7 +50,6 @@ export function ClassroomAiSettingsPage() {
         <LoadingBlock />
       ) : (
         <>
-          <p className="text-muted-foreground text-sm">{t('aiSettings.intro')}</p>
           <SettingsForm
             key={classroomId}
             reloading={settings.loading}
@@ -302,9 +302,9 @@ export function FallbackFields({
   }
   return (
     <section className="space-y-3" aria-label={t('aiSettings.fallbacks')}>
-      <div>
+      <div className="flex items-center gap-2">
         <Title className="text-base font-medium">{t('aiSettings.fallbacks')}</Title>
-        <p className="text-muted-foreground text-xs">{help}</p>
+        <InfoHint label={t('common.hint.about', { topic: t('aiSettings.fallbacks') })}>{help}</InfoHint>
       </div>
       {value.map((m, i) => (
         <div key={i} className="space-y-2 rounded-md border p-3">
@@ -404,7 +404,12 @@ export function ModelFields({
           ) : null}
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor={`${idPrefix}-model`}>{t('aiSettings.model')}</Label>
+          <div className="flex items-center gap-2">
+            <Label htmlFor={`${idPrefix}-model`}>{t('aiSettings.model')}</Label>
+            {suggestions.length > 0 ? (
+              <InfoHint label={t('common.hint.about', { topic: t('aiSettings.model') })}>{t('aiSettings.modelListHint')}</InfoHint>
+            ) : null}
+          </div>
           <Input
             id={`${idPrefix}-model`}
             autoComplete="off"
@@ -413,7 +418,7 @@ export function ModelFields({
             value={value.model}
             placeholder={t('aiSettings.modelPlaceholder')}
             list={suggestions.length > 0 ? listId : undefined}
-            aria-describedby={suggestions.length > 0 || listUnavailable ? noteId : undefined}
+            aria-describedby={listUnavailable ? noteId : undefined}
             onChange={(e) => onChange({ model: e.target.value })}
           />
           {suggestions.length > 0 ? (
@@ -423,11 +428,7 @@ export function ModelFields({
               ))}
             </datalist>
           ) : null}
-          {suggestions.length > 0 ? (
-            <p id={noteId} className="text-muted-foreground text-xs">
-              {t('aiSettings.modelListHint')}
-            </p>
-          ) : listUnavailable ? (
+          {listUnavailable ? (
             <p id={noteId} className="text-muted-foreground text-xs">
               {t('aiSettings.modelListUnavailable')}
             </p>
