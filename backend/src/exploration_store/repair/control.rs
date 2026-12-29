@@ -191,6 +191,7 @@ mod tests {
                 "use a new story to ask about a side of the topic not discussed yet",
                 "without another story. Go back to their own idea",
                 "only repeat a word of yours with a question mark",
+                "ask about the ground of that claim, by the rules above, not another version of the case",
                 "do not do it, offer it, ask about it or let them choose",
                 "ask your last unanswered question again",
                 "Except when ending, summarizing or caring for their safety, always finish with one",

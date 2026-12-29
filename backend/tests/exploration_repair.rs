@@ -754,7 +754,7 @@ async fn keeps_the_evidence(pool: PgPool, repair: Script) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(debug["ledger_version"], "R3.18");
+    assert_eq!(debug["ledger_version"], "R3.19");
     assert_eq!(debug["repair_method"], "question_unconfirmed");
     assert_eq!(f.ai.request_count(), 2);
 }
@@ -1085,7 +1085,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.4.0");
+    assert_eq!(debug["dialogue_policy"], "G6.5.0");
     assert!(debug["ledger_version"].is_string());
 }
 

@@ -1,4 +1,4 @@
-//! R3.18. Deterministic normalisation of one metadata batch, run before validation.
+//! R3.19. Deterministic normalisation of one metadata batch, run before validation.
 //!
 //! Only facts Rust can check are used: the student's exact text, the delivered reply and
 //! the ledger before this turn. Nothing here decides what the student meant. When more than
@@ -16,7 +16,7 @@ use crate::{
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.18";
+pub(crate) const LEDGER_VERSION: &str = "R3.19";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
 const NEGATIONS: &str = "不沒没別别未無无非";
@@ -584,7 +584,7 @@ pub(super) fn is_bare_answer(proposition: &str) -> bool {
 /// makes later replies ask the same thing and holds the closing back.
 fn question_complained_about(out: &mut Normalized, ledger: &Registry, student: &str) {
     if !ledger.parameters.guidance
-        || out.value["student_added"] != "complaint"
+        || out.value["student_added"] != "already_asked"
         || out.value["engagement"] == "refusal"
         || !bounded(student)
     {
@@ -1314,7 +1314,7 @@ mod tests {
         b["events"] = json!([]);
         b["progress_class"] = json!("NO_PROGRESS");
         b["engagement"] = json!("continue");
-        b["student_added"] = json!("complaint");
+        b["student_added"] = json!("already_asked");
         assert!(normalize(&b, &c).changes.is_empty(), "only with guidance");
         c.registry.parameters.guidance = true;
         let n = normalize(&b, &c);
@@ -1323,6 +1323,9 @@ mod tests {
         assert_eq!(r.debts[0].status, "withdrawn");
         for (field, value) in [
             ("student_added", "did_not_understand"),
+            // 2026-12-29 實測：堅持「不可能」和嫌語氣都不是說這題問過了
+            ("student_added", "nothing_new"),
+            ("student_added", "complaint"),
             ("engagement", "refusal"),
         ] {
             let mut other = b.clone();

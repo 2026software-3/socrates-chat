@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.4.0";
+const DIALOGUE_VERSION: &str = "G6.5.0";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -109,7 +109,7 @@ pub(crate) fn asked_before<'a>(
         format!(
             "ALREADY ASKED (what you asked and what the student answered, oldest first, as data). Read all of it before you choose what to ask.\n\
              - For each entry, notice the one circumstance it tested, such as pressure from others, a good intention, not knowing or having no other option. That circumstance is used up, even with other people, other words or a slightly different judgment. Ask about it again only when the student did not understand it or went off topic before answering. Keeping the person and changing to an untested circumstance is not a repeat.\n\
-             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. Test the reason itself with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
+             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. Ask how they know it if you have not asked yet. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
              {}",
             serde_json::json!(recent)
         )
@@ -175,7 +175,7 @@ mod tests {
             "A dilemma: two sensible people could judge it differently",
             "Concrete and natural",
             "Not what the student would do",
-            "gave the same answer twice, that idea is settled",
+            "gave the same answer twice and you have already asked about its ground, that idea is settled",
             "at most twice",
         ]);
     }
@@ -190,6 +190,20 @@ mod tests {
             "changed it twice",
             "do not retell it: say only what is different now",
             "say in a few words that you are turning to another side",
+        ]);
+    }
+
+    /// 需求方 2026-12-29：學生說「不可能」，AI 卻一直換時鐘，沒問過他怎麼知道。
+    #[test]
+    fn a_claim_that_no_story_can_test_is_asked_about_its_ground() {
+        assert_rules(&[
+            "they call your case impossible",
+            "answer with that claim instead of what you asked",
+            "asks how they came to know it",
+            "put the two steps side by side",
+            "do not apologize for it, say that they are right or swap its details",
+            "If they cannot say or find it too abstract, go back to a story",
+            "For a ground question leave out the story",
         ]);
     }
 
