@@ -347,8 +347,8 @@ describe('Vedute classroom detail and student roster', () => {
       }),
     )
     renderAt(`${detail}/students`)
-    const search = await screen.findByRole('searchbox', { name: '搜尋電子郵件或姓名' })
-    expect(search).toHaveAttribute('placeholder', '搜尋姓名或電子郵件')
+    const search = await screen.findByRole('searchbox', { name: '搜尋姓名、學號或電子郵件' })
+    expect(search).toHaveAttribute('placeholder', '搜尋姓名、學號或電子郵件')
     expect(screen.queryByRole('button', { name: '搜尋' })).not.toBeInTheDocument()
     // 匯入表單不在頁面上，按「匯入學生名單」才開彈出視窗
     expect(screen.queryByLabelText('名單（姓名,學號）')).not.toBeInTheDocument()
@@ -793,7 +793,6 @@ describe('Vedute argument distribution', () => {
     }
     expect(within(legend).getAllByRole('listitem')).toHaveLength(3)
     expect(card.getByText('3 場的主張還沒有歸群。')).toBeVisible()
-    expect(screen.getByText('只顯示人數與比例，不顯示個別學生。')).toBeVisible()
     expect(card.getByRole('link', { name: '查看主張與理由：電車難題' }))
       .toHaveAttribute('href', `${activityPath}#topic-t1`)
   })
@@ -927,5 +926,67 @@ describe('Vedute argument distribution', () => {
     renderAt(activityPath, { student: true })
     expect(await screen.findByRole('heading', { name: '你沒有權限執行這個操作。' })).toBeVisible()
     expect(seen.some((url) => url.pathname === '/api/dashboard/class')).toBe(false)
+  })
+})
+
+describe('admin classroom participation overview (Vedute migration)', () => {
+  it('shows icon stat cards and Pompeiian blue proportion bars per topic without claims or student links', async () => {
+    mockApi()
+    renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
+
+    // 兩張統計卡：教室學生總數（30）與參與學生總數（12）
+    const totalCard = (await screen.findByText('教室學生總數')).closest('[data-vedute-stat-card]') as HTMLElement
+    expect(totalCard).not.toBeNull()
+    expect(within(totalCard).getByText('30')).toBeInTheDocument()
+    expect(totalCard.querySelector('svg')).not.toBeNull()
+
+    const participatingCard = screen.getByText('參與學生總數').closest('[data-vedute-stat-card]') as HTMLElement
+    expect(participatingCard).not.toBeNull()
+    expect(within(participatingCard).getByText('12')).toBeInTheDocument()
+    expect(participatingCard.querySelector('svg')).not.toBeNull()
+
+    // 每題顯示參與人數與龐貝藍比例長條（caeruleum + track）
+    const panel = screen.getByRole('tabpanel')
+    expect(await within(panel).findByText('電車難題')).toBeInTheDocument()
+    expect(within(panel).getByText('20 / 30 人')).toBeInTheDocument()
+    const bar = panel.querySelector('[data-vedute-stack-bar]') as HTMLElement
+    expect(bar).not.toBeNull()
+    expect(bar.querySelector('[data-tone="caeruleum"]')).not.toBeNull()
+    expect(bar.querySelector('[data-tone="track"]')).not.toBeNull()
+
+    // 管理者參與概況只顯示人數，不顯示主張標籤、不顯示「查看主張與理由」、不顯示個別學生
+    expect(within(panel).queryByText('拉桿')).not.toBeInTheDocument()
+    expect(within(panel).queryByText('不拉桿')).not.toBeInTheDocument()
+    expect(within(panel).queryByRole('link', { name: /查看主張與理由/ })).not.toBeInTheDocument()
+    expect(within(panel).queryByText('王小明')).not.toBeInTheDocument()
+  })
+
+  it('leaves out participation while the backend masks it, instead of showing zeros', async () => {
+    mockApi({ ...dashboard, masked: true, completed: 0, students_participating: 0, activities: [] })
+    renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
+
+    const total = (await screen.findByText('教室學生總數')).closest('[data-vedute-stat-card]') as HTMLElement
+    expect(within(total).getByText('30')).toBeInTheDocument()
+    expect(screen.queryByText('參與學生總數')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: '參與概況' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '討論活動' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('shows a Vedute skeleton while participation overview is loading', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    mockApi()
+    server.use(
+      http.get('/api/dashboard/class', async () => {
+        await gate
+        return HttpResponse.json(dashboard)
+      }),
+    )
+
+    const { container } = renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
+    await waitFor(() => expect(container.querySelector('main .vedute-skeleton')).not.toBeNull())
+    release()
+    await screen.findByText('20 / 30 人')
+    expect(container.querySelector('main .vedute-skeleton')).not.toBeInTheDocument()
   })
 })

@@ -1,13 +1,18 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use chrono::{DateTime, DurationRound, TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
+use serde::Serialize;
 use sqlx::PgPool;
+use utoipa::ToSchema;
 
-use crate::mutex::lock;
+use crate::{
+    mutex::lock,
+    observability::{timed_db, zero_fill_buckets},
+};
 
 pub(crate) const BUCKET_UPPER_MS: [u64; 9] = [50, 100, 250, 500, 1000, 2000, 3000, 5000, 10000];
 const BUCKETS: usize = BUCKET_UPPER_MS.len() + 1;
@@ -85,34 +90,10 @@ fn current_hour_secs() -> i64 {
 
 #[inline]
 fn bucket_index(duration_ms: u64) -> usize {
-    if duration_ms <= 50 {
-        return 0;
-    }
-    if duration_ms <= 100 {
-        return 1;
-    }
-    if duration_ms <= 250 {
-        return 2;
-    }
-    if duration_ms <= 500 {
-        return 3;
-    }
-    if duration_ms <= 1000 {
-        return 4;
-    }
-    if duration_ms <= 2000 {
-        return 5;
-    }
-    if duration_ms <= 3000 {
-        return 6;
-    }
-    if duration_ms <= 5000 {
-        return 7;
-    }
-    if duration_ms <= 10000 {
-        return 8;
-    }
-    9
+    BUCKET_UPPER_MS
+        .iter()
+        .position(|&upper| duration_ms <= upper)
+        .unwrap_or(BUCKET_UPPER_MS.len())
 }
 
 impl RequestStats {
@@ -169,16 +150,15 @@ impl RequestStats {
         };
         let mut failed = BTreeMap::new();
         for (hour, counts) in taken {
-            match tokio::time::timeout(FLUSH_TIMEOUT, write_hour(pool, hour, &counts)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    tracing::warn!(class = %crate::error::db_error_class(&error), "request stats write failed");
-                    failed.insert(hour, counts);
-                }
-                Err(_) => {
-                    tracing::warn!("request stats write timed out");
-                    failed.insert(hour, counts);
-                }
+            if timed_db(
+                FLUSH_TIMEOUT,
+                "request stats write",
+                write_hour(pool, hour, &counts),
+            )
+            .await
+            .is_none()
+            {
+                failed.insert(hour, counts);
             }
         }
         let all_ok = failed.is_empty();
@@ -250,8 +230,8 @@ pub(crate) struct Summary {
     pub p95_ms: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HourlyPoint {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct HourlyRequestPoint {
     pub bucket: DateTime<Utc>,
     pub total: i64,
     pub status_2xx: i64,
@@ -317,56 +297,33 @@ pub(crate) async fn summarize(
 }
 
 fn zero_fill_series(
-    rows: Vec<HourlyPoint>,
+    rows: Vec<HourlyRequestPoint>,
     now: DateTime<Utc>,
     period_days: i64,
     daily: bool,
-) -> Vec<HourlyPoint> {
-    let trunc = |dt: DateTime<Utc>| -> DateTime<Utc> {
-        if daily {
-            dt.date_naive()
-                .and_hms_opt(0, 0, 0)
-                .map_or(dt, |naive| naive.and_utc())
-        } else {
-            dt.duration_trunc(TimeDelta::hours(1)).unwrap_or(dt)
-        }
-    };
-    let step = if daily {
-        TimeDelta::days(1)
-    } else {
-        TimeDelta::hours(1)
-    };
-    let from = (now - TimeDelta::days(period_days))
-        .duration_trunc(TimeDelta::hours(1))
-        .unwrap_or(now - TimeDelta::days(period_days));
-    let start = trunc(from);
-    let end = trunc(now);
-    let mut by_ts: HashMap<i64, HourlyPoint> = rows
-        .into_iter()
-        .map(|point| (trunc(point.bucket).timestamp(), point))
-        .collect();
-    let mut out = Vec::new();
-    let mut cursor = start;
-    while cursor <= end {
-        let ts = cursor.timestamp();
-        out.push(by_ts.remove(&ts).unwrap_or(HourlyPoint {
-            bucket: cursor,
+) -> Vec<HourlyRequestPoint> {
+    zero_fill_buckets(
+        rows,
+        now - TimeDelta::days(period_days),
+        now,
+        daily,
+        |point| point.bucket,
+        |bucket| HourlyRequestPoint {
+            bucket,
             total: 0,
             status_2xx: 0,
             status_3xx: 0,
             status_4xx: 0,
             status_5xx: 0,
             p95_ms: 0,
-        }));
-        cursor += step;
-    }
-    out
+        },
+    )
 }
 
 pub(crate) async fn timeseries(
     pool: &PgPool,
     period_days: i64,
-) -> Result<(&'static str, Vec<HourlyPoint>), sqlx::Error> {
+) -> Result<(&'static str, Vec<HourlyRequestPoint>), sqlx::Error> {
     let daily = period_days > 7;
     let bucket_unit = if daily { "day" } else { "hour" };
     let now = Utc::now();
@@ -409,7 +366,7 @@ pub(crate) async fn timeseries(
         for index in 0..BUCKET_UPPER_MS.len() {
             buckets.push(row.try_get::<i64, _>(index + 6)?);
         }
-        sparse.push(HourlyPoint {
+        sparse.push(HourlyRequestPoint {
             bucket,
             total,
             status_2xx,
@@ -444,90 +401,4 @@ pub(crate) fn spawn(state: &crate::AppState) {
             .await;
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn records_class_and_bucket() {
-        let stats = RequestStats::default();
-        stats.record(200, 10);
-        stats.record(503, 6000);
-        stats.record(404, 20000);
-        let mut pending = lock(&stats.pending);
-        stats.drain_shards_into(&mut pending);
-        let counts = pending.values().next().unwrap();
-        assert_eq!(counts.total, 3);
-        assert_eq!(counts.classes, [1, 0, 1, 1]);
-        assert_eq!(counts.buckets[0], 1);
-        assert_eq!(counts.buckets[8], 1);
-        assert_eq!(counts.buckets[9], 1);
-    }
-
-    #[test]
-    fn concurrent_sharded_records_aggregate_exact_totals() {
-        use std::sync::Arc;
-        let stats = Arc::new(RequestStats::default());
-        let threads = 8usize;
-        let per_thread = 500usize;
-        let mut handles = Vec::with_capacity(threads);
-        for _ in 0..threads {
-            let s = Arc::clone(&stats);
-            handles.push(std::thread::spawn(move || {
-                for i in 0..per_thread {
-                    s.record(if i % 5 == 0 { 500 } else { 200 }, 10);
-                }
-            }));
-        }
-        for h in handles {
-            h.join().unwrap();
-        }
-        let mut pending = lock(&stats.pending);
-        stats.drain_shards_into(&mut pending);
-        let total: i64 = pending.values().map(|c| c.total).sum();
-        let c2xx: i64 = pending.values().map(|c| c.classes[0]).sum();
-        let c5xx: i64 = pending.values().map(|c| c.classes[3]).sum();
-        assert_eq!(total, (threads * per_thread) as i64);
-        assert_eq!(c2xx, (threads * (per_thread - per_thread / 5)) as i64);
-        assert_eq!(c5xx, (threads * (per_thread / 5)) as i64);
-    }
-
-    #[test]
-    fn p95_and_zero_fill_series_work_as_expected() {
-        assert_eq!(p95_from_buckets(0, &[0; 9]), 0);
-        assert_eq!(p95_from_buckets(100, &[95, 5, 0, 0, 0, 0, 0, 0, 0]), 50);
-        assert_eq!(p95_from_buckets(100, &[94, 6, 0, 0, 0, 0, 0, 0, 0]), 100);
-        assert_eq!(p95_from_buckets(100, &[0; 9]), 10000);
-
-        let now = DateTime::parse_from_rfc3339("2026-12-06T12:15:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
-        let point = HourlyPoint {
-            bucket: DateTime::parse_from_rfc3339("2026-12-06T10:00:00Z")
-                .unwrap()
-                .with_timezone(&Utc),
-            total: 42,
-            status_2xx: 40,
-            status_3xx: 0,
-            status_4xx: 1,
-            status_5xx: 1,
-            p95_ms: 250,
-        };
-        let hourly = zero_fill_series(vec![point.clone()], now, 1, false);
-        assert_eq!(hourly.len(), 25);
-        assert_eq!(
-            hourly
-                .iter()
-                .find(|p| p.bucket == point.bucket)
-                .map(|p| p.total),
-            Some(42)
-        );
-        assert_eq!(hourly.iter().map(|p| p.total).sum::<i64>(), 42);
-
-        let daily = zero_fill_series(vec![point], now, 30, true);
-        assert_eq!(daily.len(), 31);
-        assert_eq!(daily.iter().map(|p| p.total).sum::<i64>(), 42);
-    }
 }

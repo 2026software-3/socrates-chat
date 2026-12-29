@@ -3,7 +3,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, types::Json};
 use std::time::Duration;
 
-use crate::books::sources::{RecommendationEdition, isbn13};
+use crate::books::{
+    collapse_lower,
+    sources::{RecommendationEdition, isbn13},
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct VerifiedName {
@@ -49,22 +52,14 @@ pub struct Identity {
     pub editions: Vec<RecommendationEdition>,
 }
 
-fn normalized(value: &str) -> String {
-    value
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-}
-
 pub async fn find(pool: &PgPool, key: &Key<'_>) -> Result<Option<Identity>, sqlx::Error> {
     sqlx::query_as(
         "SELECT name, editions FROM book_verifications
          WHERE title_key=$1 AND author_key=$2 AND language=$3 AND rules_version=$4
            AND web_verified=$5 AND status='confirmed' AND expires_at > clock_timestamp()",
     )
-    .bind(normalized(key.title))
-    .bind(normalized(key.author))
+    .bind(collapse_lower(key.title))
+    .bind(collapse_lower(key.author))
     .bind(key.language)
     .bind(key.rules_version)
     .bind(key.web_verified)
@@ -144,8 +139,8 @@ pub async fn record(
     )
     .bind(key.title)
     .bind(key.author)
-    .bind(normalized(key.title))
-    .bind(normalized(key.author))
+    .bind(collapse_lower(key.title))
+    .bind(collapse_lower(key.author))
     .bind(key.language)
     .bind(key.rules_version)
     .bind(key.web_verified)

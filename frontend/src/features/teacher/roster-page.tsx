@@ -425,17 +425,17 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
     return (
       <div className="hidden items-center md:flex">
         {s.id && s.has_account ? (
-          <VeduteButton variant="icon" className="hidden lg:inline-flex" aria-label={correctLabel} title={correctLabel}
+          <VeduteButton variant="icon" className="hidden lg:inline-flex" aria-label={correctLabel}
             disabled={classroom.is_archived} onClick={() => openNumberCorrection(s)}>
             <IdCard aria-hidden="true" />
           </VeduteButton>
         ) : null}
         {target ? (
-          <VeduteButton variant="icon" aria-label={resetLabel} title={resetLabel} onClick={() => setToReset(target)}>
+          <VeduteButton variant="icon" aria-label={resetLabel} onClick={() => setToReset(target)}>
             <KeyRound aria-hidden="true" />
           </VeduteButton>
         ) : null}
-        <VeduteButton variant="icon" aria-label={removeLabel} title={removeLabel}
+        <VeduteButton variant="icon" aria-label={removeLabel}
           disabled={classroom.is_archived} onClick={() => open({ kind: 'remove', email: who, id: s.id })}>
           <UserMinus aria-hidden="true" />
         </VeduteButton>

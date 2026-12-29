@@ -23,11 +23,11 @@ type SelectProps = FieldLabels & Omit<ComponentProps<typeof SelectPrimitive.Root
 }
 
 export function Select({
-  id, label, description, error, className, inset, placeholder, options, disabled,
+  id, label, hideLabel, description, error, className, inset, placeholder, options, disabled,
   'aria-describedby': describedBy, ...props
 }: SelectProps) {
   return (
-    <FieldLayout id={id} label={label} description={description} error={error} describedBy={describedBy}>
+    <FieldLayout id={id} label={label} hideLabel={hideLabel} description={description} error={error} describedBy={describedBy}>
       {(attributes) => (
         <SelectPrimitive.Root {...props} disabled={disabled || options.length === 0}>
           <SelectPrimitive.Trigger {...attributes} data-slot="select-trigger" data-inset={inset ? '' : undefined}

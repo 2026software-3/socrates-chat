@@ -18,10 +18,10 @@ def patch(file, old, new):
 
 # Remove the shared focus rule for the control only, including independent proposals.
 patch(
-    "selection.rs",
-    'let focus = include_str!("focus.txt");',
+    "selection/prompts.rs",
+    'let focus = include_str!("../focus.txt");',
     """let focus = if matches!(std::env::var("ARM").as_deref(), Ok("B"|"C")) {
-        include_str!("focus.txt")
+        include_str!("../focus.txt")
     } else { "" };""",
 )
 patch(

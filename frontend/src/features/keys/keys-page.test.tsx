@@ -254,7 +254,6 @@ describe('KeysPage', () => {
     expect(within(table).getByRole('row', { name: /OpenAI \/ m-a/ })).toHaveTextContent('1,200')
     expect(within(table).getByRole('row', { name: /OpenAI \/ m-b/ })).toHaveTextContent('供應商未回報')
     expect(within(table).getByRole('row', { name: /合計/ })).toHaveTextContent('5')
-    expect(screen.getByText(/不顯示金額/)).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/\$|NT\$/)
     expect(ranges).toEqual(['7d'])
     await userEvent.selectOptions(screen.getByLabelText('期間'), 'today')

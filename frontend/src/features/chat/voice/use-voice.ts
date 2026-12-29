@@ -181,10 +181,9 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
   }, [armSilence, setPhase])
 
   const startListening = useCallback(
-    (m: Exclude<VoiceMode, 'off'>) => {
+    (m: Exclude<VoiceMode, 'off'>, existing = hostRef.current.getText().trim()) => {
       stopRecognizer()
       const lang = hostRef.current.language
-      const existing = hostRef.current.getText().trim()
       baseRef.current = existing ? `${existing} ` : ''
       spokenRef.current = ''
       setNotice((n) => (aboutPlayback(n) ? n : undefined))
@@ -401,6 +400,12 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
     manualFinish,
     audioStatus,
     stopDictationForEdit,
+    onComposerSend() {
+      // 瀏覽器會累積同一次辨識的所有結果。換一個辨識器，舊回呼就會被 recRef 擋下。
+      if (modeRef.current === 'dictate' && recRef.current?.source === 'speech-browser') {
+        startListening('dictate', '')
+      }
+    },
     toggleDictate() {
       if (mode === 'dictate' && phase === 'listening') {
         if (rec_isOpenAi(recRef.current)) {

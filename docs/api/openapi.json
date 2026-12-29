@@ -10819,7 +10819,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "搜尋電子郵件或顯示名稱（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
+            "description": "搜尋電子郵件、學號或顯示名稱（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
             "required": false,
             "schema": {
               "type": "string"
@@ -14719,7 +14719,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "搜尋學生姓名、電子郵件或題目標題與譯名（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
+            "description": "搜尋學生姓名、學號、電子郵件或題目標題與譯名（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
             "required": false,
             "schema": {
               "type": "string"
@@ -19219,6 +19219,7 @@
           "title",
           "language",
           "ended_at",
+          "turn_count",
           "student_user_id",
           "messages"
         ],
@@ -19257,6 +19258,11 @@
           },
           "title": {
             "type": "string"
+          },
+          "turn_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "對話實際回合數，語音接話可能同一回合有多則學生訊息。"
           }
         }
       },

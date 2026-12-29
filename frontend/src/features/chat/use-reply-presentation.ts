@@ -50,7 +50,8 @@ export function useReplyPresentation(id: string | undefined, text: string, runni
     return () => cancelAnimationFrame(frame)
   }, [animate, id, running, failed])
 
-  const end = animate ? (display.id === id ? display.end : 0) : length
+  // An interrupted reply stops the reveal, so show everything that arrived.
+  const end = animate && !failed ? (display.id === id ? display.end : 0) : length
   return {
     text: letters.slice(0, end).join(''),
     pending: !failed && end < length,
