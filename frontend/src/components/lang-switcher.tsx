@@ -14,7 +14,7 @@ export function LangSwitcher() {
   async function change(next: Lang) {
     const previous = lang
     setLang(next)
-    if (auth.status !== 'authed') {
+    if (auth.status !== 'authed' || auth.switched) {
       rememberLoginPick(next)
       return
     }
