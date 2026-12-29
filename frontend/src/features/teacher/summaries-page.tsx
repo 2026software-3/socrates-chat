@@ -61,7 +61,9 @@ export function SummaryFeedback({ loading, error, onRetry, empty }: {
   return empty ? <p className="type-body border border-dashed border-ink-faint p-6 text-center text-ink-soft">{empty}</p> : null
 }
 
-export function SummaryCard({ row, linkStudent = true, linkState }: { row: TeacherSummary; linkStudent?: boolean; linkState?: SummariesState }) {
+export function SummaryCard({ row, linkStudent = true, linkState, showTopic = true }: {
+  row: TeacherSummary; linkStudent?: boolean; linkState?: SummariesState; showTopic?: boolean
+}) {
   const t = useT()
   const base = useClassroomsBase()
   const { lang } = useI18n()
@@ -140,7 +142,7 @@ export function SummaryCard({ row, linkStudent = true, linkState }: { row: Teach
             {row.student_number && <Meta icon={IdCard} value={row.student_number} variant="bibliographic" />}
           </div>
           <div className="min-w-0 space-y-1 sm:text-right">
-            <p className="type-body-strong text-ink">{row.title}</p>
+            {showTopic && <p className="type-body-strong text-ink">{row.title}</p>}
             {endedAt}
           </div>
         </div>
