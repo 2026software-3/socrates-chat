@@ -525,11 +525,12 @@ async fn migration_preserves_existing_audit_actions_and_records() {
 }
 
 /// 上架的全部部件（S-07.1 第 3 節）：類別、同類排序、識別碼、價格。
-const CATALOG: [(&str, i64, &str, i64); 15] = [
+const CATALOG: [(&str, i64, &str, i64); 18] = [
     ("clothes", 1, "robe_classic", 0),
     ("clothes", 2, "robe_trim", 30),
     ("clothes", 3, "top_06", 30),
     ("clothes", 11, "lunar_gown", 30),
+    ("clothes", 12, "painter_smock", 30),
     ("shoes", 1, "sandals", 0),
     ("shoes", 2, "sneakers", 30),
     ("shoes", 3, "boots", 30),
@@ -537,10 +538,12 @@ const CATALOG: [(&str, i64, &str, i64); 15] = [
     ("accessory", 1, "round", 0),
     ("accessory", 2, "sunglasses", 30),
     ("accessory", 3, "hoop", 30),
+    ("accessory", 11, "ear_brush", 30),
     ("hat", 1, "olive_wreath", 0),
     ("hat", 2, "mortarboard", 30),
     ("hat", 3, "straw_hat", 30),
     ("hat", 11, "fortune_hat", 30),
+    ("hat", 12, "beret", 30),
 ];
 const FREE_PARTS: [&str; 4] = ["robe_classic", "sandals", "round", "olive_wreath"];
 

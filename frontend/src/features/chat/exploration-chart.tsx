@@ -11,6 +11,9 @@ const messages = defineMessages({
   es: { rawScale: 'El gráfico llega hasta {scale}; no es un límite de puntos.', title: 'Resultados de exploración', note: 'Los puntos reflejan la exploración acumulada, no el porcentaje completado, la postura ni la personalidad.', partial: 'Es posible que estos resultados no abarquen todo el diálogo.', empty: 'Todavía no se distingue un argumento principal en este diálogo.', questions: 'Preguntas pendientes', critical: 'Para seguir pensando: ', revised: 'Revisado', revisedNote: 'Los argumentos marcados como «Revisado» son los que después cambiaste por otra postura; se conservan como registro.' },
 })
 
+/** 模型偶爾把代號（如 `choice_vs_determinism`）當成標籤，這種標籤不給學生看，改用學生的主張。 */
+const isIdentifier = (label: string) => /^[a-z0-9]+(_[a-z0-9]+)+$/.test(label.trim())
+
 const withoutFullStop = (text: string) => text.trim().replace(/[。.]+$/, '')
 const comparable = (text: string) => withoutFullStop(text).toLowerCase().replace(/\s+/g, ' ').replace(/ ?(\p{Script=Han}) ?/gu, '$1')
 const OPENING = /^(我(認為|覺得)|i (think|believe) (that )?|(yo )?(creo|pienso) que )/
@@ -36,8 +39,10 @@ export function ExplorationChart({ view }: { view: ExplorationView }) {
   const cap = view.axis_cap ?? 100
   const valid = view.axes.every((a) => Number.isFinite(a.score) && a.score >= 0 && (uncapped || a.score <= cap) && Number.isFinite(a.debt) && a.debt >= 0)
   const axes = valid ? view.axes.map((a) => {
-    const repeated = repeatsClaim(a.label, a.stance_summary)
-    return { ...a, repeated, title: repeated ? withoutFullStop(a.stance_summary) : a.label }
+    const claim = withoutFullStop(a.stance_summary)
+    const unnamed = claim !== '' && isIdentifier(a.label)
+    const titledByClaim = unnamed || repeatsClaim(a.label, a.stance_summary)
+    return { ...a, titledByClaim, title: titledByClaim ? claim : a.label, label: unnamed ? claim : a.label }
   }) : []
   const scale = uncapped ? Math.max(100, ...axes.map(a => a.score)) : cap
   const configuredMax = Number(import.meta.env.VITE_EXPLORATION_RADAR_MAX_AXES || 8)
@@ -72,7 +77,7 @@ export function ExplorationChart({ view }: { view: ExplorationView }) {
         <p className="type-body-strong break-words">{a.title}: {Number(a.score.toFixed(1))}{uncapped ? null : ` / ${cap}`}</p>
         {a.status === 'superseded' && <p data-testid="exploration-superseded"><StatusChip tone="inactive">{t.revised}</StatusChip></p>}
         {!radar && <svg viewBox="0 0 100 4" role="img" aria-label={`${a.title}: ${a.score}`} className="w-full"><rect width={100} height={4} className="fill-paper-deep" /><rect width={a.score / scale * 100} height={4} className="fill-aerugo" /></svg>}
-        {!a.repeated && <p className="type-body break-words">{a.stance_summary}</p>}
+        {!a.titledByClaim && <p className="type-body break-words">{a.stance_summary}</p>}
       </li>)}</ul>
     </>}
     {view.remaining_questions.length > 0 && <div className="space-y-2"><h3 className="type-h3">{t.questions}</h3><ul className="space-y-2">{view.remaining_questions.map((q) => <li key={q.id} className="type-body break-words">{q.critical ? `${t.critical}` : ''}{q.question}</li>)}</ul></div>}

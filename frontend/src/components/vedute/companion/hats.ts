@@ -1,4 +1,4 @@
-import { BoxGeometry, Matrix4, SphereGeometry, Vector3, type Group } from 'three'
+import { BoxGeometry, Matrix4, SphereGeometry, SplineCurve, Vector2, Vector3, type Group } from 'three'
 import { cord, group, mesh, oval, ring, sides, turned, type Triple } from './shapes'
 
 /** Two olive branches that meet over the forehead. The worked example for new parts in README.md. */
@@ -80,4 +80,16 @@ export function fortuneHat(part: Group) {
     ring(wing, 'gold', 0.115, 0.014, { position: [0.4 * s, 0, 0], scale: [2, 1, 1] })
     oval(wing, 'gold', [0.4 * s, 0, 0.025], [0.045, 0.045, 0.02])
   }
+}
+
+/** A navy beret that slouches over the wearer's left side, with a short stalk on top. */
+export function beret(part: Group) {
+  // The band reaches up into the crown, so no gap opens on the raised side.
+  turned(part, 'navy', [[0.86, 0.6], [0.97, 0.57], [1, 0.6], [0.99, 0.74], [0.95, 0.9], [0.86, 1]], { scale: [1, 1, 0.92] })
+  const crown = group(part, { position: [0.1, 0.03, -0.05], rotation: [-0.05, 0, -0.13], scale: [1, 1, 0.95] })
+  const profile = new SplineCurve([
+    [0.9, 0.64], [1.12, 0.7], [1.25, 0.82], [1.2, 0.97], [0.98, 1.09], [0.65, 1.16], [0.3, 1.185], [0, 1.18],
+  ].map(([r, y]) => new Vector2(r, y))).getPoints(18)
+  turned(crown, 'navy', profile.map(({ x, y }): [number, number] => [Math.max(0, x), y]), {}, 44)
+  cord(crown, 'navy', 0.04, [[0, 1.15, 0], [0.01, 1.24, 0], [0.05, 1.32, 0.01]])
 }

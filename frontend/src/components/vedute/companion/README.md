@@ -44,6 +44,9 @@ import { Companion } from '@/components/vedute/companion/companion'
 | 農曆新年（[#1276](https://github.com/2026software-3/socrates-chat/issues/1276)） | 衣服 `clothes` | 11 | `lunar_gown` | 長褂 | Lunar New Year gown | Túnica de Año Nuevo lunar |
 | 農曆新年 | 鞋子 `shoes` | 11 | `embroidered_shoes` | 繡花布鞋 | Embroidered cloth shoes | Zapatos de tela bordados |
 | 農曆新年 | 帽子 `hat` | 11 | `fortune_hat` | 招財帽 | Fortune hat | Gorro de la fortuna |
+| 畫家（[#1277](https://github.com/2026software-3/socrates-chat/issues/1277)） | 衣服 `clothes` | 12 | `painter_smock` | 畫家罩衫 | Painter's smock | Blusón de pintor |
+| 畫家 | 配件 `accessory` | 11 | `ear_brush` | 耳後畫筆 | Paintbrush behind the ear | Pincel tras la oreja |
+| 畫家 | 帽子 `hat` | 12 | `beret` | 貝雷帽 | Beret | Boina |
 
 縮圖是 `src/assets/companion-parts/<識別碼>.webp`，頁面用 `part-images.ts` 的 `partImage(id)` 取得。
 
@@ -90,6 +93,7 @@ Y 軸朝上，臉朝 +Z，鞋底在 y = 0.2。
 
 | 檔案 | 內容 |
 | --- | --- |
+| `paint-splash.ts` | 畫家罩衫上的顏料漬 |
 | `figure.ts` | 身體、臉、頭髮與鬍子 |
 | `engraving.ts` | 銅版淡彩的 shader；`print` 把一個部件依顏料合併成少數網格 |
 | `model.ts` | 換裝與釋放資源，不需要畫布 |

@@ -1,8 +1,9 @@
 import {
-  CylinderGeometry, Float32BufferAttribute, LatheGeometry, Shape, ShapeGeometry, SphereGeometry, SplineCurve, Vector2,
+  CylinderGeometry, Float32BufferAttribute, LatheGeometry, PlaneGeometry, Shape, ShapeGeometry, SphereGeometry, SplineCurve, Vector2,
   type Group,
 } from 'three'
 import { arm } from './figure'
+import { paintSplash } from './paint-splash'
 import type { PigmentName } from './pigments'
 import { blossom, cord, group, mesh, oval, ring, sides, turned, type Triple } from './shapes'
 
@@ -34,6 +35,17 @@ function shortSleeves(part: Group) {
     const sleeve = arm(part, s)
     oval(sleeve, 'skin', [0, -0.32, 0], [0.21, 0.49, 0.235])
     oval(sleeve, 'linen', [0, -0.1, 0], [0.245, 0.26, 0.26])
+  }
+}
+
+/** Straight trouser legs, cut at the cuff so they stay clear of ankle straps. */
+const leg = { y: 0.99, width: 0.23, height: 0.64, depth: 0.245 }
+function trouserLegs(part: Group, pigment: PigmentName) {
+  const cuff = Math.acos((0.54 - leg.y) / leg.height)
+  for (const s of sides) {
+    mesh(part, new SphereGeometry(1, 28, 20, 0, Math.PI * 2, 0, cuff), pigment, {
+      position: [0.29 * s, leg.y, 0], scale: [leg.width, leg.height, leg.depth],
+    })
   }
 }
 
@@ -132,12 +144,8 @@ export function suit(part: Group) {
   ring(part, 'linen', 0.22, 0.055, { position: [0, 2.58, 0], rotation: flat, scale: [1, 0.7, 1] })
   tailoring(part, outline)
   oval(part, 'sage', [0, 1.43, 0], [0.52, 0.25, 0.32])
+  trouserLegs(part, 'sage')
   for (const s of sides) {
-    // Cut each leg at the cuff so it stays clear of ankle straps.
-    const cuff = Math.acos((0.54 - 0.99) / 0.64)
-    mesh(part, new SphereGeometry(1, 28, 20, 0, Math.PI * 2, 0, cuff), 'sage', {
-      position: [0.29 * s, 0.99, 0], scale: [0.23, 0.64, 0.245],
-    })
     const sleeve = arm(part, s)
     oval(sleeve, 'linen', [0, -0.32, 0], [0.21, 0.49, 0.235])
     mesh(sleeve, new CylinderGeometry(0.168, 0.17, 0.075, 24), 'lapel', { position: [0, -0.64, 0] })
@@ -177,5 +185,86 @@ export function lunarGown(part: Group) {
     const sleeve = arm(part, s)
     turned(sleeve, 'cinnabar', [[0.2, -0.7], ...shoulder.map(({ x, y }): Point => [Math.max(0, x), y])], {}, 28)
     turned(sleeve, 'gold', [[0.262, -0.71], [0.284, -0.71], [0.278, -0.6], [0.258, -0.6]], {}, 28)
+  }
+}
+
+/** A short, loose linen smock with patch pockets, a red neckerchief and splashes of paint, over navy trousers. */
+export function painterSmock(part: Group) {
+  const depth = 0.68
+  const outline = fabric(part, 'linen', [
+    [0, 1.12], [0.6, 1.12], [0.69, 1.17], [0.675, 1.35], [0.625, 1.75], [0.585, 2.1], [0.56, 2.32], [0.51, 2.46], [0.37, 2.55], [0.2, 2.59], [0, 2.59],
+  ], depth)
+  const front = frontOf(outline, depth)
+  const on = (x: number, y: number, lift: number): Triple => [x, y, front(x, y) + lift]
+  ring(part, 'lapel', 0.683, 0.018, { position: [0, 1.17, 0], rotation: flat, scale: [1, depth, 1] })
+
+  ring(part, 'cinnabar', 0.27, 0.07, { position: [0, 2.6, 0], rotation: flat, scale: [1, 0.85, 1.2] })
+  for (const s of sides) oval(part, 'cinnabar', [0.1 * s, 2.36, 0.4], [0.075, 0.17, 0.04], [0, 0, 0.38 * s])
+  oval(part, 'cinnabar', [0, 2.48, 0.4], [0.07, 0.06, 0.06])
+
+  // Placket, buttons and the gathers beside them.
+  for (const s of sides) cord(part, 'lapel', 0.012, [2.3, 2.05, 1.8].map((y) => on(0.07 * s, y, 0.01)))
+  cord(part, 'lapel', 0.012, [on(-0.07, 1.8, 0.01), on(0, 1.79, 0.01), on(0.07, 1.8, 0.01)])
+  for (const y of [2.1, 1.92]) oval(part, 'strap', on(0, y, 0.012), [0.026, 0.026, 0.013])
+  for (const [x, y] of [[-0.3, 2.12], [-0.2, 2.02], [0.2, 2.02], [0.3, 2.12]] as const) {
+    cord(part, 'crease', 0.005, [on(x, y, 0.004), on(x * 1.04, y - 0.16, 0.004), on(x * 1.1, y - 0.32, 0.004)])
+  }
+
+  for (const s of sides) {
+    const middle = 0.3 * s
+    const [left, right, top, bottom] = [middle - 0.135, middle + 0.135, 1.56, 1.32]
+    const pocket = new PlaneGeometry(0.27, 0.24, 8, 5).translate(middle, 1.44, 0)
+    const points = pocket.getAttribute('position')
+    for (let i = 0; i < points.count; i++) points.setZ(i, front(points.getX(i), points.getY(i)) + 0.016)
+    pocket.computeVertexNormals()
+    mesh(part, pocket, 'linen')
+    const seam: Point[] = [
+      [left, top], [left, 1.44], [left + 0.02, bottom], [middle, bottom - 0.012], [right - 0.02, bottom], [right, 1.44], [right, top],
+    ]
+    cord(part, 'lapel', 0.009, seam.map(([x, y]) => on(x, y, 0.018)))
+    cord(part, 'lapel', 0.018, [on(left, top, 0.018), on(middle, top, 0.02), on(right, top, 0.018)])
+  }
+
+  // Later splashes lie on top of earlier ones. `x` runs around the body from the middle of the chest.
+  const splashes = [
+    { paint: 'paintYellow', x: 0.02, y: 1.98, size: 0.09 },
+    { paint: 'paintGreen', x: 0.46, y: 1.92, size: 0.17, runs: true },
+    { paint: 'paintBlue', x: 0.2, y: 1.36, size: 0.12 },
+    { paint: 'paintRed', x: -0.34, y: 1.62, size: 0.21, runs: true },
+    { paint: 'paintYellow', x: -0.2, y: 1.3, size: 0.07 },
+    { paint: 'paintBlue', x: -0.95, y: 1.98, size: 0.13 },
+    { paint: 'paintYellow', x: -1.35, y: 1.4, size: 0.17 },
+    { paint: 'paintRed', x: 1.3, y: 1.45, size: 0.11 },
+    { paint: 'paintBlue', x: 1.85, y: 1.85, size: 0.2, runs: true },
+    { paint: 'paintGreen', x: -2, y: 2, size: 0.1 },
+  ] as const
+  splashes.forEach((splash, i) => {
+    const lift = 0.021 + 0.002 * i
+    paintSplash(part, (x, y) => {
+      // Paint stops at the hem.
+      const level = Math.max(1.19, y)
+      const radius = front(0, level) / depth
+      const angle = x / 0.62
+      return [Math.sin(angle) * (radius + lift), level, Math.cos(angle) * (radius * depth + lift)]
+    }, { ...splash, seed: 3 * i + 7 })
+  })
+
+  // Only the underside of the seat shows below the smock.
+  mesh(part, new SphereGeometry(1, 20, 8), 'navy', { position: [0, 1.3, 0], scale: [0.5, 0.25, 0.31] })
+  trouserLegs(part, 'navy')
+  paintSplash(part, (x, y) => {
+    const width = Math.sqrt(1 - ((y - leg.y) / leg.height) ** 2)
+    return [0.29 + x, y, leg.depth * width * Math.sqrt(Math.max(0, 1 - (x / (leg.width * width)) ** 2)) + 0.007]
+  }, { paint: 'paintYellow', x: -0.02, y: 0.97, size: 0.08, seed: 22 })
+
+  const profile = new SplineCurve([
+    [0.18, -0.64], [0.235, -0.58], [0.265, -0.45], [0.25, -0.2], [0.222, -0.04], [0.17, 0.07], [0.09, 0.125], [0, 0.14],
+  ].map(([r, y]) => new Vector2(r, y))).getPoints(12)
+  for (const s of sides) {
+    const sleeve = arm(part, s)
+    turned(sleeve, 'linen', profile.map(({ x, y }): Point => [Math.max(0, x), y]), {}, 28)
+    mesh(sleeve, new CylinderGeometry(0.178, 0.178, 0.09, 24), 'lapel', { position: [0, -0.635, 0] })
+    paintSplash(sleeve, (x, y) => [Math.sin(x / 0.276) * 0.276, y, Math.cos(x / 0.276) * 0.276],
+      s > 0 ? { paint: 'paintBlue', x: 0.02, y: -0.3, size: 0.1, seed: 25 } : { paint: 'paintGreen', x: -0.25, y: -0.48, size: 0.06, seed: 23 })
   }
 }
