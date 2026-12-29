@@ -57,6 +57,7 @@ export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
       if (before) {
         const closing = activities.filter((activity) => activity.classroom_id === query.get('classroom_id') &&
           activity.status === 'published' && !activity.is_archived && activity.closes_at !== null &&
+          (activity.opens_at === null || Date.parse(activity.opens_at) <= Date.now()) &&
           Date.parse(activity.closes_at) > Date.now() && Date.parse(activity.closes_at) < Date.parse(before))
           .sort((a, b) => Date.parse(a.closes_at!) - Date.parse(b.closes_at!))
         return HttpResponse.json({ items: closing.slice(0, Number(query.get('limit') ?? 50)), next_cursor: null })

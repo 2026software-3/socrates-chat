@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { Box3, Vector3, type BufferGeometry, type Color, type Mesh, type Object3D, type ShaderMaterial } from 'three'
+import { Box3, Raycaster, Vector3, type BufferGeometry, type Color, type Mesh, type Object3D, type ShaderMaterial } from 'three'
 import { createCompanion, type Companion } from './model'
 import { defaultOutfit, isPart, partIds, slots, type Slot } from './parts-index'
 import { pigments, type Pigment } from './pigments'
@@ -7,7 +7,7 @@ import { pigments, type Pigment } from './pigments'
 /** Shoes with shafts that reach under a hem and swallow trouser legs. */
 const tallShoes: (string | null)[] = ['boots', 'santa_boots']
 /** Clothes that end in trouser legs instead of a hem. */
-const trousers: (string | null)[] = ['top_06', 'painter_smock', 'santa_suit']
+const trousers: (string | null)[] = ['top_06', 'painter_smock', 'doctor_coat', 'santa_suit']
 const everyId = (slot: Slot) => [...partIds[slot], null]
 const meshes = (root: Object3D) => root.getObjectsByProperty('isMesh', true) as Mesh<BufferGeometry>[]
 const bounds = (root: Object3D) => new Box3().setFromObject(root, true)
@@ -45,9 +45,9 @@ it('starts in the robe and sandals with the other slots empty', () => {
 
 it('offers every part under a stable identifier', () => {
   expect(partIds).toEqual({
-    clothes: ['robe_classic', 'robe_trim', 'top_06', 'lunar_gown', 'painter_smock', 'santa_suit'],
-    shoes: ['sandals', 'sneakers', 'boots', 'embroidered_shoes', 'santa_boots'],
-    accessory: ['round', 'sunglasses', 'hoop', 'ear_brush'],
+    clothes: ['robe_classic', 'robe_trim', 'top_06', 'lunar_gown', 'painter_smock', 'doctor_coat', 'santa_suit'],
+    shoes: ['sandals', 'sneakers', 'boots', 'embroidered_shoes', 'doctor_shoes', 'santa_boots'],
+    accessory: ['round', 'sunglasses', 'hoop', 'ear_brush', 'face_mask'],
     hat: ['olive_wreath', 'mortarboard', 'straw_hat', 'fortune_hat', 'beret', 'santa_hat'],
   })
 })
@@ -80,8 +80,10 @@ it('wears one accessory at a time', () => {
   companion.equip('accessory', 'hoop')
   expect(companion.slots.accessory.children.map((part) => part.name)).toEqual(['hoop'])
   companion.equip('accessory', 'round')
-  companion.equip('accessory', 'ear_brush')
-  expect(companion.slots.accessory.children.map((part) => part.name)).toEqual(['ear_brush'])
+  for (const id of ['ear_brush', 'face_mask']) {
+    companion.equip('accessory', id)
+    expect(companion.slots.accessory.children.map((part) => part.name)).toEqual([id])
+  }
 })
 
 it('rejects unknown parts and parts of another slot without changing the outfit', () => {
@@ -132,6 +134,37 @@ it.each(tallShoes)('hides the shafts of %s inside long clothes and tucks trouser
   }
 })
 
+it('hangs the doctor coat over the trousers and above the boot shafts', () => {
+  companion.equip('shoes', 'boots')
+  companion.equip('clothes', 'doctor_coat')
+  const coat = companion.slots.clothes.getObjectByName('shirt')!
+  const legs = companion.slots.clothes.getObjectByName('navy')!
+  const hem = bounds(coat).min.y
+  expect(hem).toBeGreaterThan(bounds(companion.slots.shoes).max.y)
+  expect(hem).toBeLessThan(1.1)
+  expect(reach(coat, hem + 0.04)).toBeGreaterThan(reach(legs, hem + 0.04))
+})
+
+it('covers the nose, the mouth and the moustache with the face mask and leaves the eyes and beard out', () => {
+  companion.equip('accessory', 'face_mask')
+  const { base, accessory } = companion.slots
+  companion.root.rotation.y = 0
+  companion.root.updateMatrixWorld(true)
+  /** The first surface seen from the front at a point of the head frame. */
+  const front = (root: Object3D, x: number, y: number) => {
+    const ray = new Raycaster(accessory.localToWorld(new Vector3(x, y, 3)), new Vector3(0, 0, -1))
+    return ray.intersectObjects(meshes(root).filter(({ name }) => name !== 'outline'))[0]?.point.z ?? -Infinity
+  }
+  for (let x = -0.65; x <= 0.65; x += 0.05) {
+    for (let y = -0.75; y <= -0.2; y += 0.05) expect(front(accessory, x, y), `${x}, ${y}`).toBeGreaterThan(front(base, x, y))
+  }
+  for (let y = -0.2; y <= -0.02; y += 0.03) expect(front(accessory, 0, y)).toBeGreaterThan(front(base, 0, y))
+  for (const x of [-0.35, 0, 0.35]) {
+    expect(front(accessory, x, 0.05)).toBe(-Infinity)
+    expect(front(accessory, x, -1.05)).toBe(-Infinity)
+  }
+})
+
 it('lets the tip of the Santa hat hang to one side, clear of the hair', () => {
   companion.equip('hat', 'santa_hat')
   const { min, max } = bounds(companion.slots.hat)
@@ -140,13 +173,13 @@ it('lets the tip of the Santa hat hang to one side, clear of the hair', () => {
   expect(max.y).toBeLessThan(5.25)
 })
 
-it('keeps every hat above the glasses and the brush behind the ear', () => {
+it('keeps every hat above the glasses, the brush behind the ear and the face mask', () => {
   const worn = (slot: Slot, id: string) => {
     companion.equip(slot, id)
     return around(companion.slots[slot])
   }
   const hats = partIds.hat.map((id) => [id, worn('hat', id)] as const)
-  for (const accessory of ['round', 'sunglasses', 'ear_brush']) {
+  for (const accessory of ['round', 'sunglasses', 'ear_brush', 'face_mask']) {
     worn('accessory', accessory).forEach(({ max }, direction) => {
       // A hat may hang lower where nothing is worn, such as the tip of the Santa hat.
       for (const [id, hat] of hats) expect(hat[direction]!.min, `${id} over ${accessory}`).toBeGreaterThan(max)

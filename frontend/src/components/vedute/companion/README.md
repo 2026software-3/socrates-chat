@@ -47,6 +47,9 @@ import { Companion } from '@/components/vedute/companion/companion'
 | 畫家（[#1277](https://github.com/2026software-3/socrates-chat/issues/1277)） | 衣服 `clothes` | 12 | `painter_smock` | 畫家罩衫 | Painter's smock | Blusón de pintor |
 | 畫家 | 配件 `accessory` | 11 | `ear_brush` | 耳後畫筆 | Paintbrush behind the ear | Pincel tras la oreja |
 | 畫家 | 帽子 `hat` | 12 | `beret` | 貝雷帽 | Beret | Boina |
+| 醫生（[#1278](https://github.com/2026software-3/socrates-chat/issues/1278)） | 衣服 `clothes` | 21 | `doctor_coat` | 醫師袍 | Doctor's coat | Bata de médico |
+| 醫生 | 鞋子 `shoes` | 21 | `doctor_shoes` | 黑色醫師鞋 | Doctor's shoes | Zapatos de médico |
+| 醫生 | 配件 `accessory` | 21 | `face_mask` | 口罩 | Face mask | Mascarilla |
 | 聖誕節（[#1279](https://github.com/2026software-3/socrates-chat/issues/1279)） | 衣服 `clothes` | 22 | `santa_suit` | 聖誕裝 | Santa suit | Traje de Papá Noel |
 | 聖誕節 | 鞋子 `shoes` | 22 | `santa_boots` | 聖誕靴 | Santa boots | Botas de Papá Noel |
 | 聖誕節 | 帽子 `hat` | 21 | `santa_hat` | 聖誕帽 | Santa hat | Gorro de Papá Noel |
