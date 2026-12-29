@@ -16,7 +16,7 @@ use crate::{
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.22";
+pub(crate) const LEDGER_VERSION: &str = "R3.23";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
 const NEGATIONS: &str = "不沒没別别未無无非";
@@ -52,6 +52,7 @@ pub(crate) fn normalize(raw: &Value, c: &Context) -> Normalized {
     lines_repeating_an_event(&mut out);
     invalidated_events(&mut out, &ledger);
     question_complained_about(&mut out, &ledger, &c.student_text);
+    let merged = message_without_a_view(&mut out, &c.student_text, &ledger) || merged;
     let merged = resolved_without_an_answer(&mut out, &ledger) || merged;
     question_on_closed_debt(&mut out, &ledger);
     source_events(&mut out, &ledger);
@@ -777,6 +778,85 @@ fn question_on_closed_debt(out: &mut Normalized, ledger: &Registry) {
     out.note(rule, "/next_question/debt".into());
 }
 
+/// The whole message only asks for a summary or to go on: that is no lack of progress.
+const REQUESTS: [&str; 24] = [
+    "摘要",
+    "請摘要",
+    "幫我摘要",
+    "请摘要",
+    "帮我摘要",
+    "總結",
+    "請總結",
+    "幫我總結",
+    "总结",
+    "请总结",
+    "帮我总结",
+    "繼續",
+    "繼續聊",
+    "想繼續",
+    "想繼續聊",
+    "我想繼續",
+    "我想繼續聊",
+    "继续",
+    "继续聊",
+    "想继续",
+    "想继续聊",
+    "summary",
+    "continue",
+    "go on",
+];
+/// The whole message says only that the student does not know: that answers no case.
+const UNKNOWN: [&str; 10] = [
+    "我不知道",
+    "不知道",
+    "我不清楚",
+    "不清楚",
+    "我不知道耶",
+    "不知道耶",
+    "i don't know",
+    "i dont know",
+    "no sé",
+    "no lo sé",
+];
+
+/// Returns whether an event was removed.
+fn message_without_a_view(out: &mut Normalized, student: &str, ledger: &Registry) -> bool {
+    if !ledger.parameters.guidance {
+        return false;
+    }
+    let said = core(student).to_lowercase();
+    if REQUESTS.contains(&said.as_str())
+        && list(&out.value, "events").is_empty()
+        && out.value["student_added"] == "nothing_new"
+    {
+        out.value["student_added"] = json!("other");
+        out.note("request_is_no_answer", "/student_added".into());
+    }
+    if !UNKNOWN.contains(&said.as_str()) {
+        return false;
+    }
+    let mut removed = false;
+    for i in (0..list(&out.value, "events").len()).rev() {
+        let reference = json!(format!("event:{i}"));
+        let used = list(&out.value, "debt_operations")
+            .iter()
+            .any(|op| op["source_event"] == reference);
+        if used {
+            continue;
+        }
+        if let Some(events) = out.value["events"].as_array_mut() {
+            events.remove(i);
+        }
+        shift_references(&mut out.value, "event:", i);
+        out.note("unknown_is_no_answer", format!("/events/{i}"));
+        removed = true;
+    }
+    if removed {
+        out.value["student_added"] = json!("nothing_new");
+    }
+    removed
+}
+
 /// With no pending question there is nothing to answer. If the ledger already holds the same
 /// fact, the event adds nothing and only its kind is wrong. A new fact is left to validation,
 /// and so is an event that a debt operation may rely on.
@@ -1414,6 +1494,35 @@ mod tests {
             let mut other = b.clone();
             other[field] = json!(value);
             assert!(normalize(&other, &c).changes.is_empty(), "{value}");
+        }
+    }
+
+    /// 需求方 2026-12-29 試 G6.9.2：「我不知道」被記成答過案例，「摘要」與「想繼續聊」算成停滯。
+    #[test]
+    fn a_message_without_a_view_neither_answers_nor_stalls() {
+        let mut c = asked_about_a_premise("我不知道。");
+        c.registry.parameters.guidance = true;
+        let mut b = reason("我不知道");
+        b["events"][0]["kind"] = json!("COUNTEREXAMPLE_ANSWERED");
+        b["student_added"] = json!("nothing_new");
+        let n = normalize(&b, &c);
+        assert_eq!(n.value["events"], json!([]));
+        assert_eq!(n.value["progress_class"], "NO_PROGRESS");
+        let r = validate(&c, &n.value, "換個角度。").unwrap();
+        assert_eq!(r.debts[0].status, "open");
+
+        c.student_text = "我不知道，可能要看規則".into();
+        assert_eq!(normalize(&b, &c).value["events"], b["events"]);
+
+        b["events"] = json!([]);
+        b["progress_class"] = json!("NO_PROGRESS");
+        for (said, added) in [
+            ("摘要", "other"),
+            ("想繼續聊！", "other"),
+            ("摘要。我覺得還是要看規則", "nothing_new"),
+        ] {
+            c.student_text = said.into();
+            assert_eq!(normalize(&b, &c).value["student_added"], added, "{said}");
         }
     }
 
