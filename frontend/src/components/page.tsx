@@ -54,7 +54,7 @@ export function PageHeader({
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="flex min-w-0 flex-col gap-1">
         {crumbs && crumbs.length > 0 ? (
-          <nav aria-label="breadcrumb" className="text-muted-foreground flex flex-wrap items-center gap-x-1.5 text-xs">
+          <nav aria-label="breadcrumb" className="text-muted-foreground mb-3 flex flex-wrap items-center gap-x-1.5 text-xs">
             {workspace ? <span>{workspace}</span> : null}
             {crumbs.map((c, i) => (
               <span key={`${i}-${c.label}`} className="flex items-center gap-x-1.5">
