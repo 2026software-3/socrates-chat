@@ -248,10 +248,17 @@ async fn filters_combine_with_pagination(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn q_searches_name_email_and_title_across_all_pages(pool: PgPool) {
+async fn q_searches_name_student_number_email_and_title_across_all_pages(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
     let (s1, s2, expected) = seed_many(&pool, &a.classroom).await;
+    sqlx::query(
+        "UPDATE users SET student_id = '11500004D', imported_name = '匯入姓名' WHERE id = $1",
+    )
+    .bind(s2)
+    .execute(&pool)
+    .await
+    .unwrap();
     let pick = |f: &dyn Fn(&(Uuid, Uuid, &str)) -> bool| -> Vec<String> {
         expected
             .iter()
@@ -261,6 +268,8 @@ async fn q_searches_name_email_and_title_across_all_pages(pool: PgPool) {
     };
     for (query, want) in [
         ("q=STUDENT2%40EXAMPLE", pick(&|e| e.1 == s2)),
+        ("q=11500004d", pick(&|e| e.1 == s2)),
+        ("q=11500004E", vec![]),
         ("q=thetic%20TWO", pick(&|e| e.1 == s2)),
         ("q=topic%20a", pick(&|e| e.2 == "Topic A")),
         (
