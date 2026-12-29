@@ -5,7 +5,7 @@ import { mockClassroomDistribution } from '@/test/e2e-classroom-distribution'
 import { mockClassroomActivities } from '@/test/e2e-classroom-activities'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { setupWorker } from 'msw/browser'
-import { E2E_ACCOUNT_BLOCK_KEY, E2E_ACCOUNTS, E2E_PASSWORD, E2E_SESSION_KEY, E2E_TEMP_PASSWORD_KEY, type E2eAccountBlock, type E2eRole } from '@/test/e2e-accounts'
+import { E2E_ACCOUNT_BLOCK_KEY, E2E_ACCOUNTS, E2E_EMAIL_WITHOUT_DISPLAY_NAME_KEY, E2E_PASSWORD, E2E_SESSION_KEY, E2E_TEMP_PASSWORD_KEY, type E2eAccountBlock, type E2eRole } from '@/test/e2e-accounts'
 import { mockClassrooms } from '@/test/e2e-classrooms'
 import { mockClassroomRoster } from '@/test/e2e-classroom-roster'
 import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
@@ -36,13 +36,14 @@ const accountBlock = () => localStorage.getItem(E2E_ACCOUNT_BLOCK_KEY) as E2eAcc
 
 function me(role: E2eRole): Me {
   const pending = accountBlock() === 'pending'
+  const emailWithoutDisplayName = sessionStorage.getItem(E2E_EMAIL_WITHOUT_DISPLAY_NAME_KEY)
   const previewLocale = role === 'teacher' && location.pathname.startsWith('/teacher/classrooms/') && location.pathname.includes('/conversations/')
     ? sessionStorage.getItem('e2e-transcript-locale')
     : /^\/conversations\/dialogue-(en|es)$/.exec(location.pathname)?.[1]
   return {
     id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
-    email: E2E_ACCOUNTS[role],
-    display_name: NAMES[role],
+    email: emailWithoutDisplayName ?? E2E_ACCOUNTS[role],
+    display_name: emailWithoutDisplayName === null ? NAMES[role] : null,
     language: previewLocale === 'en' || previewLocale === 'es' ? previewLocale : 'zh-TW',
     is_admin: role === 'admin',
     must_change_password: localStorage.getItem(E2E_TEMP_PASSWORD_KEY) !== null,
