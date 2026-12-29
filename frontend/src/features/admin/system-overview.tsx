@@ -48,10 +48,19 @@ const AI_TONE: Record<AiStatus, AdminTone> = {
   has_failures: 'error',
 }
 
-export function SystemOverview() {
+export type SystemOverviewSharedState = {
+  period: Period
+  setPeriod: (period: Period) => void
+  status: ReturnType<typeof useFetch<SystemStatus>>
+}
+
+export function SystemOverview({ shared }: { shared?: SystemOverviewSharedState } = {}) {
   const t = useT()
-  const [period, setPeriod] = useState<Period>('24h')
-  const status = useFetch<SystemStatus>(`/api/admin/status?period=${period}`)
+  const [localPeriod, setLocalPeriod] = useState<Period>('24h')
+  const period = shared ? shared.period : localPeriod
+  const setPeriod = shared ? shared.setPeriod : setLocalPeriod
+  const localStatus = useFetch<SystemStatus>(shared ? null : `/api/admin/status?period=${period}`)
+  const status = shared ? shared.status : localStatus
   const timeseries = useFetch<HealthTimeseriesView>(
     `/api/admin/health/timeseries?period_days=${PERIOD_DAYS[period]}`,
   )
