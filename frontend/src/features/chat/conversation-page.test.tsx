@@ -1168,7 +1168,7 @@ describe('ConversationPage: ending', () => {
     expect(screen.queryByRole('button', { name: '送出' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '結束討論' })).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: /已完成討論/ })).not.toBeInTheDocument()
-    expect(screen.getByText('這份總結由 AI 產生，你無法編輯。')).toBeInTheDocument()
+    expect(screen.getByText('這份總結由 AI 產生，不是成績或正誤評判。')).toBeInTheDocument()
   })
 
   it('loads one summary and one set of results in reading order, leaving the tree lazy', async () => {

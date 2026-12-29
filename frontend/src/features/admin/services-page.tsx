@@ -33,6 +33,7 @@ import {
   PeriodSelector,
   type AdminTone,
 } from '@/features/admin/admin-ui'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { UptimeTimelineStrip } from '@/features/admin/admin-charts'
 import type { Period } from '@/features/admin/diagnostics-model'
 import { formatDuration } from '@/features/admin/duration'
@@ -153,7 +154,7 @@ export function ServicesPage() {
     <div className="space-y-6">
       <PageHeader
         title={t('admin.services.title')}
-        description={t('admin.services.intro')}
+        hint={t('admin.services.intro')}
         actions={<AutoRefreshControl loading={view.loading} onRefresh={view.reload} />}
       />
 
@@ -187,7 +188,10 @@ export function ServicesPage() {
             <Alert kind="info">{t('admin.services.historyUnavailable')}</Alert>
           ) : null}
           {onlyDatabase ? (
-            <Alert kind="info">{t('admin.services.emptyConfig')}</Alert>
+            <Alert kind="info">
+              {t('admin.services.emptyConfig')}
+              <InfoHint label={t('admin.services.emptyConfigHow')} className="ml-0">{t('admin.services.emptyConfigSteps')}</InfoHint>
+            </Alert>
           ) : null}
           {shown.length === 0 ? (
             <AdminEmptyState>{t('admin.services.filterEmpty')}</AdminEmptyState>

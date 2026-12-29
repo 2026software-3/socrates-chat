@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMe } from '@/auth/auth-context'
 import { Page } from '@/components/page'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from './book-states'
-import { BookOpen, Eye, Info, Languages, Pencil, Plus, Search, ToggleLeft, Trash2 } from 'lucide-react'
+import { BookOpen, Eye, Languages, Pencil, Plus, Search, ToggleLeft, Trash2 } from 'lucide-react'
 import { WorkRow } from '@/components/vedute/work-row'
 import { EditionRow } from '@/components/vedute/edition-row'
 import { Select } from '@/components/vedute/select'
@@ -54,7 +54,7 @@ export function BooksPage() {
   const all = books.data ?? []
   const editions = all.flatMap((work) => work.editions)
   return (
-    <Page title={t('books.nav')}>
+    <Page title={t('books.nav')} hint={t('books.intro')}>
       <Tabs value={status} onValueChange={setStatus} className="gap-4">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <TabsList aria-label={t('books.nav')}>
@@ -227,10 +227,6 @@ export function BooksPage() {
           })}
         </TabsContent>
       </Tabs>
-      <p className="type-note flex gap-2 text-ink-soft">
-        <Info className="size-4 shrink-0" />
-        {t('books.intro')}
-      </p>
       {related ? (
         <RelatedEditions
           key={related.book.id}

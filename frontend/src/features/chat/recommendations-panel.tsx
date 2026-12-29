@@ -7,6 +7,7 @@ import { Button } from '@/components/vedute/button'
 import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { useRecommendations, type RecommendationTiming } from '@/features/chat/use-recommendations'
 import { recommendationCoverUrl } from '@/features/chat/recommendation-cover'
 import { useOnDeviceTranslation, type OnDeviceTranslations } from '@/lib/use-on-device-translation'
@@ -63,9 +64,12 @@ function StudentRecommendations({ conversationId, sourceLanguage, translations, 
   const texts = translated && prepared?.restore(translated)
   return (
     <section aria-labelledby={titleId} className="@container min-w-0 space-y-6">
-      <h2 id={titleId} className="type-body-strong text-ink">
-        {t('chat.recommendations.title')}
-      </h2>
+      <div className="flex items-center gap-2">
+        <h2 id={titleId} className="type-body-strong text-ink">
+          {t('chat.recommendations.title')}
+        </h2>
+        {showBooks && <InfoHint label={t('common.hint.about', { topic: t('chat.recommendations.title') })}>{t('chat.recommendations.purpose')}</InfoHint>}
+      </div>
       <div aria-live="polite" className="space-y-4">
         {error !== undefined ? (
           <Alert kind="error" className="space-y-2">
@@ -134,7 +138,6 @@ function StudentRecommendations({ conversationId, sourceLanguage, translations, 
                     </li>
                   ))}
                 </ul>
-                <p className="type-note text-ink-soft">{t('chat.recommendations.purpose')}</p>
               </>
             )}
           </>
@@ -142,8 +145,10 @@ function StudentRecommendations({ conversationId, sourceLanguage, translations, 
         {data?.status === 'pending' && !state.timedOut ? <p className="type-note text-ink-soft">{t('chat.recommendations.background')}</p> : null}
         {data?.teacher_reference_list.length ? (
           <section aria-labelledby={referenceId} className="space-y-3 border-t border-ink-faint pt-4">
-            <h3 id={referenceId} className="type-h3">{t('chat.recommendations.references')}</h3>
-            <p className="type-note text-ink-soft">{t('chat.recommendations.referenceNote')}</p>
+            <div className="flex items-center gap-2">
+              <h3 id={referenceId} className="type-h3">{t('chat.recommendations.references')}</h3>
+              <InfoHint label={t('common.hint.about', { topic: t('chat.recommendations.references') })}>{t('chat.recommendations.referenceNote')}</InfoHint>
+            </div>
             <div className={bookGrid}>
               {data.teacher_reference_list.map((book, index) => <RecommendationBook key={book.work_id ?? index} book={book} />)}
             </div>

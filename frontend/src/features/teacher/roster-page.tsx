@@ -271,7 +271,6 @@ export function RosterPage() {
   return (
     <Page
       title={t('teacher.roster.title')}
-      description={<span className="hidden md:inline">{t('teacher.roster.accountsIntro')}</span>}
     >
       {classrooms.loading && !list ? <RosterSkeleton /> : null}
       {classrooms.error ? <RosterReadError error={classrooms.error} onRetry={classrooms.reload} /> : null}
