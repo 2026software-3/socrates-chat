@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.8.3";
+const DIALOGUE_VERSION: &str = "G6.8.4";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -61,7 +61,7 @@ pub(crate) fn topic_reminder(title: &str, opening_question: Option<&str>, closin
         return format!("THE TOPIC (data) {topic}");
     }
     format!(
-        "THE TOPIC (data) {topic}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it. Do not ask in general how one can tell or what a reason shows: show someone in one moment and ask about them."
+        "THE TOPIC (data) {topic}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it. Do not ask in general how one can tell or what a reason shows: show someone in one moment and ask about them. When you ask whether that person can tell something, the scene gives only what they see, hear or know at that moment; it never says which it really is, nor that they cannot tell."
     )
 }
 
@@ -115,11 +115,17 @@ fn last_wording<'a>(replies: impl DoubleEndedIterator<Item = &'a str>) -> serde_
     recent.into()
 }
 
-/// 一字不差問過兩次以上的問句。模型看得到整場對話，還是會用同一句問五次。
+/// 兩句問句相同的比例到這裡就算同一題：換人名或加「現在」還是同一題，換了要判斷的事就不是。
+const SAME_QUESTION: f64 = 0.6;
+
+/// 問過兩次以上的問句，只換人名或幾個字也算（列第一次的說法）。模型看得到整場對話，還是會一直問同一句。
 fn repeated_questions<'a>(replies: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     let mut counts: Vec<(&str, usize)> = Vec::new();
     for question in replies.filter_map(question_in).map(last_sentence) {
-        match counts.iter_mut().find(|(known, _)| *known == question) {
+        match counts
+            .iter_mut()
+            .find(|(known, _)| alike(known, question) >= SAME_QUESTION)
+        {
             Some((_, count)) => *count += 1,
             None => counts.push((question, 1)),
         }
@@ -129,6 +135,27 @@ fn repeated_questions<'a>(replies: impl Iterator<Item = &'a str>) -> Vec<&'a str
         .filter(|(_, count)| *count > 1)
         .map(|(question, _)| question)
         .collect()
+}
+
+/// 兩句共有的相鄰兩字占多少，0 到 1；不看標點與空白。
+fn alike(a: &str, b: &str) -> f64 {
+    let pairs = |s: &str| {
+        let chars: Vec<char> = s.chars().filter(|c| c.is_alphanumeric()).collect();
+        chars.windows(2).map(<[char]>::to_vec).collect::<Vec<_>>()
+    };
+    let (a, mut b) = (pairs(a), pairs(b));
+    let total = a.len() + b.len();
+    if total == 0 {
+        return 1.0;
+    }
+    let mut shared = 0;
+    for pair in &a {
+        if let Some(i) = b.iter().position(|other| other == pair) {
+            b.swap_remove(i);
+            shared += 1;
+        }
+    }
+    f64::from(2 * shared) / total as f64
 }
 
 /// 問句那一段的最後一句。情境和問題寫在同一段時，只比問題本身。
@@ -155,7 +182,7 @@ pub(crate) fn asked_before<'a>(
         String::new()
     } else {
         format!(
-            "\nUSED UP QUESTIONS (data): {}\nYou asked these word for word more than once. Do not ask them again, not for another person or scene either: ask about something else.",
+            "\nUSED UP QUESTIONS (data): {}\nYou asked each of these more than once, with at most the name or a few words changed. The student has nothing left to say to them. Do not ask them again in any wording, not for another person or scene, not after a summary and not to explain yourself: ask about something else in what the student said.",
             serde_json::json!(repeated)
         )
     };
@@ -459,6 +486,29 @@ mod tests {
         assert!(!once.contains("USED UP"));
     }
 
+    /// 2026-12-29 試 G6.8.3：換成別的人名就連問四次。
+    #[test]
+    fn another_name_does_not_make_a_new_question() {
+        let used_up = |a: &str, b: &str| {
+            asked_before([(a, "好"), (b, "好")])
+                .unwrap()
+                .contains("USED UP")
+        };
+        assert!(used_up(
+            "小婷能確定自己這次有進步嗎？",
+            "他能確定自己現在有進步嗎？"
+        ));
+        assert!(used_up(
+            "Can Mia be sure she improved this time?",
+            "Can Tom be sure he improved this time?"
+        ));
+        assert!(!used_up("小婷該拿高分嗎？", "小婷該把分數讓給同學嗎？"));
+        assert!(!used_up(
+            "小婷能確定自己這次有進步嗎？",
+            "為什麼老師說了就算數？"
+        ));
+    }
+
     /// 需求方 2026-12-29 試 G6.8.2：情境已經寫明在做夢，再問能不能確定不是做夢，學生看不懂。
     #[test]
     fn a_scene_does_not_give_its_own_answer() {
@@ -468,6 +518,8 @@ mod tests {
             "If both come to the same, it does not count",
             "if the question could have been asked before they said it, it does not follow them",
         ]);
+        let note = super::topic_reminder("題目", None, false);
+        assert!(note.contains("it never says which it really is"));
     }
 
     #[test]

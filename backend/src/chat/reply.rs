@@ -319,6 +319,7 @@ fn left_out_question(meta: &TurnMeta, text: &str, guard: Guard<'_>) -> Option<St
     let asked = text.contains(['?', '？']);
     if text.trim().is_empty()
         || asked
+        || repair::asks_without_a_mark(text)
         || exploration["engagement"] == "end"
         || !question.ends_with(['?', '？'])
         || question.chars().count() > LEFT_OUT_QUESTION_CHARS
@@ -794,6 +795,7 @@ async fn generate(
         && meta.subject == Subject::Discussion
         && let Some(question) = left_out_question(&meta, &text, guard)
     {
+        tracing::info!(conversation_id = %conv.id, "added the question the reply left out");
         let question = format!("\n\n{question}");
         reply.delta(&question);
         text.push_str(&question);

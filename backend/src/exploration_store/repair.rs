@@ -160,6 +160,11 @@ fn has_bare_proposition(batch: &Batch) -> bool {
         .any(|p| normalize::is_bare_answer(p))
 }
 
+/// The reply already asks for something in the form of a request.
+pub(crate) fn asks_without_a_mark(reply: &str) -> bool {
+    normalize::starts_a_request(reply)
+}
+
 /// Nothing was recorded, although the model itself says the student added something, or the whole
 /// message is a short answer such as "可以" or "後者". A short answer may carry a position or a
 /// choice, or only a nod: that depends on what was asked. A closing reply asks nothing further, so
