@@ -1,4 +1,6 @@
-//! Catalog-only retrieval. Student vectors exist only for the current request.
+//! Catalog and verified external retrieval. Student vectors exist only for the current request.
+mod external;
+use super::selection::Proposal;
 use super::{Candidate, content, store::Source, trace};
 use crate::{
     AppState,
@@ -230,6 +232,9 @@ pub async fn index_catalog(pool: &PgPool, client: &Embeddings) -> Result<IndexSt
         vectors(pool, client, &candidates, &mut stats)
             .await
             .map_err(|_| "catalog indexing failed")?;
+        external::documents(pool, client, language, None, usize::MAX, &mut stats)
+            .await
+            .map_err(|_| "external indexing failed")?;
     }
     Ok(stats)
 }
@@ -262,7 +267,7 @@ async fn retrieve(
     source: &Source,
     turns: &[ChatTurn],
     candidates: &mut [Candidate],
-) -> Result<Vec<usize>, ()> {
+) -> Result<(Vec<usize>, Vec<Vec<f32>>, f32), ()> {
     content::load(&state.pool, &source.language, candidates).await;
     let docs = vectors(&state.pool, client, candidates, &mut IndexStats::default()).await?;
     let q = request(
@@ -281,7 +286,9 @@ async fn retrieve(
                 .fold(f32::NEG_INFINITY, f32::max)
         })
         .collect::<Vec<_>>();
-    Ok(shortlist(candidates, &scores, &source.language))
+    let ids = shortlist(candidates, &scores, &source.language);
+    let threshold = external::reference_score(&ids, &docs, &q);
+    Ok((ids, q, threshold))
 }
 
 pub(super) async fn filter(
@@ -289,24 +296,84 @@ pub(super) async fn filter(
     source: &Source,
     turns: &[ChatTurn],
     candidates: &mut Vec<Candidate>,
-) {
-    if let Some(client) = &state.config.book_embeddings
-        && candidates.len() > NEIGHBORS
-    {
+) -> Vec<Proposal> {
+    let Some(client) = &state.config.book_embeddings else {
+        return Vec::new();
+    };
+    let catalog = async {
+        if candidates.len() <= NEIGHBORS {
+            return None;
+        }
         match tokio::time::timeout(
             Duration::from_secs(30),
             retrieve(state, client, source, turns, candidates),
         )
         .await
         {
-            Ok(Ok(ids)) => {
+            Ok(Ok((ids, q, threshold))) => {
                 trace::record(
                     "embedding_selection",
                     json!({"available":candidates.len(),"selected":ids.len()}),
                 );
                 *candidates = ids.into_iter().map(|i| candidates[i].clone()).collect();
+                Some((q, threshold))
             }
-            _ => tracing::warn!("embedding retrieval unavailable, using catalog order"),
+            _ => {
+                tracing::warn!("embedding retrieval unavailable, using catalog order");
+                None
+            }
         }
+    };
+    // Overlap public vector preparation with the catalog. An unavailable
+    // secondary source must never discard the catalog shortlist.
+    let public = async {
+        // Keep assistant hypotheses out of the lexical gate. Both speakers
+        // still inform semantic retrieval and selection.
+        let mut terms = external::terms(&source.title);
+        for turn in turns
+            .iter()
+            .filter(|turn| matches!(turn.role, ChatRole::User))
+        {
+            terms.extend(external::terms(&turn.content));
+        }
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        external::documents(
+            &state.pool,
+            client,
+            &source.language,
+            Some(&terms),
+            4,
+            &mut IndexStats::default(),
+        )
+        .await
+    };
+    let (discussion, docs) = tokio::join!(
+        catalog,
+        tokio::time::timeout(Duration::from_secs(5), public)
+    );
+    let Ok(Ok(docs)) = docs else {
+        trace::record("external_embedding_unavailable", json!({}));
+        return Vec::new();
+    };
+    if docs.is_empty() {
+        return Vec::new();
     }
+    let (q, threshold) = match discussion {
+        Some(pair) => pair,
+        None if candidates.len() <= NEIGHBORS => {
+            let mut stats = IndexStats::default();
+            let inputs = queries(source, turns);
+            let request = request(&state.pool, client, &inputs, "discussion", &mut stats);
+            let Ok(Ok(q)) = tokio::time::timeout(Duration::from_secs(5), request).await else {
+                return Vec::new();
+            };
+            (q, 0.)
+        }
+        None => return Vec::new(),
+    };
+    let hints = external::rank(docs, &q, threshold);
+    trace::record("external_embedding_rank", json!({"eligible":hints.len()}));
+    hints
 }

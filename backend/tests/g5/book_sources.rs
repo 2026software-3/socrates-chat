@@ -1230,3 +1230,76 @@ async fn cooling_brave_keys_still_reach_the_openai_fallback(pool: sqlx::PgPool) 
             .is_none()
     );
 }
+
+#[sqlx::test]
+async fn ol_only_caches_complete_empty_recommendation_searches(pool: sqlx::PgPool) {
+    use socrates_chat_backend::books::sources::{RecommendationSource, with_volume_cache};
+    let (url, server) = raw_source_server(
+        StatusCode::OK,
+        "{}".into(),
+        StatusCode::OK,
+        json!({"numFound":0,"docs":[]}).to_string(),
+        false,
+    )
+    .await;
+    let source =
+        HttpBookSource::with_urls(None, format!("{url}/volumes"), format!("{url}/search.json"));
+    let query = r#""Test Book" "Test Author""#;
+    let search = || source.search_recommendations(RecommendationSource::OpenLibrary, query);
+    assert!(
+        with_volume_cache(Some(&pool), search())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    server.abort();
+    let _ = server.await;
+    assert!(
+        with_volume_cache(Some(&pool), search())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        with_volume_cache(Some(&pool), source.search(query))
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE google_book_cache SET expires_at=now()-interval '1 hour'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(with_volume_cache(Some(&pool), search()).await.is_err());
+    assert!(with_volume_cache(Some(&pool), search()).await.is_err());
+}
+
+#[tokio::test]
+async fn google_prioritizes_exact_title_and_author_without_dropping_uncertain_authors() {
+    use socrates_chat_backend::books::sources::{search_cell, with_volume_cache};
+    let body = json!({"items":[
+        {"id":"partial","volumeInfo":{"title":"Justice and Society","authors":["Test Author"]}},
+        {"id":"duplicate","volumeInfo":{"title":"Justice : The Choice","subtitle":"The Choice","authors":["Test Author"]}},
+        {"id":"uncredited","volumeInfo":{"title":"Justice"}},
+        {"id":"other","volumeInfo":{"title":"Justice","authors":["Different Writer"]}},
+        {"id":"exact","volumeInfo":{"title":"Justice","authors":["Test Author"],"language":"fr"}}
+    ]});
+    let (url, _) = server(StatusCode::OK, body, json!({"docs":[]})).await;
+    let source = provider(&url, true);
+    with_volume_cache(None, async {
+        for title in ["Justice", "Justice: The Choice"] {
+            let query = format!(r#""{title}" "Test Author""#);
+            source
+                .first_google_for_author(&query, "Test Author")
+                .await
+                .unwrap();
+            let cell = search_cell(&format!("{query}|author:Test Author"));
+            let ids = cell.get().unwrap();
+            if title == "Justice" {
+                assert_eq!(ids, &["duplicate", "exact", "partial", "uncredited"]);
+            } else {
+                assert_eq!(ids.first().unwrap(), "duplicate");
+            }
+        }
+    })
+    .await;
+}
