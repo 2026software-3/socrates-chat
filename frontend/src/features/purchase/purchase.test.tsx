@@ -334,7 +334,7 @@ describe('part purchase', () => {
     const pending = new Promise<void>((resolve) => { finish = resolve })
     server.use(http.get('/api/parts', async () => {
       await pending
-      return HttpResponse.json([part, { ...part, id: 'disabled', name_zh_tw: '停用部件', enabled: false }])
+      return HttpResponse.json([part, { ...part, id: 'straw_hat', name_zh_tw: '停用部件', enabled: false }])
     }), http.get('/api/points', () => HttpResponse.json({ balance: 50 })))
     renderApp(null, { route: '/parts' })
     try {
