@@ -128,7 +128,7 @@ export function Topbar({
           >
             {initial}
           </span>
-          <span className="type-body sr-only max-w-32 truncate md:not-sr-only">{name}</span>
+          <span className="type-body sr-only max-w-32 md:not-sr-only md:truncate">{name}</span>
           <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-soft" />
         </button>
 
