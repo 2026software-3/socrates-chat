@@ -232,6 +232,16 @@ mod tests {
         assert!(new < note.find("They reject your case as impossible").unwrap());
     }
 
+    #[test]
+    fn cases_that_showed_something_are_compared_before_another_is_told() {
+        let note = instruction(&Prompts::built_in(), "zh-TW", &[], "");
+        let compare = note
+            .find("judged three versions of the same story")
+            .unwrap();
+        assert!(note.find("You filled cannot_both_hold").unwrap() < compare);
+        assert!(compare < note.find("Otherwise: a judgment about the case").unwrap());
+    }
+
     /// 分數到門檻的那一則，學生說的話正好和自己先前的理由衝突，卻被收尾蓋過去。
     #[test]
     fn a_clash_with_their_own_words_comes_before_the_closing() {

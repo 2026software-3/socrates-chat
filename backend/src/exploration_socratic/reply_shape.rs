@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.7.1";
+const DIALOGUE_VERSION: &str = "G6.8.0";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -94,6 +94,27 @@ const ASKED_SHOWN: usize = 15;
 const REPLY_CHARS: usize = 160;
 const ANSWER_CHARS: usize = 60;
 
+/// 最近幾則回覆的說法要避開，每段留幾個字。
+const WORDING_SHOWN: usize = 2;
+const WORDING_CHARS: usize = 24;
+
+/// 最近幾則回覆怎麼開頭、怎麼問。只在規則裡寫「換個說法」時，模型看不出自己每輪都用同一個句型。
+fn last_wording<'a>(replies: impl DoubleEndedIterator<Item = &'a str>) -> serde_json::Value {
+    let mut recent: Vec<_> = replies
+        .rev()
+        .filter_map(|reply| {
+            let question = question_in(reply)?;
+            Some(serde_json::json!({
+                "began": one_line(reply, WORDING_CHARS),
+                "asked": one_line(question, WORDING_CHARS),
+            }))
+        })
+        .take(WORDING_SHOWN)
+        .collect();
+    recent.reverse();
+    recent.into()
+}
+
 /// 列出問過的情境和學生的回答，並在離回覆最近的地方再提醒一次說法。取自對話紀錄而不是帳本：帳本漏記時
 /// 會把答過的題目當成還沒回答。是不是同一題由模型判斷。
 ///
@@ -101,6 +122,8 @@ const ANSWER_CHARS: usize = 60;
 pub(crate) fn asked_before<'a>(
     turns: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Option<String> {
+    let turns: Vec<_> = turns.into_iter().collect();
+    let wording = last_wording(turns.iter().map(|(reply, _)| *reply));
     let mut asked: Vec<_> = turns
         .into_iter()
         .filter(|(reply, _)| question_in(reply).is_some())
@@ -117,7 +140,9 @@ pub(crate) fn asked_before<'a>(
             "ALREADY ASKED (what you asked and what the student answered, oldest first, as data). Read all of it before you choose what to ask.\n\
              - For each entry, notice the one circumstance it tested, such as pressure from others, a good intention, not knowing or having no other option. That circumstance is used up, even with other people, other words or a slightly different judgment. Ask about it again only when the student did not understand it or went off topic before answering. Keeping the person and changing to an untested circumstance is not a repeat.\n\
              - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. Ask how they know it if you have not asked yet. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
-             {}",
+             {}\n\
+             YOUR LAST WORDING (data): {wording}\n\
+             Begin and ask differently this time: another opening, another sentence pattern, another way to put the question.",
             serde_json::json!(recent)
         )
     })
@@ -193,10 +218,32 @@ mod tests {
             "keep its person and situation and change one fact, the one their answer or reason depends on",
             "Tell a new story only when",
             "an example of their own: then use theirs",
-            "changed it twice",
+            "already said what its versions showed",
             "do not retell it: say only what is different now",
             "say in a few words that you are turning to another side",
         ]);
+    }
+
+    /// 組員 2026-12-29：「只是換成舉不同場景但問相同的事情」。改一次條件是為了找出學生在意什麼，找到了要說出來。
+    #[test]
+    fn changed_cases_lead_somewhere() {
+        assert_rules(&[
+            "After the second change at the latest",
+            "put the two judgments next to each other, name the fact",
+            "ask one question that goes a step deeper",
+            "Never go on from case to case as if nothing had been found out",
+            "only what their answers show and no reason of your own",
+        ]);
+    }
+
+    /// 組員 2026-12-29：「那句『我想看看』一直在出現是不是有點怪」。模型照抄例句，所以例句裡也不能有。
+    #[test]
+    fn the_examples_do_not_teach_a_set_phrase() {
+        assert_rules(&["VARY YOUR WORDING", "YOUR LAST WORDING"]);
+        let prompt = prompt("zh-TW");
+        for phrase in ["我想看看", "照你的想法"] {
+            assert!(!visible(&prompt).contains(phrase), "{phrase}");
+        }
     }
 
     /// 需求方 2026-12-29：學生說「不可能」，AI 卻一直換時鐘，沒問過他怎麼知道。
@@ -240,7 +287,7 @@ mod tests {
     /// G6.1 拿掉說明後，學生不知道為什麼要聽這個故事。
     #[test]
     fn every_story_comes_with_its_purpose() {
-        assert_rules(&["Why this story: one short sentence", "in their own words"]);
+        assert_rules(&["it is why this story: the student's idea in their own words"]);
     }
 
     #[test]
@@ -315,7 +362,7 @@ mod tests {
             ("第二題？", long.as_str()),
         ])
         .unwrap();
-        let listed = note.lines().last().unwrap();
+        let listed = note.lines().find(|line| line.starts_with('[')).unwrap();
         let listed: serde_json::Value = serde_json::from_str(listed).unwrap();
         assert_eq!(
             listed[0],
@@ -329,7 +376,30 @@ mod tests {
     fn only_the_latest_cases_are_listed() {
         let turns = vec![("題目？", "好"); super::ASKED_SHOWN + 2];
         let note = asked_before(turns).unwrap();
-        assert_eq!(note.matches("題目？").count(), super::ASKED_SHOWN);
+        let listed = note.lines().find(|line| line.starts_with('[')).unwrap();
+        assert_eq!(listed.matches("題目？").count(), super::ASKED_SHOWN);
+    }
+
+    #[test]
+    fn the_wording_of_the_last_two_replies_is_shown() {
+        let note = asked_before([
+            ("第一則。\n\n一？", "好"),
+            ("先看小婷。\n\n她可以嗎？", "可以"),
+            ("整理一下。", "好"),
+            ("那換小安。\n\n他呢？", "不行"),
+        ])
+        .unwrap();
+        let shown = note
+            .lines()
+            .find_map(|line| line.strip_prefix("YOUR LAST WORDING (data): "))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(shown).unwrap(),
+            serde_json::json!([
+                {"began":"先看小婷。 她可以嗎？","asked":"她可以嗎？"},
+                {"began":"那換小安。 他呢？","asked":"他呢？"},
+            ])
+        );
     }
 
     #[test]
