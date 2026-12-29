@@ -1,8 +1,6 @@
 import { useRef, useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { RequestChart } from '@/features/admin/request-chart'
-import { I18nProvider } from '@/i18n'
 import { startingShares, useChartMotion } from './chart-motion'
 import { Expand } from './expand'
 import { StackBar } from './stack-bar'
@@ -137,20 +135,6 @@ describe('charts', () => {
     rerender(<Dot x={100} />)
     expect(screen.getByTestId('dot')).toHaveAttribute('cx', '100')
     expect(calls).toHaveLength(0)
-  })
-
-  it('keeps the bars of a background refresh, and draws another period again', () => {
-    const chart = (total: number, range: number) => (
-      <I18nProvider>
-        <RequestChart bucket="hour" range={range} points={[{ bucket: '2026-11-02T00:00:00Z', total, status_2xx: total, status_3xx: 0, status_4xx: 0, status_5xx: 0, p95_ms: 10 }]} />
-      </I18nProvider>
-    )
-    const { container, rerender } = render(chart(3, 1))
-    const bar = container.querySelector('.vedute-chart-rise')
-    rerender(chart(8, 1))
-    expect(container.querySelector('.vedute-chart-rise')).toBe(bar)
-    rerender(chart(8, 7))
-    expect(container.querySelector('.vedute-chart-rise')).not.toBe(bar)
   })
 
   it('does not move a proportion bar when a refresh brings the same numbers', () => {

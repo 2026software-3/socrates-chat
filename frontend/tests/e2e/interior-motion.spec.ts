@@ -57,3 +57,20 @@ test('filtering keeps the remaining topics usable while they move', async ({ pag
   await page.getByRole('searchbox').fill('')
   await expect(rows).toHaveCount(total)
 })
+
+test('the mark of the current page slides through the menu', async ({ page, loginAs }, testInfo) => {
+  await loginAs('teacher')
+  const phone = testInfo.project.name === 'mobile'
+  if (testInfo.project.name === 'tablet') await page.getByRole('button', { name: '開啟導覽' }).click()
+  const menu = page.getByRole('navigation', { name: phone ? '主要區域' : '主導覽' })
+  const topics = menu.getByRole('link', { name: /題目庫/ })
+  await expect(topics).toBeVisible()
+  await topics.click()
+  await expect(page).toHaveURL(/\/teacher\/topics$/)
+  await expect(topics).toHaveAttribute('aria-current', 'page')
+  if (testInfo.project.name === 'tablet') return
+  await expect(menu.locator('[data-nav-mark]')).toHaveCount(1)
+  await expect.poll(() => running(page, '[data-nav-mark]')).toEqual([])
+  const [mark, item] = await Promise.all([menu.locator('[data-nav-mark]').boundingBox(), topics.boundingBox()])
+  expect(Math.abs(mark!.y - item!.y)).toBeLessThan(1)
+})
