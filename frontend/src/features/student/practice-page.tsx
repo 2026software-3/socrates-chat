@@ -8,6 +8,8 @@ import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/director
 import { Field } from '@/components/vedute/field'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
+import { SkeletonRegion } from '@/components/vedute/skeleton'
+import { SlidingList } from '@/components/vedute/sliding-list'
 import { Stamp } from '@/components/vedute/stamp'
 import { errorText, useI18n, useT } from '@/i18n'
 import type { Available } from '@/lib/types'
@@ -96,10 +98,9 @@ export function PracticePage() {
         </Alert>
       ) : null}
       {loading && !data ? (
-        <div role="status" className="flex flex-col gap-3">
-          <span className="sr-only">{t('common.loading')}</span>
+        <SkeletonRegion loadingLabel={t('common.loading')} className="flex flex-col gap-3">
           {Array.from({ length: 3 }, (_, index) => <DirectoryRowSkeleton key={index} variant="topic" />)}
-        </div>
+        </SkeletonRegion>
       ) : null}
       {data && topics.length === 0 ? (
         <p role="status" className="type-body border border-ink-faint p-6 text-ink">
@@ -107,7 +108,7 @@ export function PracticePage() {
         </p>
       ) : null}
       {topics.length ? (
-        <ul role="list" aria-label={t('student.available.topics')} className="flex flex-col gap-3">
+        <SlidingList role="list" aria-label={t('student.available.topics')} className="flex flex-col gap-3">
           {topics.map(({ topic, numeral }) => {
             const { book_count: bookCount, practice_count: practiceCount } = topic
             return (
@@ -153,7 +154,7 @@ export function PracticePage() {
               </li>
             )
           })}
-        </ul>
+        </SlidingList>
       ) : null}
     </div>
   )

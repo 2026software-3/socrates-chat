@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { CalendarClock, ChevronDown, Clock, Database, Layers, Server, ShieldAlert, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/vedute/button'
+import { toggleDetails } from '@/components/vedute/toggle-details'
 import { StackBar } from '@/components/vedute/stack-bar'
 import { AdminCard, AdminStatusBadge } from '@/features/admin/admin-ui'
 import { formatDuration } from '@/features/admin/duration'
@@ -31,7 +32,7 @@ export function SystemDetails({ health }: { health: HealthView }) {
   return (
     <AdminCard>
       <details className="group">
-        <summary className="flex min-h-13 cursor-pointer list-none items-center gap-3 px-5 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-chalk">
+        <summary onClick={toggleDetails} className="flex min-h-13 cursor-pointer list-none items-center gap-3 px-5 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-chalk">
           <span className="type-h3 text-ink">{t('admin.overview.details')}</span>
           <span className="type-note hidden text-ink-soft sm:inline">{t('admin.overview.detailsHint')}</span>
           <ChevronDown className="ml-auto size-4 shrink-0 group-open:rotate-180" strokeWidth={1.5} aria-hidden="true" />

@@ -9,6 +9,8 @@ import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/director
 import { Field } from '@/components/vedute/field'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
+import { SkeletonRegion } from '@/components/vedute/skeleton'
+import { SlidingList } from '@/components/vedute/sliding-list'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
@@ -67,10 +69,9 @@ export function ClassroomActivities({
       )}
       {startError ? <div ref={errorRef}><Alert kind="error">{errorText(t, startError)}</Alert></div> : null}
       {catalog.loading && !catalog.data ? (
-        <div role="status" className="flex flex-col gap-3">
-          <span className="sr-only">{t('common.loading')}</span>
+        <SkeletonRegion loadingLabel={t('common.loading')} className="flex flex-col gap-3">
           <DirectoryRowSkeleton /><DirectoryRowSkeleton />
-        </div>
+        </SkeletonRegion>
       ) : null}
       {classroom ? (
         <>
@@ -152,7 +153,7 @@ export function ClassroomActivityList({
   function renderRows(items: typeof rows, guideName?: string) {
     if (!items.length) return <p role="status" data-guide={guideName} className="type-note text-ink-soft">{t(needle ? 'student.available.noMatch' : 'student.available.noActivities')}</p>
     return (
-      <ul role="list" data-guide={guideName} className="flex flex-col gap-3">
+      <SlidingList role="list" data-guide={guideName} className="flex flex-col gap-3">
         {items.map(({ activity, numeral, status }) => {
           const active = !archived && status === 'open'
           const upcoming = !archived && status === 'upcoming'
@@ -208,7 +209,7 @@ export function ClassroomActivityList({
             </li>
           )
         })}
-      </ul>
+      </SlidingList>
     )
   }
 

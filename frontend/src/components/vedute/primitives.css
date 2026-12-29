@@ -1,4 +1,4 @@
-:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast, .vedute-work-toggle, .vedute-work-panel) {
+:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast, .vedute-work-toggle, .vedute-work-panel, .vedute-chart-rise, .vedute-chart-length) {
   --vedute-motion: 320ms cubic-bezier(.2, .7, .2, 1);
   --vedute-fade: 250ms ease;
 }
@@ -693,4 +693,58 @@ textarea.vedute-dialogue-input {
   .vedute-work-panel[data-state] {
     animation: none;
   }
+}
+
+/*
+ * 圖表：第一次出現時雷達圖描出輪廓、長條由底線升起、比例條與折線由左往右；數字直接顯示。
+ * 之後的更新由 chart-motion.ts 與下面的 transition 從目前的位置移到新值，不重播。
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .vedute-chart-outline {
+    animation: vedute-chart-draw 450ms cubic-bezier(.2, .7, .2, 1) backwards, vedute-chart-fill 300ms 300ms ease backwards;
+  }
+
+  .vedute-chart-dot {
+    animation: vedute-chart-appear 250ms 350ms ease backwards;
+  }
+
+  .vedute-chart-reveal {
+    animation: vedute-chart-reveal 450ms cubic-bezier(.2, .7, .2, 1) backwards;
+  }
+
+  .vedute-chart-rise {
+    animation: vedute-chart-rise 450ms cubic-bezier(.2, .7, .2, 1) backwards;
+  }
+
+  /* 只動高度：視窗改變寬度時長條直接跟上 */
+  .vedute-chart-rise > rect {
+    transition: y var(--vedute-motion), height var(--vedute-motion);
+  }
+
+  .vedute-chart-length {
+    animation: vedute-chart-reveal 450ms cubic-bezier(.2, .7, .2, 1) backwards;
+    transition: width var(--vedute-motion);
+  }
+}
+
+@keyframes vedute-chart-draw {
+  from { stroke-dasharray: 1; stroke-dashoffset: 1; }
+  to { stroke-dasharray: 1; stroke-dashoffset: 0; }
+}
+
+@keyframes vedute-chart-fill {
+  from { fill-opacity: 0; }
+}
+
+@keyframes vedute-chart-appear {
+  from { opacity: 0; }
+}
+
+@keyframes vedute-chart-rise {
+  from { transform: scaleY(0); }
+}
+
+@keyframes vedute-chart-reveal {
+  from { clip-path: inset(-4px 100% -4px -4px); }
+  to { clip-path: inset(-4px); }
 }
