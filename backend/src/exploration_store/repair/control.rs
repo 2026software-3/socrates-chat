@@ -217,6 +217,16 @@ mod tests {
             }
         }
     }
+    /// 換方向的提示是看前幾回合算的，還不知道學生這一則說了新的東西。
+    #[test]
+    fn a_new_thought_is_not_left_because_earlier_turns_went_in_circles() {
+        let note = instruction(&Prompts::built_in(), "zh-TW", &["circling"], "");
+        assert!(note.contains("ignore this and stay with it"));
+        let new = note.find("They bring something of their own").unwrap();
+        assert!(note.find("You filled cannot_both_hold").unwrap() < new);
+        assert!(new < note.find("They reject your case as impossible").unwrap());
+    }
+
     /// 分數到門檻的那一則，學生說的話正好和自己先前的理由衝突，卻被收尾蓋過去。
     #[test]
     fn a_clash_with_their_own_words_comes_before_the_closing() {
@@ -282,7 +292,7 @@ mod tests {
             assert!(note.contains("even alongside an answer"));
             assert!(note.contains("They ask for a summary, also when the same message answers"));
             assert!(note.contains("What this message adds belongs in the summary"));
-            assert!(note.contains("Leave the repeated issue"));
+            assert!(note.contains("leave the repeated issue"));
         }
     }
 }

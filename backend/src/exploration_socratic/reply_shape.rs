@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.6.1";
+const DIALOGUE_VERSION: &str = "G6.7.0";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -203,6 +203,18 @@ mod tests {
             "do not apologize for it, say that they are right or swap its details",
             "If they cannot say or find it too abstract, go back to a story",
             "For a ground question leave out the story",
+        ]);
+    }
+
+    /// 需求方 2026-12-29：學生說出新的想法或承認理由有缺口時，AI 卻換了案例。
+    #[test]
+    fn a_new_thought_of_the_student_comes_before_another_case() {
+        assert_rules(&[
+            "FIRST LOOK FOR WHAT IS NEW",
+            "or admits a gap in their reason, that is what you talk about now",
+            "Do not turn to another case because you had one in mind",
+            "never a definition",
+            "An admitted gap is a discovery of theirs, never a mistake you caught",
         ]);
     }
 

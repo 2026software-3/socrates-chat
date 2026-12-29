@@ -1085,7 +1085,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.6.1");
+    assert_eq!(debug["dialogue_policy"], "G6.7.0");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1695,7 +1695,7 @@ async fn repeating_oneself_is_a_stall(pool: PgPool) {
     assert!(after > before);
 }
 
-const CHANGE_DIRECTION: &str = "Leave the repeated issue";
+const CHANGE_DIRECTION: &str = "leave the repeated issue";
 
 #[sqlx::test]
 async fn two_turns_without_anything_new_change_the_direction(pool: PgPool) {
