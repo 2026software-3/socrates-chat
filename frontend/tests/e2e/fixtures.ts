@@ -74,6 +74,9 @@ export async function expectScreenshot(target: Page | Locator, name: string, { f
     if (await portrait.count()) {
       await portrait.locator('img').evaluate(img => (img as HTMLImageElement).decode(), undefined, { timeout: 20_000 })
     }
+    // The avatar reads the outfit on its own, so it can arrive after the page.
+    await expect(target.locator('[data-slot="avatar"] .vedute-skeleton')).toHaveCount(0)
+    await target.locator('[data-slot="avatar"] img').evaluateAll(imgs => Promise.all(imgs.map(img => (img as HTMLImageElement).decode().catch(() => {}))))
     await expect(target).toHaveScreenshot(name, { fullPage })
   } else {
     await settleSelectText(target.page())
