@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.8.2";
+const DIALOGUE_VERSION: &str = "G6.8.3";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -115,6 +115,32 @@ fn last_wording<'a>(replies: impl DoubleEndedIterator<Item = &'a str>) -> serde_
     recent.into()
 }
 
+/// 一字不差問過兩次以上的問句。模型看得到整場對話，還是會用同一句問五次。
+fn repeated_questions<'a>(replies: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for question in replies.filter_map(question_in).map(last_sentence) {
+        match counts.iter_mut().find(|(known, _)| *known == question) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((question, 1)),
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count > 1)
+        .map(|(question, _)| question)
+        .collect()
+}
+
+/// 問句那一段的最後一句。情境和問題寫在同一段時，只比問題本身。
+fn last_sentence(paragraph: &str) -> &str {
+    let text = paragraph.trim();
+    let end = text.trim_end_matches(['？', '?']);
+    let start = end
+        .rfind(['。', '！', '!', '？', '?', '\n'])
+        .map_or(0, |i| i + end[i..].chars().next().map_or(0, char::len_utf8));
+    text[start..].trim()
+}
+
 /// 列出問過的情境和學生的回答，並在離回覆最近的地方再提醒一次說法。取自對話紀錄而不是帳本：帳本漏記時
 /// 會把答過的題目當成還沒回答。是不是同一題由模型判斷。
 ///
@@ -124,6 +150,15 @@ pub(crate) fn asked_before<'a>(
 ) -> Option<String> {
     let turns: Vec<_> = turns.into_iter().collect();
     let wording = last_wording(turns.iter().map(|(reply, _)| *reply));
+    let repeated = repeated_questions(turns.iter().map(|(reply, _)| *reply));
+    let used_up = if repeated.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nUSED UP QUESTIONS (data): {}\nYou asked these word for word more than once. Do not ask them again, not for another person or scene either: ask about something else.",
+            serde_json::json!(repeated)
+        )
+    };
     let mut asked: Vec<_> = turns
         .into_iter()
         .filter(|(reply, _)| question_in(reply).is_some())
@@ -142,7 +177,7 @@ pub(crate) fn asked_before<'a>(
              - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. If it is a claim about how things are, test that claim once by putting someone where they have to tell whether it is so. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
              {}\n\
              YOUR LAST WORDING (data): {wording}\n\
-             Begin and ask differently this time: another opening, another sentence pattern, another way to put the question.",
+             Begin and ask differently this time: another opening, another sentence pattern, another way to put the question.{used_up}",
             serde_json::json!(recent)
         )
     })
@@ -405,6 +440,34 @@ mod tests {
         let note = asked_before(turns).unwrap();
         let listed = note.lines().find(|line| line.starts_with('[')).unwrap();
         assert_eq!(listed.matches("題目？").count(), super::ASKED_SHOWN);
+    }
+
+    /// 需求方 2026-12-29 試 G6.8.2：同一句問了五次。
+    #[test]
+    fn a_question_asked_twice_in_the_same_words_is_used_up() {
+        let note = asked_before([
+            ("小宇看見她。\n\n他能確定嗎？", "好"),
+            ("換個地方。\n\n那他呢？", "什麼意思"),
+            ("我的意思是換一個人。他能確定嗎？", "不能"),
+        ])
+        .unwrap();
+        assert!(
+            note.contains("USED UP QUESTIONS (data): [\"他能確定嗎？\"]"),
+            "{note}"
+        );
+        let once = asked_before([("他能確定嗎？", "好"), ("那她呢？", "好")]).unwrap();
+        assert!(!once.contains("USED UP"));
+    }
+
+    /// 需求方 2026-12-29 試 G6.8.2：情境已經寫明在做夢，再問能不能確定不是做夢，學生看不懂。
+    #[test]
+    fn a_scene_does_not_give_its_own_answer() {
+        assert_rules(&[
+            "it stops at the moment when the person does not know yet",
+            "could somebody answer yes and somebody else no",
+            "If both come to the same, it does not count",
+            "if the question could have been asked before they said it, it does not follow them",
+        ]);
     }
 
     #[test]
