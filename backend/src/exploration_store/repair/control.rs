@@ -119,13 +119,19 @@ fn button(language: &str) -> &'static str {
     }
 }
 
+/// 結束鈕上的字，不含中文引號：回覆裡提到按鈕時不一定加引號。
+pub(crate) fn button_label(language: &str) -> &'static str {
+    button(language).trim_matches(['「', '」'])
+}
+
 /// 收尾的回覆後面空一行固定接這一句（需求方 2026-12-29）。模型自己寫時把意思寫反過：「想繼續的話，
-/// 可以按『結束討論』」。沒有回覆文字、回覆裡還有問題，或已經提到按鈕時不接。
+/// 可以按『結束討論』」。學生中途要的摘要不接：那不是收尾，要接著問下去（需求方 2026-12-29）。
+/// 沒有回覆文字、回覆裡還有問題，或已經提到按鈕時也不接。
 pub(crate) fn how_to_end(language: &str, reply: &str) -> Option<String> {
     let button = button(language);
     if reply.trim().is_empty()
         || reply.contains(['?', '？'])
-        || reply.contains(button.trim_matches(['「', '」']))
+        || reply.contains(button_label(language))
     {
         return None;
     }
@@ -210,12 +216,19 @@ mod tests {
                 "ask about the ground of that claim, by the rules above, not another version of the case",
                 "do not do it, offer it, ask about it or let them choose",
                 "ask your last unanswered question again",
-                "Except when ending, summarizing or caring for their safety, always finish with one",
+                "Except when ending, caring for their safety or when they want no question, always finish with one",
             ] {
                 assert!(note.contains(rule), "{language}: misses {rule:?}");
             }
         }
     }
+    /// 換方向的提示是看前幾回合算的，還不知道學生這一則說了新的東西。
+    #[test]
+    fn a_new_thought_is_not_left_because_earlier_turns_went_in_circles() {
+        let note = instruction(&Prompts::built_in(), "zh-TW", &["circling"], "");
+        assert!(note.contains("ignore this and stay with it"));
+    }
+
     /// 分數到門檻的那一則，學生說的話正好和自己先前的理由衝突，卻被收尾蓋過去。
     #[test]
     fn a_clash_with_their_own_words_comes_before_the_closing() {
@@ -279,8 +292,13 @@ mod tests {
             assert!(note.contains("go deeper immediately"));
             assert!(note.contains("Tone alone never signals an exit"));
             assert!(note.contains("even alongside an answer"));
-            assert!(note.contains("They only ask for a summary"));
-            assert!(note.contains("Leave the repeated issue"));
+            assert!(note.contains("They ask for a summary, also when the same message answers"));
+            assert!(note.contains("Asking for a summary is not a wish to end"));
+            assert!(note.contains("after a blank line ask one short question"));
+            assert!(note.contains("must follow from what you just summed up"));
+            // 需求方 2026-12-29：還沒回答的那題不能因為摘要就不見
+            assert!(note.contains("ask that same question again about the same person"));
+            assert!(note.contains("leave the repeated issue"));
         }
     }
 }

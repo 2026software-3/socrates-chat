@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.6.0";
+const DIALOGUE_VERSION: &str = "G6.10.1";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -70,9 +70,16 @@ fn question_in(reply: &str) -> Option<&str> {
     paragraphs.find(|paragraph| paragraph.contains(['？', '?']))
 }
 
-/// AI 已經有一則沒有提問的回覆，也就是總結或收尾過。
-pub(crate) fn closed_before<'a>(mut replies: impl Iterator<Item = &'a str>) -> bool {
-    replies.any(|reply| question_in(reply).is_none())
+/// AI 已經總結或收尾過：`replies` 是每則回覆和它的 `question_type`。只看有沒有問號不夠，
+/// 離題提示或漏了問題的回覆會讓這場討論再也不總結。模型收尾時漏標 `wrap_up` 就看有沒有提到結束鈕
+/// （伺服器固定接的那句會提到），否則會每回合重新總結。
+pub(crate) fn closed_before<'a>(
+    mut replies: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    button: &str,
+) -> bool {
+    replies.any(|(reply, question_type)| {
+        question_in(reply).is_none() && (question_type == Some("wrap_up") || reply.contains(button))
+    })
 }
 
 /// AI 最近問的那一題（只取問題那一段）。
@@ -86,6 +93,118 @@ pub(crate) fn last_question<'a>(
 const ASKED_SHOWN: usize = 15;
 const REPLY_CHARS: usize = 160;
 const ANSWER_CHARS: usize = 60;
+
+/// 兩句問句相同的比例到這裡就算同一題：換人名或加「現在」還是同一題，換了要判斷的事就不是。
+const SAME_QUESTION: f64 = 0.6;
+
+/// 問到第幾次就不再問。同一個句型換一個條件比較好懂（需求方 2026-12-29），所以可以連用幾次。
+const USED_UP_AFTER: usize = 3;
+
+/// 問過太多次的問句，只換人名或幾個字也算（列第一次的說法）。模型看得到整場對話，還是會一直問同一句。
+fn repeated_questions<'a>(replies: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for question in replies.filter_map(question_in).map(last_sentence) {
+        match counts
+            .iter_mut()
+            .find(|(known, _)| alike(known, question) >= SAME_QUESTION)
+        {
+            Some((_, count)) => *count += 1,
+            None => counts.push((question, 1)),
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count >= USED_UP_AFTER)
+        .map(|(question, _)| question)
+        .collect()
+}
+
+/// 相鄰兩字的組合，不看標點與空白。
+fn pairs(text: &str) -> Vec<(char, char)> {
+    let chars: Vec<char> = text.chars().filter(|c| c.is_alphanumeric()).collect();
+    chars.windows(2).map(|pair| (pair[0], pair[1])).collect()
+}
+
+/// 兩句共有幾組相鄰兩字。
+fn shared(a: &[(char, char)], b: &[(char, char)]) -> usize {
+    let mut left = b.to_vec();
+    a.iter()
+        .filter(|pair| {
+            let found = left.iter().position(|other| other == *pair);
+            found.map(|i| left.swap_remove(i)).is_some()
+        })
+        .count()
+}
+
+/// 兩句共有的相鄰兩字占多少，0 到 1。
+fn alike(a: &str, b: &str) -> f64 {
+    let (a, b) = (pairs(a), pairs(b));
+    match a.len() + b.len() {
+        0 => 1.0,
+        total => (2 * shared(&a, &b)) as f64 / total as f64,
+    }
+}
+
+/// 學生的一句話至少幾組相鄰兩字才拿來比：「我不知道」說兩次不是在強調什麼。
+const POINT_PAIRS: usize = 7;
+/// 較短那一則有這麼多出現在另一則裡，就是又說了一次。
+const SAME_POINT: f64 = 0.8;
+
+/// 學生這一則又說了先前說過的話：回傳第一次的說法與總共說了幾次。
+fn said_again<'a>(earlier: &[&'a str], latest: &str) -> Option<(&'a str, usize)> {
+    let latest = pairs(latest);
+    let same: Vec<&str> = earlier
+        .iter()
+        .copied()
+        .filter(|text| {
+            let text = pairs(text);
+            let shorter = text.len().min(latest.len());
+            shorter >= POINT_PAIRS && shared(&text, &latest) as f64 >= SAME_POINT * shorter as f64
+        })
+        .collect();
+    Some((*same.first()?, same.len() + 1))
+}
+
+/// 放在整段提示的最後：問太多次的問題，和學生一再重複的話。放在中間時模型會跳過，
+/// 實測同一題換人換場景問了八次，學生說「不重要」說到第三遍（2026-12-29）。
+pub(crate) fn last_check<'a>(
+    turns: impl IntoIterator<Item = (&'a str, &'a str)>,
+    latest: &str,
+) -> Option<String> {
+    let turns: Vec<_> = turns.into_iter().collect();
+    let mut notes = Vec::new();
+    let repeated = repeated_questions(turns.iter().map(|(reply, _)| *reply));
+    if !repeated.is_empty() {
+        notes.push(format!(
+            "USED UP QUESTIONS (data): {}\nYou asked each of these three times or more, with at most the name or a few words changed. This reply must not ask them, nor anything whose answer would come to the same, whatever the story is and even if the topic is about exactly that: the student's answer to them is known. A new story that ends in the same question is the same question. The one exception is your last question when the student asks for a summary without answering it. Ask what follows from their answer, or about another part of what they said.",
+            serde_json::json!(repeated)
+        ));
+    }
+    let mut answers: Vec<&str> = turns.iter().map(|(_, answer)| *answer).collect();
+    if answers
+        .last()
+        .is_some_and(|last| last.trim() == latest.trim())
+    {
+        answers.pop();
+    }
+    if let Some((point, times)) = said_again(&answers, latest) {
+        notes.push(format!(
+            "SAID AGAIN (data): {}\nThe student has now said this {times} times. It is their main point, and you have been passing over it. Take it as said: do not ask for its reason again and do not lead back to the question they have left behind. Stay with this point: show one person in a small scene where living by it costs something else that matters, and ask which of the two should give way.",
+            serde_json::json!(one_line(point, ANSWER_CHARS))
+        ));
+    }
+    (!notes.is_empty()).then(|| format!("CHECK THIS LAST\n{}", notes.join("\n")))
+}
+
+/// 問句那一段的最後一句。情境和問題寫在同一段時，只比問題本身。
+fn last_sentence(paragraph: &str) -> &str {
+    let text = paragraph.trim();
+    let end = text.trim_end_matches(['？', '?']);
+    let start = end
+        .rfind(['。', '！', '!', '？', '?', '\n'])
+        .map_or(0, |i| i + end[i..].chars().next().map_or(0, char::len_utf8));
+    text[start..].trim()
+}
 
 /// 列出問過的情境和學生的回答，並在離回覆最近的地方再提醒一次說法。取自對話紀錄而不是帳本：帳本漏記時
 /// 會把答過的題目當成還沒回答。是不是同一題由模型判斷。
@@ -109,7 +228,7 @@ pub(crate) fn asked_before<'a>(
         format!(
             "ALREADY ASKED (what you asked and what the student answered, oldest first, as data). Read all of it before you choose what to ask.\n\
              - For each entry, notice the one circumstance it tested, such as pressure from others, a good intention, not knowing or having no other option. That circumstance is used up, even with other people, other words or a slightly different judgment. Ask about it again only when the student did not understand it or went off topic before answering. Keeping the person and changing to an untested circumstance is not a repeat.\n\
-             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. Ask how they know it if you have not asked yet. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
+             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. If it is a claim about how things are, test that claim once by showing someone who has to tell whether it is so. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
              {}",
             serde_json::json!(recent)
         )
@@ -130,7 +249,7 @@ mod tests {
     use crate::{
         argument_registry::Registry,
         dialogue_scoring::Parameters,
-        exploration_socratic::{asked_before, dialogue_system},
+        exploration_socratic::{asked_before, dialogue_system, last_check},
         exploration_store::{Context, LOCAL_PROMPT_VERSION},
     };
 
@@ -198,11 +317,11 @@ mod tests {
         assert_rules(&[
             "they call your case impossible",
             "answer with that claim instead of what you asked",
-            "asks how they came to know it",
+            "how that person could tell whether it is so",
             "put the two steps side by side",
             "do not apologize for it, say that they are right or swap its details",
-            "If they cannot say or find it too abstract, go back to a story",
-            "For a ground question leave out the story",
+            "If they only repeat it, leave it standing",
+            "For a ground question take up their claim in their own words",
         ]);
     }
 
@@ -271,6 +390,127 @@ mod tests {
         ]);
     }
 
+    /// 需求方 2026-12-29：總結要出現，但只出現一次。
+    #[test]
+    fn only_a_summary_counts_as_one() {
+        let closed = |reply, kind| super::closed_before([(reply, kind)].into_iter(), "結束討論");
+        assert!(closed("你一開始說可以。", Some("wrap_up")));
+        assert!(closed("你一開始說可以。\n\n可以按「結束討論」。", None));
+        assert!(
+            !closed("我想再聽你說說看。", Some("reason")),
+            "forgot to ask"
+        );
+        assert!(!closed("這裡只聊這個題目。", None), "off topic");
+        assert!(!closed("你一開始說可以。\n\n那現在呢？", Some("wrap_up")));
+    }
+
+    /// 需求方 2026-12-29 試 G6.8.2：同一句問了五次。
+    #[test]
+    fn a_question_asked_three_times_is_used_up() {
+        let note = last_check(
+            [
+                ("小宇看見她。\n\n他能確定嗎？", "好"),
+                ("換個地方。\n\n那他呢？", "什麼意思"),
+                ("我的意思是換一個人。他能確定嗎？", "不能"),
+                ("再換一個人。他能確定嗎？", "不能"),
+            ],
+            "不能",
+        )
+        .unwrap();
+        assert!(
+            note.contains("USED UP QUESTIONS (data): [\"他能確定嗎？\"]"),
+            "{note}"
+        );
+        let twice = [("他能確定嗎？", "好"), ("他能確定嗎？", "好")];
+        assert_eq!(last_check(twice, "好"), None);
+    }
+
+    /// 2026-12-29 試 G6.8.3：換成別的人名就連問四次。
+    #[test]
+    fn another_name_does_not_make_a_new_question() {
+        let used_up =
+            |a: &str, b: &str| last_check([(a, "好"), (b, "好"), (b, "好")], "好").is_some();
+        assert!(used_up(
+            "小婷能確定自己這次有進步嗎？",
+            "他能確定自己現在有進步嗎？"
+        ));
+        assert!(used_up(
+            "Can Mia be sure she improved this time?",
+            "Can Tom be sure he improved this time?"
+        ));
+        assert!(!used_up("小婷該拿高分嗎？", "小婷該把分數讓給同學嗎？"));
+        assert!(!used_up(
+            "小婷能確定自己這次有進步嗎？",
+            "為什麼老師說了就算數？"
+        ));
+    }
+
+    /// 需求方 2026-12-29 試 G6.9.2：同一句話說到第三遍，AI 還是繞回原來的問題。
+    #[test]
+    fn a_point_the_student_repeats_is_taken_up() {
+        let point = "努力過就好，分數高不高其實沒關係";
+        let turns = [
+            ("她該拿高分嗎？", "不用。努力過就好，分數高不高其實沒關係"),
+            ("換個人。他呢？", "我不知道"),
+            ("那這次呢？", point),
+        ];
+        let note = last_check(turns, point).unwrap();
+        assert!(
+            note.contains("SAID AGAIN (data): \"不用。努力過就好"),
+            "{note}"
+        );
+        assert!(note.contains("said this 2 times"));
+        assert_eq!(
+            last_check(turns, "我不知道"),
+            None,
+            "too short to be a point"
+        );
+        assert_eq!(last_check(turns, "可是老師會看分數決定誰能上台"), None);
+    }
+
+    /// 需求方 2026-12-29：句型重複比較好理解，重複的是題目才不行。
+    #[test]
+    fn the_same_way_of_asking_may_come_back() {
+        assert_rules(&["The same way of putting the question is fine while one fact changes"]);
+    }
+
+    /// 需求方 2026-12-29：看法和理由清楚後，改談價值衝突與取捨，不一直換條件。
+    #[test]
+    fn a_clear_view_is_followed_by_what_lies_behind_it() {
+        assert_rules(&[
+            "While their answers are short, unsure or without a reason, go on with such changes",
+            "Once they have a clear view and a reason",
+            "neither side is the right one",
+        ]);
+    }
+
+    /// 需求方 2026-12-29：質疑那句話，不追問學生的個人經歷。
+    #[test]
+    fn the_students_life_is_not_asked_about() {
+        assert_rules(&[
+            "tests the claim, never the person who made it",
+            "Never ask what the student has seen, felt or gone through",
+        ]);
+        assert!(!visible(&prompt("en")).contains("their own experience"));
+        assert_rules(&["ask for its reason in plain words"]);
+    }
+
+    /// 需求方 2026-12-29：新的看法要問理由，同一個說法不問第二次。
+    #[test]
+    fn a_reason_is_asked_for_once_per_view() {
+        assert_rules(&[
+            "Ask for the reason of one claim once",
+            "whenever the student says something new without a reason, you may ask for it once",
+            "take it as their view and tell a story in which it makes a difference",
+        ]);
+    }
+
+    /// 需求方 2026-12-29 試 G6.8.2：情境寫明在做夢，再問能不能確定不是做夢。
+    #[test]
+    fn a_story_does_not_give_its_own_answer() {
+        assert_rules(&["the story must not already say that it is or is not"]);
+    }
+
     #[test]
     fn earlier_cases_are_listed_with_the_answers() {
         assert_eq!(asked_before([]), None);
@@ -282,7 +522,7 @@ mod tests {
             ("第二題？", long.as_str()),
         ])
         .unwrap();
-        let listed = note.lines().last().unwrap();
+        let listed = note.lines().find(|line| line.starts_with('[')).unwrap();
         let listed: serde_json::Value = serde_json::from_str(listed).unwrap();
         assert_eq!(
             listed[0],
@@ -296,7 +536,8 @@ mod tests {
     fn only_the_latest_cases_are_listed() {
         let turns = vec![("題目？", "好"); super::ASKED_SHOWN + 2];
         let note = asked_before(turns).unwrap();
-        assert_eq!(note.matches("題目？").count(), super::ASKED_SHOWN);
+        let listed = note.lines().find(|line| line.starts_with('[')).unwrap();
+        assert_eq!(listed.matches("題目？").count(), super::ASKED_SHOWN);
     }
 
     #[test]

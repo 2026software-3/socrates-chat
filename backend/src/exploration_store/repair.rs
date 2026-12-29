@@ -113,6 +113,8 @@ pub(super) enum Origin {
 const CLAIM_CHANGED: &str = "claim_changed_without_view";
 /// A recorded statement is only "可以" or "不行", which means nothing without the question.
 const BARE_PROPOSITION: &str = "proposition_without_content";
+/// The quote leaves out the 「不」 right before it, and the claim made from it has none either.
+const LOST_NEGATION: &str = "evidence_lost_negation";
 /// The pending debt is resolved, but the only new statements are on lines created this turn.
 /// Either the line or the resolution is wrong, and which one is a question of meaning.
 const ANSWER_ELSEWHERE: &str = "answer_on_another_line";
@@ -162,6 +164,11 @@ fn has_bare_proposition(batch: &Batch) -> bool {
         .map(|e| &e.proposition)
         .chain(lines)
         .any(|p| normalize::is_bare_answer(p))
+}
+
+/// The reply already asks for something in the form of a request.
+pub(crate) fn asks_without_a_mark(reply: &str) -> bool {
+    normalize::starts_a_request(reply)
 }
 
 /// Nothing was recorded, although the model itself says the student added something, or the whole
@@ -225,6 +232,13 @@ pub(super) fn apply(
         CLAIM_CHANGED
     } else if recoverable && has_bare_proposition(batch) {
         BARE_PROPOSITION
+    } else if recoverable
+        && batch
+            .events
+            .iter()
+            .any(|e| normalize::loses_negation(student, &e.evidence, &e.proposition))
+    {
+        LOST_NEGATION
     } else if live
         && outcome.as_ref().err() == Some(&"unsupported_debt_resolution")
         && answers_elsewhere(batch, &before)
@@ -317,6 +331,7 @@ pub(super) fn retryable(reason: &str) -> bool {
             | EARLIER_EVIDENCE
             | CLAIM_CHANGED
             | BARE_PROPOSITION
+            | LOST_NEGATION
             | "branch_without_student_claim"
             | ANSWER_ELSEWHERE
             | UNRECORDED_REQUEST
@@ -558,6 +573,7 @@ impl Work {
                     | EARLIER_EVIDENCE
                     | CLAIM_CHANGED
                     | BARE_PROPOSITION
+                    | LOST_NEGATION
                     | "branch_without_student_claim"
                     | ANSWER_ELSEWHERE
                     | UNRECORDED_REQUEST
@@ -613,15 +629,28 @@ impl Work {
                     apply(&mut c.registry.clone(), &batch, turn, origin, true).is_ok()
                 })
         };
-        if answer.is_some_and(|v| accepted(v, Origin::Rebuilt)) {
-            return None;
-        }
+        let usable = answer.filter(|v| accepted(v, Origin::Rebuilt));
         let original = &self.original_batch.as_ref()?.0;
         let first = match self.initial_reason.as_str() {
             CLAIM_CHANGED => normalize::keep_claims(original, &c.student_text).0,
             UNRECORDED_ANSWER => original.clone(),
             _ => normalize::without_question(original)?,
         };
+        if let Some(second) = usable {
+            // Only the question was in doubt, never what the student said: a second recording that
+            // leaves some of it out does not take it back. Its question is still the better one.
+            let question = !matches!(
+                self.initial_reason.as_str(),
+                CLAIM_CHANGED | UNRECORDED_ANSWER
+            );
+            if !question || normalize::keeps_events(&first, second) {
+                return None;
+            }
+            let joined = normalize::with_question_of(&first, second);
+            if accepted(&joined, Origin::Patched) {
+                return Some(joined);
+            }
+        }
         accepted(&first, Origin::Patched).then_some(first)
     }
 
@@ -1035,7 +1064,7 @@ mod tests {
             assert!(parts.system.contains("Silently predict"));
             assert!(parts.system.contains("a blank line"));
             assert!(parts.system.contains("interpret short replies"));
-            assert!(note.contains("They only ask for a summary"));
+            assert!(note.contains("They ask for a summary, also when"));
             assert!(parts.system.contains("both the judgment and the reason"));
             assert!(note.contains("No question, feedback request or final check"));
             let mut delayed = LocalPrompt {
