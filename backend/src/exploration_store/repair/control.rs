@@ -95,6 +95,35 @@ pub(crate) fn decide<'a>(turns: impl IntoIterator<Item = (&'a str, &'a str)>) ->
     }
 }
 
+fn button(language: &str) -> &'static str {
+    match language {
+        "en" => "End discussion",
+        "es" => "Terminar discusión",
+        _ => "「結束討論」",
+    }
+}
+
+/// 收尾的回覆後面空一行固定接這一句（需求方 2026-12-29）。模型自己寫時把意思寫反過：「想繼續的話，
+/// 可以按『結束討論』」。沒有回覆文字、回覆裡還有問題，或已經提到按鈕時不接。
+pub(crate) fn how_to_end(language: &str, reply: &str) -> Option<String> {
+    let button = button(language);
+    if reply.trim().is_empty()
+        || reply.contains(['?', '？'])
+        || reply.contains(button.trim_matches(['「', '」']))
+    {
+        return None;
+    }
+    Some(match language {
+        "en" => format!(
+            "If you want to end here, press {button}. If you want to go on, just keep writing."
+        ),
+        "es" => format!(
+            "Si quieres terminar aquí, pulsa {button}. Si quieres seguir, solo tienes que escribir."
+        ),
+        _ => format!("想結束的話，可以按{button}；想繼續的話，直接接著聊就好。"),
+    })
+}
+
 /// 每回合的指示（`prompts/turn.txt`），模型回覆前最後讀到的規則。`open_point` 含學生原句，最後才填。
 pub(crate) fn instruction(
     prompts: &Prompts,
@@ -102,11 +131,7 @@ pub(crate) fn instruction(
     shown: &[&str],
     open_point: &str,
 ) -> String {
-    let button = match language {
-        "en" => "End discussion",
-        "es" => "Terminar discusión",
-        _ => "「結束討論」",
-    };
+    let button = button(language);
     prompts.render(
         File::Turn,
         shown,
@@ -117,6 +142,22 @@ pub(crate) fn instruction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_way_to_end_follows_a_conclusion_only() {
+        for language in ["zh-TW", "en", "es"] {
+            let line = how_to_end(language, "你一開始說可以。").unwrap();
+            assert!(line.contains(button(language)), "{line}");
+            assert_eq!(how_to_end(language, &line), None, "never twice");
+            assert_eq!(how_to_end(language, "那小安呢？"), None);
+            assert_eq!(
+                how_to_end(language, ""),
+                None,
+                "answered by the server later"
+            );
+        }
+    }
+
     #[test]
     fn only_deliberate_commands_skip_model() {
         assert_eq!(decide([("student", "請結束討論！")]), Decision::Stop);

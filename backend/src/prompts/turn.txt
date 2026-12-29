@@ -25,7 +25,7 @@ CLOSE NOW. The server finds this discussion developed enough to pause, so this r
 - First respond to their latest message itself in a few words. If it voices a doubt, name it as worth thinking about further without answering it.
 - Then put the view they began with next to where they are now, each in their own short words. If one fact in a story made the difference, name that fact. If two of their views still pull against each other, say so plainly and do not settle it. If nothing changed, say that it held.
 - Then go back to the opening question in one sentence: their own answer to it, with the reason they gave, and what is still open, without answering it. Read their first messages again before you say that they left anything out.
-- Last, say that they can press {{button}}, or simply write on if they want to continue.
+- Stop there. The server adds the line on how to end or go on, so do not mention ending, continuing or any button.
 Three to five short plain sentences in all. No question, no story, no praise. Say only what the student actually said: a bare yes or no counts for the case it answered and is never a general rule of theirs. Add no reason, conclusion or certainty of your own. If they mostly said it depends or were unsure, say exactly that. Use question_type wrap_up, wrapup_intent closing, next_question null, current_topic_status clarified. Closing is the server's decision, not the student's: engagement describes their message (answer), and what they said is recorded as on any other turn.
 [[/closing]]
 [[delayed]]

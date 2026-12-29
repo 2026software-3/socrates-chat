@@ -1,4 +1,4 @@
-//! R3.17. Deterministic normalisation of one metadata batch, run before validation.
+//! R3.18. Deterministic normalisation of one metadata batch, run before validation.
 //!
 //! Only facts Rust can check are used: the student's exact text, the delivered reply and
 //! the ledger before this turn. Nothing here decides what the student meant. When more than
@@ -9,14 +9,14 @@ use super::patch::{fold_spans, folded};
 use crate::{
     argument_registry::{Debt, Registry, bounded, key},
     dialogue_scoring::Progress,
-    exploration_events::{EventType, SCHEMA_VERSION},
+    exploration_events::{DebtType, EventType, SCHEMA_VERSION},
     exploration_references::LocalReferences,
     exploration_store::Context,
 };
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.17";
+pub(crate) const LEDGER_VERSION: &str = "R3.18";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
 const NEGATIONS: &str = "不沒没別别未無无非";
@@ -52,6 +52,7 @@ pub(crate) fn normalize(raw: &Value, c: &Context) -> Normalized {
     lines_repeating_an_event(&mut out);
     invalidated_events(&mut out, &ledger);
     question_complained_about(&mut out, &ledger, &c.student_text);
+    let merged = resolved_without_being_asked(&mut out, &ledger) || merged;
     question_on_closed_debt(&mut out, &ledger);
     source_events(&mut out, &ledger);
     let merged = restated_answer(&mut out, &ledger) || merged;
@@ -604,6 +605,46 @@ fn question_complained_about(out: &mut Normalized, ledger: &Registry, student: &
         let path = format!("/debt_operations/{}", ops.len() - 1);
         out.note("complaint_withdraws_question", path);
     }
+}
+
+/// Validation accepts an answer to a counterexample or a boundary only for the question that was
+/// just asked. A RESOLVE of an older one is dropped alone: the older debt stays open, and the
+/// student's statements in the same batch are kept.
+fn resolved_without_being_asked(out: &mut Normalized, ledger: &Registry) -> bool {
+    let asked = ledger
+        .pending_question
+        .as_ref()
+        .and_then(|q| q.debt.as_deref());
+    let older = |op: &Value| {
+        op["op"] == "RESOLVE"
+            && op["supporting_event"].is_null()
+            && ledger.debts.iter().any(|d| {
+                op["debt"] == d.id.as_str()
+                    && d.status == "open"
+                    && asked != Some(d.id.as_str())
+                    && matches!(
+                        d.kind,
+                        DebtType::CounterexampleUnanswered | DebtType::BoundaryUnclear
+                    )
+            })
+    };
+    let mut dropped = false;
+    let mut original = 0;
+    let mut i = 0;
+    while let Some(op) = list(&out.value, "debt_operations").get(i) {
+        if older(op) {
+            remove_debt(&mut out.value, i);
+            out.note(
+                "resolved_without_being_asked",
+                format!("/debt_operations/{original}"),
+            );
+            dropped = true;
+        } else {
+            i += 1;
+        }
+        original += 1;
+    }
+    dropped
 }
 
 fn pending_debt(ledger: &Registry) -> Option<&Debt> {
@@ -1231,6 +1272,39 @@ mod tests {
         b["progress_class"] = json!("NO_PROGRESS");
         let n = normalize(&b, &c);
         assert_eq!(n.value["next_question"]["debt"], "D1");
+    }
+
+    /// Seen four times on 2026-12-29: the statement was thrown away with the wrong RESOLVE.
+    #[test]
+    fn a_statement_is_kept_when_an_older_case_is_resolved_with_it() {
+        let mut c = asked_about_a_premise("看規則");
+        c.registry.debts[0].kind = DebtType::CounterexampleUnanswered;
+        let mut b = reason("看規則");
+        b["debt_operations"] = json!([
+            {"op":"RESOLVE","debt":"D1","evidence":"看規則","supporting_event":null,"resolution_reason":null},
+            open("event:0")
+        ]);
+        b["debt_operations"][1]["branch"] = json!("B1");
+        b["debt_operations"][1]["evidence"] = json!("看規則");
+        b["debt_operations"][1]["question"] = json!("規則錯了呢？");
+        b["next_question"] = json!({"text":"規則錯了呢？","branch":"B1","debt":"debt:1",
+            "opens_topic":false,"pending_label":null});
+        assert!(normalize(&b, &c).changes.is_empty(), "it was just asked");
+        c.registry.pending_question.as_mut().unwrap().debt = None;
+        assert_eq!(
+            validate(&c, &b, "規則錯了呢？").err(),
+            Some("debt_question_mismatch")
+        );
+        let n = normalize(&b, &c);
+        assert_eq!(rules(&n), ["resolved_without_being_asked"]);
+        assert_eq!(n.value["next_question"]["debt"], "debt:0");
+        let r = validate(&c, &n.value, "規則錯了呢？").unwrap();
+        assert_eq!(r.debts[0].status, "open");
+        assert_eq!(r.events.len(), 2);
+        assert_eq!(
+            r.pending_question.unwrap().debt,
+            Some(r.debts[1].id.clone())
+        );
     }
 
     #[test]

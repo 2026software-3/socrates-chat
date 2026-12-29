@@ -93,12 +93,30 @@
     "review": "human_review_pending"
   },
   {
-    "id": "bad_faith",
-    "name": "沙特的自欺",
+    "id": "nothingness",
+    "name": "沙特的虛無與缺席",
     "names": [
       "沙特",
       "存在與虛無",
-      "Sartre",
+      "Sartre"
+    ],
+    "description": "沙特在《存在與虛無》舉的例子：他走進咖啡館找皮耶，皮耶不在；因為有人在等，這個「缺席」才被看見。他認為意識能察覺到「沒有」、和眼前的狀況拉開距離，而這和人的自由有關。",
+    "misconceptions": [
+      "缺席的是他在等的朋友，不是沙特本人。",
+      "能意識到虛無，就證明決定不受先前原因影響。"
+    ],
+    "not_when": [
+      "說的是沙特的其他主張，例如自欺或存在先於本質"
+    ],
+    "source": "https://plato.stanford.edu/entries/sartre/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "bad_faith",
+    "name": "沙特的自欺",
+    "names": [
+      "沙特的自欺",
+      "惡信",
       "mauvaise foi"
     ],
     "description": "人可能把自己完全等同於某種角色，否認仍有的選擇，或反過來否認處境的限制。",

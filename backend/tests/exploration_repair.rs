@@ -754,7 +754,7 @@ async fn keeps_the_evidence(pool: PgPool, repair: Script) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(debug["ledger_version"], "R3.17");
+    assert_eq!(debug["ledger_version"], "R3.18");
     assert_eq!(debug["repair_method"], "question_unconfirmed");
     assert_eq!(f.ai.request_count(), 2);
 }
@@ -1085,7 +1085,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.2.4");
+    assert_eq!(debug["dialogue_policy"], "G6.2.5");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1773,6 +1773,26 @@ async fn a_discussion_that_can_end_is_summed_up_once(pool: PgPool) {
     assert_eq!(
         talk_past_the_end(&pool, true).await,
         [(false, true), (true, false), (false, true), (false, true)]
+    );
+}
+
+/// 需求方 2026-12-29：結論後面空一行，固定接怎麼結束、怎麼繼續。
+#[sqlx::test]
+async fn only_the_closing_ends_with_how_to_end(pool: PgPool) {
+    talk_past_the_end(&pool, true).await;
+    let replies: Vec<String> =
+        sqlx::query_scalar("SELECT content FROM messages WHERE role='ai' ORDER BY seq")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let ends: Vec<bool> = replies
+        .iter()
+        .map(|r| r.ends_with("\n\n想結束的話，可以按「結束討論」；想繼續的話，直接接著聊就好。"))
+        .collect();
+    assert_eq!(
+        ends[ends.len() - 4..],
+        [false, true, false, false],
+        "{replies:?}"
     );
 }
 

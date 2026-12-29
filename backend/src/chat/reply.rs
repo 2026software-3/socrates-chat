@@ -756,6 +756,13 @@ async fn generate(
         && closes_now(&repair_mode, turn_hints(state, context, &history))
     {
         answers_while_closing(&mut meta);
+        if !meta.subject.is_care()
+            && let Some(line) = control::how_to_end(&conv.language, &text)
+        {
+            let line = format!("\n\n{line}");
+            reply.delta(&line);
+            text.push_str(&line);
+        }
     }
     // 求助電話不能只靠模型記得寫
     if meta.subject == Subject::OwnSafety && !helpline_shown && !crate::care::names_helpline(&text)
