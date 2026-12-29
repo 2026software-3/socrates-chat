@@ -26,7 +26,6 @@ export function StanceRadar({ radar, detailsRef }: { radar: RadarView; detailsRe
   const empty = orderedScores.every((score) => score === undefined)
   return (
     <div className="space-y-3">
-      <p className="text-muted-foreground text-sm">{t('chat.stance.note')}</p>
       {empty ? <p role="status" className="text-sm font-medium">{t('chat.stance.noEvidence')}</p> : null}
       <figure className="m-0 space-y-3">
         <svg viewBox="0 0 440 320" role="img" aria-label={t('chat.stance.chartLabel')} className="mx-auto h-auto w-full max-w-md" data-testid="radar-chart">

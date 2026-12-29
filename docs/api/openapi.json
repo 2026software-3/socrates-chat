@@ -3665,6 +3665,139 @@
         }
       }
     },
+    "/api/admin/students/{id}/points": {
+      "post": {
+        "tags": [
+          "points"
+        ],
+        "summary": "管理者發放學生點數",
+        "description": "只限管理者，對已有學生帳號發放正整數點數。帳本與稽核一起提交。相同學生與 request_id 的重試不重複入帳；同一 request_id 改了點數或原因會衝突。不回傳學生餘額。",
+        "operationId": "grant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "學生帳號 UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantPoints"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "已發放，或同一筆發放已完成"
+          },
+          "400": {
+            "description": "invalid_body / invalid_point_grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "not_a_student / point_grant_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/system-ai": {
       "get": {
         "tags": [
@@ -20182,6 +20315,33 @@
           "provider": {
             "type": "string",
             "example": "deepseek"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GrantPoints": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "points",
+          "reason"
+        ],
+        "properties": {
+          "points": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "同一次發放與所有重試必須使用相同 UUID。"
           }
         },
         "additionalProperties": false

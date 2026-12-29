@@ -6,9 +6,19 @@ export function normalizeBookLanguage(language: string | null | undefined): stri
   if (!text) return null
   return ({ '中文': 'zh', '繁體中文': 'zh-Hant', '简体中文': 'zh-Hans', '簡體中文': 'zh-Hans', chinese: 'zh', chi: 'zh', zho: 'zh', '英文': 'en', '英語': 'en', english: 'en', eng: 'en', '西文': 'es', '西班牙文': 'es', '西班牙語': 'es', spanish: 'es', español: 'es', spa: 'es', '其他': 'other' } as Record<string, string>)[text.toLowerCase()] ?? text
 }
+const iso6392To1: Record<string, string> = {
+  eng: 'en', spa: 'es', zho: 'zh', chi: 'zh',
+  jpn: 'ja', fra: 'fr', fre: 'fr', deu: 'de', ger: 'de', kor: 'ko',
+  ita: 'it', por: 'pt', rus: 'ru', ara: 'ar', nld: 'nl', dut: 'nl',
+  pol: 'pl', tur: 'tr', vie: 'vi', tha: 'th', ind: 'id', hin: 'hi',
+  ell: 'el', gre: 'el', lat: 'la', heb: 'he', swe: 'sv', nor: 'no',
+  dan: 'da', fin: 'fi', ces: 'cs', cze: 'cs', hun: 'hu', ron: 'ro',
+  rum: 'ro', ukr: 'uk',
+}
+
 export function bookLanguage(language: string | null) {
   const code = normalizeBookLanguage(language)?.toLowerCase().split(/[-_]/)[0] || 'missing'
-  return ({ eng: 'en', spa: 'es', zho: 'zh', chi: 'zh' } as Record<string, string>)[code] ?? code
+  return iso6392To1[code] ?? code
 }
 export function filterBooks(books: Book[], query: string, language: string, sort = 'newest') {
   return books.filter((book) => (language === 'all' || bookLanguage(book.language) === language) &&
@@ -28,7 +38,15 @@ export function filterWorks(works: BookWork[], query: string, language: string, 
     .sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title) : ((Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0)) * (sort === 'oldest' ? -1 : 1) || a.title.localeCompare(b.title))
 }
 
-export function languageLabel(t: ReturnType<typeof useT>, code: string) {
-  if (code === 'missing') return t('books.languageMissing')
-  return code === 'zh' || code === 'en' || code === 'es' || code === 'other' ? t(`books.language.${code}`) : code
+export function languageLabel(t: ReturnType<typeof useT>, code: string, lang: string) {
+  const normalized = bookLanguage(code)
+  if (normalized === 'missing') return t('books.languageMissing')
+  if (normalized === 'zh' || normalized === 'en' || normalized === 'es' || normalized === 'other') {
+    return t(`books.language.${normalized}`)
+  }
+  try {
+    return new Intl.DisplayNames([lang], { type: 'language' }).of(normalized) ?? code
+  } catch {
+    return code
+  }
 }

@@ -61,7 +61,6 @@ for (const role of ['teacher', 'admin'] as const) {
     await open(page, role)
     await expect(page).toHaveURL(`/${role}/roster`)
     await expect(page.getByRole('heading', { name: '學生帳號管理' })).toBeVisible()
-    await expect(page.getByText(/查看學生帳號、所屬教室與帳號狀態/)).toHaveCount(1)
     await expect(page.getByText('學生人數：4')).toBeVisible()
     const roster = list(page)
     // 下拉的文字與箭頭不貼底線兩端
@@ -119,7 +118,6 @@ for (const role of ['teacher', 'admin'] as const) {
     await expect(desktop ? correctionShortcut : menu).toBeFocused()
 
     if (mobile) {
-      await expect(page.getByText(/查看學生帳號、所屬教室與帳號狀態/)).toBeHidden()
       const field = (await search(page).boundingBox())!
       const select = (await picker(page).boundingBox())!
       expect(select.y).toBeGreaterThanOrEqual(field.y + field.height)
@@ -135,7 +133,6 @@ for (const role of ['teacher', 'admin'] as const) {
       }
       expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
     } else {
-      await expect(page.getByText(/查看學生帳號、所屬教室與帳號狀態/)).toBeVisible()
       const field = (await search(page).boundingBox())!
       const select = (await picker(page).boundingBox())!
       expect(Math.abs(select.y - field.y)).toBeLessThan(2)

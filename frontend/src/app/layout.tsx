@@ -3,6 +3,7 @@ import { cn } from 'cn'
 import { useLocation } from 'react-router'
 import { toast } from 'sonner'
 import { useAuth } from '@/auth/auth-context'
+import { useSignOut } from '@/auth/use-sign-out'
 import type { NavItem } from '@/app/feature'
 import { useOnboarding } from '@/app/onboarding'
 import {
@@ -42,6 +43,7 @@ import { useFetch } from '@/lib/use-fetch'
 export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: ReactNode }) {
   const { lang, setLang, t } = useI18n()
   const auth = useAuth()
+  const signOut = useSignOut()
   const { pathname, hash, state } = useLocation()
 
   const role = resolveShellRole(pathname, me.roles)
@@ -226,7 +228,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             menuButtonRef={menuButtonRef}
             onSelectLanguage={(next) => void handleSelectLanguage(next)}
             languageDisabled={savingLang}
-            onLogout={() => void auth.logout()}
+            onLogout={() => void signOut()}
           />
 
           <div className="flex min-h-0 flex-1">

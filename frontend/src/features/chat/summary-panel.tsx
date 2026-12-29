@@ -252,10 +252,7 @@ export function SummaryPanel({
 
             <div data-vedute-ai-note="" className="flex items-start gap-2.5 border-t border-ink-faint pt-3.5">
               <Sparkles aria-hidden="true" className="mt-1 size-4 shrink-0 text-caeruleum" strokeWidth={1.5} />
-              <p className="type-note text-caeruleum">
-                <span>{t('chat.summary.note')}</span>{' '}
-                <span className="text-ink-soft">{t('chat.summary.stanceContextNote')}</span>
-              </p>
+              <p className="type-note text-caeruleum">{t('chat.summary.note')}</p>
             </div>
 
           </>

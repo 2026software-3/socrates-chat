@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/vedute/button'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { FallbackFields, ModelFields } from '@/features/keys/ai-settings-page'
 import { useT } from '@/i18n'
 import type { ModelRef, OffTopicModelItem, SystemAiOverview } from '@/lib/types'
@@ -44,7 +45,10 @@ export function OffTopicModelForm({
 
   return (
     <form onSubmit={onSubmit} className="space-y-3" aria-label={t('systemAi.offTopic.title')}>
-      <h2 className="type-h3 text-ink">{t('systemAi.offTopic.title')}</h2>
+      <div className="flex items-center gap-2">
+        <h2 className="type-h3 text-ink">{t('systemAi.offTopic.title')}</h2>
+        <InfoHint label={t('common.hint.about', { topic: t('systemAi.offTopic.title') })}>{t('systemAi.offTopic.help')}</InfoHint>
+      </div>
       {overview.off_topic_enabled ? null : <p className="type-body text-ink">{t('systemAi.offTopic.disabled')}</p>}
       <p className="type-body text-ink">
         {current
