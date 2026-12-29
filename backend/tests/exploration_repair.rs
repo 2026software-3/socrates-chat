@@ -494,7 +494,7 @@ async fn r392_topic_ending_reaches_the_model(pool: PgPool) {
     f.say("I prefer pulling. Should the war end?").await;
     let requests = f.ai.requests.lock().unwrap();
     let note = &requests[0].messages.last().unwrap().content;
-    assert!(note.contains("THIS TURN (R3.9.2)"));
+    assert!(note.contains("THIS TURN (R3.9.3)"));
     assert!(!note.contains("End your reply with exactly one question"));
 }
 
@@ -1180,7 +1180,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.2.2");
+    assert_eq!(debug["dialogue_policy"], "G6.2.3");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1316,11 +1316,11 @@ async fn the_opening_question_survives_the_managed_prompt(pool: PgPool) {
     f.say("It saves more people").await;
     let requests = f.ai.requests.lock().unwrap();
     for request in requests.iter() {
-        assert!(request.system.starts_with("R3.9.2 transcript-first"));
+        assert!(request.system.starts_with("R3.9.3 transcript-first"));
         assert!(request.system.contains("Would you pull the lever?"));
     }
     let last = |i: usize| requests[i].messages.last().unwrap().content.as_str();
-    assert!(last(0).contains("THIS TURN (R3.9.2)"));
+    assert!(last(0).contains("THIS TURN (R3.9.3)"));
     assert!(last(0).contains(opening::FIRST_ANSWER_REMINDER));
     for i in [0, 1] {
         assert!(last(i).contains(r#""opening_question":"Would you pull the lever?""#));
@@ -1841,7 +1841,9 @@ async fn closing_requests(f: &Fixture) -> Vec<(bool, bool)> {
         .iter()
         .map(|r| {
             let last = &r.messages.last().unwrap().content;
-            (last.contains("CLOSE NOW"), last.contains("Whatever story"))
+            let closing = last.contains("OPTIONAL NATURAL CLOSURE");
+            let inquiry = last.contains("For ordinary inquiry, any story question");
+            (closing, inquiry)
         })
         .collect()
 }

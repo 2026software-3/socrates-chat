@@ -1,5 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ArgumentNode, ArgumentTree } from '@/features/chat/argument-tree'
 import { ArgumentTreeExplorer } from '@/features/chat/argument-tree-explorer'
@@ -20,7 +21,7 @@ const shifted: ArgumentTree = {
   original_root: node('claim', '全面取消考試', 1, [node('premise', '考試壓力太大', 1)]),
   transitions: [{ from_root: 'a', to_root: 'b', source_round: 3, label: '改依課程性質決定', evidence: '原句：後來改變' }],
 }
-const show = (tree = shifted) => render(<I18nProvider initial="zh-TW"><ArgumentTreeExplorer tree={tree} labelLang="zh-TW" /></I18nProvider>)
+const show = (tree = shifted) => render(<I18nProvider initial="zh-TW"><MemoryRouter><ArgumentTreeExplorer tree={tree} labelLang="zh-TW" /></MemoryRouter></I18nProvider>)
 const card = (label: string) => screen.queryAllByRole('button').find((button) => button.querySelector('[data-label]')?.textContent === label)
 const lens = async (name: string) => userEvent.click(within(screen.getByRole('group', { name: '想看什麼' })).getByRole('button', { name }))
 

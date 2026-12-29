@@ -1138,6 +1138,8 @@ v2 以前建立的對話照原文字。雷達評分（`radar-scoring-v2`／`rada
 - 判斷依據（`scripts/strategy-ab/analyze.py`，唯讀、只輸出統計）：只納入同參數版本、上述兩個提示詞版本、A/B 開始後建立且記有分組的對話；依組別比較自然結束率（伺服器判定收尾而結束）、結束理由分布、到自然結束的回合數、每回合回覆延遲（p50／p90）、輸出 token、重試與最後失敗、探索資料被拒率，以及策略組的策略驗證錯誤與衝突。
 - 尚未決定（待需求方確認）：要累積多少場、以哪個指標為主、差距多大才值得在正式版開策略。結果出來之前，正式版維持不開語意策略。
 
+**2026-12-29 需求方決定：staging 關閉所有對話實驗，設定改成與正式環境相同。** 關閉語意策略 A/B（`EXPLORATION_STRATEGY_MODE=disabled`）、實驗模式與除錯端點（`EXPLORATION_MODE=legacy`、`EXPLORATION_STAGING_UNLOCK=false`），以及 G6.2.3 的帳本補記與 guidance 參數（`EXPLORATION_ASYNC_REPAIR=false`，參數改回 `…-1221`）。所有新對話仍走動態維度（`EXPLORATION_DYNAMIC_ALL=true`）。程式保留，既有對話維持建立時的分組與參數；之後要做實驗另開 PR 改 `deploy/staging.env`。上面 2026-12-09、2026-12-11 的 staging 實驗設定由本決定取代。
+
 **2026-12-12 需求方決定：系統主模型改用 `gpt-6-luna`。** 系統 AI 設定（管理後台「系統 AI」，存在資料庫，不是 `OPENAI_MODEL`）的主模型從 `gpt-5.4-mini` 改成 OpenAI `gpt-6-luna`，備援 `gpt-5.4-mini`。影響所有走系統 key 的呼叫：個人練習、「過渡中」教室的對話，以及總結、書單等系統用途，成本會比較高。教師自設模型的教室不受影響，仍照教室設定。staging 已在 2026-12-12 改好；正式環境要在設定 `EXPLORATION_DYNAMIC_ALL=true` 之前改。
 
 - 原因：動態維度的結構化串流要求 `next_question.text` 一字不差出現在可見的 `reply` 裡。`gpt-5.4-mini` 常把下一個問題只寫進 metadata，學生畫面上的回覆只有一句回應、沒有問題。staging 12-09～12-12 的動態維度回覆中，走系統 key 的個人練習（`gpt-5.4-mini`）906 回合有 62% 沒有問號，用教師 key 的教室（`gpt-6-luna`）649 回合只有 8%。不開策略時，這種回合整批探索資料被拒（`question_reply_mismatch`）；開策略時改記成策略驗證錯誤與衝突。2026-12-11 第一批 A/B 因此混進模型差異，不採用。

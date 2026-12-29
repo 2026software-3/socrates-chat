@@ -149,7 +149,7 @@ mod tests {
                 "only repeat a word of yours with a question mark",
                 "do not do it, offer it, ask about it or let them choose",
                 "ask your last unanswered question again",
-                "Except when ending or summarizing, always finish with one",
+                "Except for safety, ending, summarizing or a correction-only request, always finish with one",
             ] {
                 assert!(note.contains(rule), "{language}: misses {rule:?}");
             }
@@ -195,7 +195,7 @@ mod tests {
             assert!(note.contains("go deeper immediately"));
             assert!(note.contains("Tone alone never signals an exit"));
             assert!(note.contains("even alongside an answer"));
-            assert!(note.contains("They only ask for a summary"));
+            assert!(note.contains("They ask for a summary, including a message that also answers"));
             assert!(note.contains("Leave the repeated issue"));
         }
     }
