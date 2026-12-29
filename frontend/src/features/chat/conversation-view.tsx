@@ -15,6 +15,7 @@ import { useMediaQuery } from '@/hooks/use-media-query'
 import { createChatAdapter } from '@/features/chat/chat-adapter'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
 import { dropUnsent, syncSavedThread, toThreadMessages } from '@/features/chat/saved-thread'
+import { useChatDraft } from '@/lib/use-chat-draft'
 import { useMessageSource } from '@/features/chat/use-message-source'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
 import { createVoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
@@ -90,6 +91,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   )
   const initialMessages = useMemo(() => toThreadMessages(loaded), [loaded])
   const runtime = useLocalRuntime(adapter, { initialMessages })
+  useChatDraft(runtime, loaded.id, status === 'ended')
 
   const resumed = useRef(false)
   useEffect(() => {
