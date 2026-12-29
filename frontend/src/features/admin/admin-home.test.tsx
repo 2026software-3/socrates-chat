@@ -48,7 +48,7 @@ function mockStatus(build: (period: string) => SystemStatus | Response = () => s
   const periods: string[] = []
   server.use(
     http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [] })),
-    http.get('/api/dashboard/class', () => HttpResponse.json({ masked: false, students_total: 0, students_participating: 0, completed: 0, activities: [] })),
+    http.get('/api/dashboard/class', () => HttpResponse.json({ masked: true, students_total: 0, students_participating: 0, activities: [] })),
     http.get('/api/topics', () => HttpResponse.json([])),
     http.get('/api/admin/status', ({ request }) => {
       const period = new URL(request.url).searchParams.get('period') ?? ''
