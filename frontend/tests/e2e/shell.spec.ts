@@ -171,6 +171,10 @@ test.describe('Vedute work shell across roles and viewports', () => {
 
     await account.click()
     await expect(page.getByRole('button', { name: '登出' })).toBeVisible()
+    // 頂欄省略的名稱，在選單裡要讀得到全部
+    const fullName = page.getByRole('region', { name: '帳號選單' }).getByText(email, { exact: true })
+    expect(await fullName.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(fullName).not.toHaveCSS('text-overflow', 'ellipsis')
   })
 
   test('focus shell on conversation page shows its page name and a content round count without work navigation', async ({
