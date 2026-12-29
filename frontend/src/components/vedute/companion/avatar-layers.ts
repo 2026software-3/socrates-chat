@@ -28,6 +28,7 @@ const crops: Record<(typeof partIds)['hat'][number], Crop> = {
   straw_hat: tallHat,
   fortune_hat: tallHat,
   beret: { width: 134, middle: 47 },
+  santa_hat: { width: 120, middle: 44 },
 }
 
 export const avatarCrop = ({ hat }: Outfit): Crop => hat && isPart('hat', hat) ? crops[hat as keyof typeof crops] : face
