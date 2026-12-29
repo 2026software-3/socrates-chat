@@ -14,7 +14,9 @@ for arg in "$@"; do
     state=*) state=${arg#state=} ;;
     context=*) context=${arg#context=} ;;
     repos/*/statuses/*) sha=${arg##*/} ;;
+    repos/*/commits/abc123/pulls) exec cat "$WORK/pulls" ;;
     repos/*/pulls/*/reviews)
+      [[ "$arg" == repos/org/repo/pulls/7/reviews ]] || { echo "wrong PR: $arg" >&2; exit 1; }
       [[ ! -e "$WORK/reviews-broken" ]] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
       exec cat "$WORK/reviews" ;;
     repos/*/issues/*/labels) exec cat "$WORK/labels" ;;
@@ -73,4 +75,12 @@ expect "a refused team lookup is an error" error 1
 given "Ann APPROVED\n" "" ""
 touch "$work/reviews-broken"
 expect "an unreadable review list is an error and leaves no success behind" error 1
+given "Ann APPROVED\n" "" ""
+export PR=
+echo 7 >"$work/pulls"
+expect "a review event finds the open PR by its head commit" success 0
+: >"$work/pulls" >"$work/statuses"
+"$script" >"$work/out" 2>&1 || { echo "FAIL no open PR: exit $?"; cat "$work/out"; exit 1; }
+[[ ! -s "$work/statuses" ]] || { echo "FAIL no open PR: wrote a status"; exit 1; }
+echo "ok a commit without an open PR is skipped"
 echo "all passed"
