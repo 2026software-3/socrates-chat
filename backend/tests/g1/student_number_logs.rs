@@ -1,39 +1,9 @@
-//! 這個檔案只能有一個測試：tracing 的全域訂閱者整個程序只能設定一次。
-
-use crate::common;
-
-use std::{
-    io,
-    sync::{Arc, Mutex},
-};
+use crate::{common, logs};
 
 use axum::{Router, body::Body, http::Response, http::StatusCode};
 use common::*;
 use serde_json::json;
 use sqlx::PgPool;
-use tracing_subscriber::fmt::MakeWriter;
-
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for Sink {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Captured {
-    type Writer = Sink;
-    fn make_writer(&'a self) -> Sink {
-        Sink(self.0.clone())
-    }
-}
 
 const STUDENT_NUMBER: &str = "31415926C";
 const SEEDED_NUMBER: &str = "10000000A";
@@ -53,11 +23,11 @@ async fn login(app: &Router, account: &str, password: &str) -> Response<Body> {
 
 #[sqlx::test]
 async fn logs_never_contain_student_numbers(pool: PgPool) {
-    let logs = Captured::default();
-    socrates_chat_backend::observability::logging::json_subscriber()
-        .with_writer(logs.clone())
-        .with_max_level(tracing::Level::TRACE)
-        .init();
+    let (logs, _guard) = logs::capture(|writer| {
+        socrates_chat_backend::observability::logging::json_subscriber()
+            .with_writer(writer)
+            .with_max_level(tracing::Level::TRACE)
+    });
 
     let app = test_app(pool);
     let a = seed_actors(&app).await;
@@ -122,7 +92,7 @@ async fn logs_never_contain_student_numbers(pool: PgPool) {
         assert_eq!(res.status(), expected);
     }
 
-    let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let output = logs.text();
     assert!(
         output.contains("request completed") && output.contains("/api/auth/login"),
         "擷取到請求日誌，下面的斷言才有意義"

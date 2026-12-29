@@ -1,7 +1,9 @@
+import { searchService } from './search-services'
 import { useMemo, useState } from 'react'
 import { nativeSelectClass } from '@/components/native-select-class'
 import { ErrorBlock, LoadingBlock } from '@/components/page'
 import { Label } from '@/components/ui/label'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { useI18n, type MessageKey } from '@/i18n'
 import type { AiProvider, UsageNumbers, UsageRange, UsageReport } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
@@ -19,7 +21,10 @@ export function UsagePanel({ path, providers, idPrefix }: { path: string; provid
   return (
     <div className="space-y-3 rounded-md border p-3">
       <div className="flex flex-wrap items-end justify-between gap-2">
-        <h3 className="text-sm font-medium">{t('usage.title')}</h3>
+        <div className="flex items-center gap-2">
+          <h3 className="text-sm font-medium">{t('usage.title')}</h3>
+          <InfoHint label={t('common.hint.about', { topic: t('usage.title') })}>{t('usage.note')}</InfoHint>
+        </div>
         <div className="w-44 space-y-1">
           <Label htmlFor={selectId} className="text-xs">
             {t('usage.range')}
@@ -61,7 +66,9 @@ export function UsagePanel({ path, providers, idPrefix }: { path: string; provid
                 {data.items.map((item) => (
                   <UsageRow
                     key={`${item.provider}/${item.model}`}
-                    label={`${names.get(item.provider) ?? item.provider} / ${item.model}`}
+                    label={searchService(item.provider)
+                      ? `${searchService(item.provider)?.name} / ${t(item.model === 'test' ? 'keys.search.check' : item.model === 'detail' ? 'keys.search.detail' : 'keys.search.search')}`
+                      : `${names.get(item.provider) ?? item.provider} / ${item.model}`}
                     numbers={item}
                     num={num}
                   />
@@ -72,7 +79,6 @@ export function UsagePanel({ path, providers, idPrefix }: { path: string; provid
           </div>
         )
       ) : null}
-      <p className="text-muted-foreground text-xs">{t('usage.note')}</p>
     </div>
   )
 }

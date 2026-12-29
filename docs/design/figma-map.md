@@ -23,15 +23,15 @@ Figma 頁面：[8:2](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrate
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| 入口廣場與站點（廣場、講壇、檔案館） | `/login` | `auth` | `auth/password-login.test.tsx` | #690 | 已重畫 |
-| 登入（元老院之門）與登入錯誤 | `/login` | `auth` | `auth/password-login.test.tsx` | #690 | 已重畫 |
+| 入口廣場與站點（廣場、講壇、檔案館） | `/login` | `auth` | `auth/entry.test.tsx`<br>`auth/password-login.test.tsx` | #837 | 已重畫 |
+| 登入（元老院之門）與登入錯誤 | `/login` | `auth` | `auth/password-login.test.tsx` | #837 | 已重畫 |
 | 尚未開通 | 任何已登入路由（`Shell` 對名單外帳號顯示 `PendingPage`） | `auth/pending-page.tsx` | — | #690 | 已重畫 |
 
 ### 各畫面的 frame
 
 #### 入口廣場與站點（廣場、講壇、檔案館）
 
-3D 場景與轉場數值以 `prototypes/b-roman-forum/vedute.html` 為準，Figma 只作構圖參考。
+入口已改成雅典的阿哥拉（#837），圖稿是改版前的羅馬廣場；以 `DESIGN.md`「入口：雅典的阿哥拉」與程式為準。
 
 | 狀態 | 1440 | 768 | 375 | 狀態 |
 | --- | --- | --- | --- | --- |
@@ -40,6 +40,8 @@ Figma 頁面：[8:2](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrate
 | 3 檔案館 | [2015:271](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2015-271) | [2249:631](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2249-631) | [2251:736](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2251-736) | 已重畫 |
 
 #### 登入（元老院之門）與登入錯誤
+
+圖稿是改版前的版面，同上。
 
 | 狀態 | 1440 | 768 | 375 | 狀態 |
 | --- | --- | --- | --- | --- |
@@ -58,7 +60,7 @@ Figma 頁面：[21:240](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| 對話頁（文字） | `/conversations/:id` | `chat` | `chat/conversation-page.test.tsx`<br>`chat/chat-adapter.test.ts`<br>`chat/sse.test.ts`<br>`chat/argument-tree-panel.test.tsx` | #683 | 已重畫 |
+| 對話頁（文字） | `/conversations/:id` | `chat` | `chat/conversation-page.test.tsx`<br>`chat/chat-adapter.test.ts`<br>`chat/sse.test.ts` | #683 | 已重畫 |
 | 對話內語音 | `/conversations/:id` | `chat/voice` | `chat/voice/voice.test.tsx`<br>`chat/voice/sentence-splitter.test.ts` | #683（待確認） | 已重畫 |
 | 完成討論與結束確認 | `/conversations/:id` | `chat` | `chat/conversation-page.test.tsx` | #683（待確認） | 已重畫 |
 | 結束摘要與推薦書單 | `/conversations/:id` | `chat/summary-panel.tsx` | `chat/conversation-page.test.tsx` | #684 | 已重畫 |
@@ -145,7 +147,7 @@ Figma 頁面：[21:240](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 
 ## [03] 學生
 
-Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=21-241)。所有畫面都在區塊「正式稿｜跨區連線前版本」（2599:13542）裡。
+Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=21-241)。畫面在區塊「正式稿｜跨區連線前版本」（2599:13542）裡；首次使用指引在自己的區塊（3765:20115）。
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
@@ -154,11 +156,15 @@ Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | S03 個人練習 | `/practice` | `student/practice-page.tsx` | `student/practice-page.test.tsx` | #681 | 已重畫 |
 | S04 我的對話 | `/conversations` | `chat/conversation-list-page.tsx` | `chat/conversation-list-page.test.tsx` | #681 | 已重畫 |
 | S05 點數與任務 | `/tasks` | `tasks` | `tasks/tasks.test.tsx` | #682 | 已重畫 |
-| S06 成就圖鑑 | 尚無路由 | — | — | #94 | 已重畫 |
-| S07 點數紀錄 | 尚無路由 | — | — | #999 | 已重畫 |
-| S08 我的蘇格拉底 | `/companion` | — | — | #92（待確認） | 已重畫 |
-| S09 換裝 | `/companion/dress` | — | — | #92（待確認） | 已重畫 |
-| S10 商店 | `/parts` | `purchase` | `purchase/purchase.test.tsx` | —（待確認） | 已重畫 |
+| S06 成就圖鑑 | `/tasks` | `tasks/achievements.tsx` | `tasks/achievements.test.tsx` | #94 | 已重畫 |
+| S07 點數紀錄 | `/tasks` | `tasks/points-history.tsx` | `tasks/points-history.test.tsx` | #999 | 已重畫 |
+| S08 我的蘇格拉底 | `/companion` | `student/companion-page.tsx` | `student/companion-page.test.tsx` | #92 | 已重畫 |
+| S09 換裝 | `/companion/dress` | `student/companion-page.tsx` | `student/companion-page.test.tsx` | #92 | 已重畫 |
+| S10 商店 | `/parts` | `purchase` | `purchase/purchase.test.tsx` | #1004 | 已重畫 |
+| G01 首次使用指引 · 選教室 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
+| G02 首次使用指引 · 選題 | `/classrooms/:classroomId/activities`（疊在既有頁面上） | `student/classroom-activities.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
+| G03 首次使用指引 · 說第一個想法 | `/conversations/:id`（疊在既有頁面上） | `chat/conversation-view.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
+| G04 首次使用指引 · 略過後 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
 
 覆蓋層（殼層 #672，不逐一列出）：Overlays · 帳號選單 [2840:28637](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2840-28637)
 
@@ -252,6 +258,40 @@ Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | S10 · 商品詳情・低點數測試 | [2599:17442](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-17442) | [2599:20714](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-20714) | [2599:23409](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-23409) | 已重畫 |
 | S10 · 點數不足 | [2599:17655](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-17655) | [2599:20595](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-20595) | [2599:23286](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-23286) | 已重畫 |
 
+#### G01 首次使用指引 · 選教室
+
+規則見 `docs/specs/decisions.md`「首次使用指引」，動畫與行為看 `prototypes/f-onboarding/`；底下的頁面以各自的正式稿為準。
+
+| 狀態 | 1440 | 768 | 375 | 狀態 |
+| --- | --- | --- | --- | --- |
+| G01 首次使用指引 · 選教室 | [3765:20205](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-20205) | [3765:21157](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21157) | [3765:21757](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21757) | 已重畫 |
+| G01 首次使用指引 · 沒有可選的教室 | [3765:20453](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-20453) | [3765:21313](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21313) | [3765:21929](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21929) | 已重畫 |
+
+#### G02 首次使用指引 · 選題
+
+規則見 `docs/specs/decisions.md`「首次使用指引」，動畫與行為看 `prototypes/f-onboarding/`；底下的頁面以各自的正式稿為準。
+
+| 狀態 | 1440 | 768 | 375 | 狀態 |
+| --- | --- | --- | --- | --- |
+| G02 首次使用指引 · 選題 | [3765:20632](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-20632) | [3765:21408](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21408) | [3765:22040](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-22040) | 已重畫 |
+| G02 首次使用指引 · 教室裡沒有開放的題目 | [3765:20893](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-20893) | [3765:21580](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21580) | [3765:22228](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-22228) | 已重畫 |
+
+#### G03 首次使用指引 · 說第一個想法
+
+規則見 `docs/specs/decisions.md`「首次使用指引」，動畫與行為看 `prototypes/f-onboarding/`；底下的頁面以各自的正式稿為準。
+
+| 狀態 | 1440 | 768 | 375 | 狀態 |
+| --- | --- | --- | --- | --- |
+| G03 首次使用指引 · 說第一個想法 | [3765:26587](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-26587) | [3765:26709](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-26709) | [3765:26815](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-26815) | 已重畫 |
+
+#### G04 首次使用指引 · 略過後
+
+規則見 `docs/specs/decisions.md`「首次使用指引」，動畫與行為看 `prototypes/f-onboarding/`；底下的頁面以各自的正式稿為準。
+
+| 狀態 | 1440 | 768 | 375 | 狀態 |
+| --- | --- | --- | --- | --- |
+| G04 首次使用指引 · 略過後 | [3765:22501](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-22501) | [3765:22599](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-22599) | [3765:22700](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-22700) | 已重畫 |
+
 ## [04] 成果
 
 Figma 頁面：[466:702](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=466-702)
@@ -268,8 +308,8 @@ Figma 頁面：[466:702](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/soc
 | R08 他人查看的檔案 | 尚無路由 | — | — | —（待確認） | 已重畫 |
 | R09 單場對話雷達圖 | `/conversations/:id` | `chat/radar-panel.tsx` | `chat/radar-panel.test.tsx`<br>`chat/radar-chart.test.tsx` | —（待確認） | 已重畫 |
 | R10 單場雷達圖 · 維度說明 | `/conversations/:id` | `chat/radar-panel.tsx` | `chat/radar-panel.test.tsx` | —（待確認） | 已重畫 |
-| R11 邏輯樹總覽 | `/conversations/:id` | `chat/argument-tree-panel.tsx` | `chat/argument-tree-panel.test.tsx` | —（待確認） | 已重畫，部分狀態尚未重畫 |
-| R12 邏輯樹詳情 | `/conversations/:id` | `chat/argument-tree-panel.tsx` | `chat/argument-tree-panel.test.tsx` | —（待確認） | 已重畫 |
+| R11 邏輯樹總覽 | `/conversations/:id/argument-tree` | `chat/argument-tree-list.tsx` | `chat/argument-tree-list.test.tsx`<br>`chat/argument-tree-page.test.tsx` | —（待確認） | 已重畫，部分狀態尚未重畫 |
+| R12 邏輯樹詳情 | `/conversations/:id/argument-tree` | `chat/argument-tree-list.tsx` | `chat/argument-tree-list.test.tsx` | —（待確認） | 已重畫 |
 | R13–R16 AI 學習總結（含產生中、等待、失敗） | `/conversations/:id`（結束後的總結區塊） | `chat/summary-panel.tsx` | `chat/conversation-page.test.tsx` | #686 | 已重畫，部分狀態尚未重畫 |
 
 覆蓋層（殼層 #672，不逐一列出）：Overlays · 帳號選單 [2840:28772](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2840-28772)、Overlays · 平面圖面板 [2892:10721](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2892-10721)
@@ -669,9 +709,6 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 - [02] 對話 完成討論與結束確認：結束流程的彈窗沒有寫在 #683 或 #684，暫歸 #683（同一頁）。
 - [02] 對話 結束後唯讀對話（學生）：#683、#684 都沒有點名「結束後・唯讀對話」，暫歸 #683。
 - [02] 對話 授課教師唯讀對話：#687 寫「教師唯讀檢視」、#689 寫「對話原文」（[05] E23），兩張都可能負責，需決定一張。
-- [03] 學生 S08 我的蘇格拉底：畫面已完成，入口關閉中；#92 完成後由 frontend/src/lib/open-screens.ts 開啟。
-- [03] 學生 S09 換裝：畫面已完成，入口關閉中；#92 完成後由 frontend/src/lib/open-screens.ts 開啟。
-- [03] 學生 S10 商店：商店（現在的「兌換部件」`/parts`）沒有列在 #681、#682，沒有負責 Issue。
 - [04] 成果 R01 教室活動列表：與 [03] S02 教室活動重疊；#685 沒有點名 R01，暫歸 #681，需確認以哪一份為準。
 - [04] 成果 R03 使用指引：使用指引沒有負責 Issue，也還沒有路由。
 - [04] 成果 R08 他人查看的檔案：他人查看的檔案（F-20 分享）沒有負責 Issue，也還沒有路由。
@@ -693,6 +730,7 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | 路由 | 檔案 | 用途 |
 | --- | --- | --- |
 | `/practice/:topicId` | `student/topic-detail-page.tsx` | 個人練習題目詳情，沿用題目詳情元件，沒有專屬畫稿 |
+| `/privacy` | `privacy/privacy-page.tsx` | 紀錄與隱私說明頁（S-02.7、#1014，未登入也能看，尚無 Figma 畫面） |
 | `/complaint` | `complaints/complaint-page.tsx` | 客訴（S-17） |
 | `/admin/admins` | `admin/admins-page.tsx` | 管理者管理（S-08.2） |
 | `/admin/complaints` | `complaints/admin-complaints-page.tsx` | 管理者客訴列表 |
@@ -714,4 +752,5 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | `/dashboard` | `dashboard/index.tsx` | 舊網址，導向 `/account` |
 | （任何路由） | `announcements/maintenance-page.tsx` | 維護模式 |
 | （任何路由） | `auth/disabled-page.tsx` | 帳號停用 |
+| （任何路由） | `auth/switched-page.tsx` | 另一個分頁改用其他帳號登入（尚無 Figma 畫面，待設計確認） |
 | （任何路由） | `auth/change-password-page.tsx` | 臨時密碼須先改密碼 |

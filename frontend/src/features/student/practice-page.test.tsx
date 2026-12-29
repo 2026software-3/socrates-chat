@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { expect, it } from 'vitest'
@@ -7,7 +7,7 @@ import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const topic = {
-  id: 'practice-topic', title: '合成題目：自由意志', description: '合成關鍵詞', is_active: true,
+  id: 'practice-topic', title: '合成題目：自由意志', description: '合成關鍵詞', book_count: 0, practice_count: 0, is_active: true,
   title_pending: true, pending_questions: [], guiding_questions: ['選擇的條件是什麼？'],
 }
 
@@ -16,6 +16,25 @@ function setup(route: string) {
   server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [topic] })))
   renderApp(null, { route })
 }
+
+it.each([
+  ['zh-TW', { book_count: 2, practice_count: 1 }, '題目書單 2 本', '練習過 1 場'],
+  ['en', { book_count: 2, practice_count: 1 }, '2 recommended books', 'Practiced 1 time'],
+  ['es', { book_count: 1, practice_count: 3 }, '1 libro recomendado', 'Practicado 3 veces'],
+  ['zh-TW', { book_count: 1, practice_count: 0 }, '題目書單 1 本', null],
+  ['zh-TW', { book_count: 0, practice_count: 2 }, null, '練習過 2 場'],
+  ['zh-TW', { book_count: 0, practice_count: 0 }, null, null],
+] as const)('renders practice topic counts in %s with %j', async (lang, counts, books, practice) => {
+  mockMe(makeMe({ student: true }, { language: lang }))
+  server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [{ ...topic, ...counts }] })))
+  renderApp(null, { route: '/practice', lang })
+
+  const row = within(await screen.findByRole('list', { name: /個人練習|Personal practice|Práctica personal/ })).getByRole('listitem')
+  if (books) expect(within(row).getByText(books)).toBeInTheDocument()
+  else expect(within(row).queryByText(/題目書單/)).not.toBeInTheDocument()
+  if (practice) expect(within(row).getByText(practice)).toBeInTheDocument()
+  else expect(within(row).queryByText(/練習過/)).not.toBeInTheDocument()
+})
 
 it.each(['/practice', '/#practice'])('opens practice from %s and returns from the topic with the search intact', async (route) => {
   setup(route)

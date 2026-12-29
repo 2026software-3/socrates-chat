@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState, achievements,
+    audit::{self, AuditAction, AuditEntry},
     auth::{RequireAdmin, RequireStudent},
     error::ApiError,
     points::{self, Entry, Source},
@@ -25,10 +26,23 @@ pub fn routes() -> Router<AppState> {
         .route("/api/admin/tasks/{id}", patch(update))
 }
 
+/// What a task counts within its period (S-07.4 3.2).
+#[derive(Clone, Copy, Debug, sqlx::Type, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub(crate) enum TaskCondition {
+    Conversations,
+    Practices,
+    ActiveDays,
+    Topics,
+    DailyTaskClaims,
+}
+
 #[derive(Clone, Debug, FromRow, Serialize, utoipa::ToSchema)]
 pub(crate) struct Task {
     id: String,
     period: String,
+    condition: TaskCondition,
     goal: i32,
     reward: i32,
 }
@@ -37,6 +51,7 @@ pub(crate) struct Task {
 pub(crate) struct TaskView {
     id: String,
     period: String,
+    condition: TaskCondition,
     goal: i32,
     reward: i32,
     period_start: NaiveDate,
@@ -49,6 +64,7 @@ impl TaskView {
         Self {
             id: task.id,
             period: task.period,
+            condition: task.condition,
             goal: task.goal,
             reward: task.reward,
             period_start,
@@ -67,9 +83,17 @@ pub(crate) struct Claim {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TaskUpdate {
+    /// 1–100；每週對話天數最多 7
+    #[schema(minimum = 1, maximum = 100)]
     goal: i32,
+    #[schema(minimum = 1, maximum = 10000)]
     reward: i32,
 }
+
+const MAX_GOAL: i32 = 100;
+/// 一週只有 7 天，天數目標再高就永遠完成不了。
+const MAX_ACTIVE_DAYS_GOAL: i32 = 7;
+const MAX_REWARD: i32 = 10_000;
 
 async fn period_start(conn: &mut PgConnection, period: &str) -> Result<NaiveDate, sqlx::Error> {
     sqlx::query_scalar("SELECT CASE WHEN $1 = 'weekly' THEN date_trunc('week', clock_timestamp() AT TIME ZONE 'Asia/Taipei')::date ELSE (clock_timestamp() AT TIME ZONE 'Asia/Taipei')::date END")
@@ -82,8 +106,47 @@ async fn progress(
     task: &Task,
     start: NaiveDate,
 ) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM achievement_completion_events WHERE user_id = $1 AND completed_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Taipei') AND completed_at < (($2::date + CASE WHEN $3 = 'weekly' THEN 7 ELSE 1 END)::timestamp AT TIME ZONE 'Asia/Taipei')")
-        .bind(user_id).bind(start).bind(&task.period).fetch_one(conn).await
+    let counted = match task.condition {
+        TaskCondition::Conversations => "count(*)",
+        TaskCondition::Practices => "count(*) FILTER (WHERE is_practice)",
+        TaskCondition::ActiveDays => {
+            "count(DISTINCT (completed_at AT TIME ZONE 'Asia/Taipei')::date)"
+        }
+        TaskCondition::Topics => "count(DISTINCT topic_id)",
+        TaskCondition::DailyTaskClaims => return daily_task_claims(conn, user_id, start).await,
+    };
+    // `counted` is one of the fixed expressions above, never request data.
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {counted} FROM achievement_completion_events
+         WHERE user_id = $1
+           AND completed_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Taipei')
+           AND completed_at < (($2::date + CASE WHEN $3 = 'weekly' THEN 7 ELSE 1 END)::timestamp AT TIME ZONE 'Asia/Taipei')"
+    )))
+    .bind(user_id)
+    .bind(start)
+    .bind(&task.period)
+    .fetch_one(conn)
+    .await
+}
+
+/// Daily tasks claimed for a day of the week that starts on `week_start`. The day comes from the
+/// ledger `source_id` (see [`source_id`]), not from when the reward was paid.
+async fn daily_task_claims(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    week_start: NaiveDate,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM point_ledger l
+         JOIN tasks t ON t.period = 'daily'
+         CROSS JOIN generate_series(0, 6) AS day
+         WHERE l.user_id = $1 AND l.source_type = 'task'
+           AND l.source_id = t.id || ':' || ($2::date + day)",
+    )
+    .bind(user_id)
+    .bind(week_start)
+    .fetch_one(conn)
+    .await
 }
 
 fn source_id(id: &str, start: NaiveDate) -> String {
@@ -112,7 +175,7 @@ pub(crate) async fn list(
 ) -> Result<Json<Vec<TaskView>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let tasks: Vec<Task> =
-        sqlx::query_as("SELECT id, period, goal, reward FROM tasks ORDER BY period")
+        sqlx::query_as("SELECT id, period, condition, goal, reward FROM tasks ORDER BY sort_order")
             .fetch_all(&mut *conn)
             .await?;
     let mut views = Vec::with_capacity(tasks.len());
@@ -138,12 +201,13 @@ pub(crate) async fn claim(
         .bind(cu.user.id)
         .execute(&mut *tx)
         .await?;
-    let task: Task =
-        sqlx::query_as("SELECT id, period, goal, reward FROM tasks WHERE id=$1 FOR SHARE")
-            .bind(&id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(ApiError::not_found)?;
+    let task: Task = sqlx::query_as(
+        "SELECT id, period, condition, goal, reward FROM tasks WHERE id=$1 FOR SHARE",
+    )
+    .bind(&id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
     let start = period_start(&mut tx, &task.period).await?;
     if body.period_start != start {
         return Err(ApiError::conflict("conflict", "任務週期已結束"));
@@ -158,7 +222,7 @@ pub(crate) async fn claim(
     if !points::record(&mut tx, &entry).await? {
         return Err(ApiError::conflict("conflict", "任務獎勵已領取"));
     }
-    achievements::record_first_task_reward_in_tx(&mut tx, cu.user.id).await?;
+    achievements::record_task_reward_in_tx(&mut tx, cu.user.id).await?;
     tx.commit().await?;
     Ok(Json(TaskView::new(task, start, progress, true)))
 }
@@ -169,7 +233,7 @@ pub(crate) async fn admin_list(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Task>>, ApiError> {
     Ok(Json(
-        sqlx::query_as("SELECT id, period, goal, reward FROM tasks ORDER BY period")
+        sqlx::query_as("SELECT id, period, condition, goal, reward FROM tasks ORDER BY sort_order")
             .fetch_all(&state.pool)
             .await?,
     ))
@@ -182,29 +246,45 @@ pub(crate) async fn update(
     Path(id): Path<String>,
     Json(body): Json<TaskUpdate>,
 ) -> Result<Json<Task>, ApiError> {
-    if body.goal <= 0 || body.reward <= 0 {
+    let mut tx = state.pool.begin().await?;
+    let old: Task = sqlx::query_as(
+        "SELECT id, period, condition, goal, reward FROM tasks WHERE id=$1 FOR UPDATE",
+    )
+    .bind(&id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    let max_goal = if matches!(old.condition, TaskCondition::ActiveDays) {
+        MAX_ACTIVE_DAYS_GOAL
+    } else {
+        MAX_GOAL
+    };
+    // 沒改動的欄位不檢查：上限訂定之前的設定仍能只改另一欄（S-22）
+    if body.goal != old.goal && !(1..=max_goal).contains(&body.goal) {
         return Err(ApiError::bad_request(
-            "invalid_request",
-            "任務目標及獎勵必須大於零",
+            "invalid_task_goal",
+            "任務目標必須介於 1 到 100，對話天數最多 7",
         ));
     }
-    let mut tx = state.pool.begin().await?;
-    let old: Task =
-        sqlx::query_as("SELECT id, period, goal, reward FROM tasks WHERE id=$1 FOR UPDATE")
-            .bind(&id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(ApiError::not_found)?;
+    if body.reward != old.reward && !(1..=MAX_REWARD).contains(&body.reward) {
+        return Err(ApiError::bad_request(
+            "invalid_task_reward",
+            "任務獎勵必須介於 1 到 10,000",
+        ));
+    }
     let new: Task = sqlx::query_as(
-        "UPDATE tasks SET goal=$2, reward=$3 WHERE id=$1 RETURNING id, period, goal, reward",
+        "UPDATE tasks SET goal=$2, reward=$3 WHERE id=$1 RETURNING id, period, condition, goal, reward",
     )
     .bind(&id)
     .bind(body.goal)
     .bind(body.reward)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO audit_logs (actor_id, action, target_email, old_value, new_value) VALUES ($1, 'task_updated', $2, $3, $4)")
-        .bind(cu.user.id).bind(&id).bind(sqlx::types::Json(&old)).bind(sqlx::types::Json(&new)).execute(&mut *tx).await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(cu.user.id, AuditAction::TaskUpdated, &id).values(Some(&old), &new),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(new))
 }

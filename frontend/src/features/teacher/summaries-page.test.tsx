@@ -1,10 +1,10 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LangSwitcher } from '@/components/lang-switcher'
 import { SummariesPage } from '@/features/teacher/summaries-page'
-import { renderTeacherPage } from '@/features/teacher/test-helpers'
+import { mockClassrooms, renderTeacherPage, ROOM_A } from '@/features/teacher/test-helpers'
 import type { Page, TeacherSummary } from '@/lib/types'
 import { apiError, makeMe } from '@/test/render'
 import { server } from '@/test/server'
@@ -46,6 +46,13 @@ const rows = [
   }),
 ]
 
+beforeEach(() => {
+  mockClassrooms()
+  server.use(http.get('/api/topics', () => HttpResponse.json([
+    { id: 't1', title: '電車難題', description: '', is_active: true, title_pending: false, pending_questions: [] },
+  ])))
+})
+
 afterEach(() => {
   server.events.removeAllListeners()
   delete (globalThis as Record<string, unknown>).Translator
@@ -61,6 +68,80 @@ function setup(data: TeacherSummary[] = rows) {
   server.use(http.get('/api/summaries', () => HttpResponse.json(page(data))))
   return renderTeacherPage(<SummariesPage />)
 }
+
+describe('summary filters', () => {
+  async function select(name: string, option: string) {
+    const trigger = await screen.findByRole('combobox', { name })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    trigger.focus()
+    await userEvent.keyboard('{Enter}')
+    await userEvent.click(await screen.findByRole('option', { name: option }))
+  }
+
+  it('combines classroom, topic title and submitted search, resetting the cursor on every change', async () => {
+    const queries: URLSearchParams[] = []
+    server.use(http.get('/api/summaries', ({ request }) => {
+      const params = new URL(request.url).searchParams
+      queries.push(params)
+      return HttpResponse.json(params.has('cursor') ? page([rows[1]!]) : page([rows[0]!], 'next'))
+    }))
+    renderTeacherPage(<SummariesPage />)
+    const next = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: '下一頁' }))
+      await screen.findByText('anon@example.com')
+    }
+    await next()
+    await select('教室', '2026 春季班')
+    await next()
+    await select('題目', '電車難題')
+    await next()
+    await userEvent.type(screen.getByLabelText('搜尋學生或題目'), '  小明  {enter}')
+    await screen.findByText('王小明')
+    expect(queries.at(-1)?.get('classroom_id')).toBe(ROOM_A)
+    expect(queries.at(-1)?.get('topic')).toBe('電車難題')
+    expect(queries.at(-1)?.get('q')).toBe('小明')
+    expect(queries.map(p => p.get('cursor'))).toEqual([null, 'next', null, 'next', null, 'next', null])
+    expect(queries.some(p => p.has('student'))).toBe(false)
+    await next()
+    await userEvent.click(screen.getByRole('button', { name: '清除條件' }))
+    await screen.findByText('王小明')
+    expect([...queries.at(-1)!.keys()]).toEqual(['language'])
+    expect(screen.getByLabelText('搜尋學生或題目')).toHaveValue('')
+  })
+
+  it('lists topics in the interface language but filters by the original title', async () => {
+    const topics: (string | null)[] = []
+    server.use(
+      http.get('/api/topics', () => HttpResponse.json([
+        { id: 't1', title: '電車難題', description: '', is_active: true, title_pending: false, pending_questions: [], translations: { en: { title: 'The trolley problem' } } },
+        { id: 't2', title: '自由意志', description: '', is_active: true, title_pending: false, pending_questions: [] },
+      ])),
+      http.get('/api/summaries', ({ request }) => {
+        topics.push(new URL(request.url).searchParams.get('topic'))
+        return HttpResponse.json(page(rows))
+      }),
+    )
+    renderTeacherPage(<SummariesPage />, 'en')
+    await select('Topic', 'The trolley problem')
+    await waitFor(() => expect(topics.at(-1)).toBe('電車難題'))
+    expect(screen.getByRole('combobox', { name: 'Topic' })).toHaveTextContent('The trolley problem')
+    await select('Topic', '自由意志')
+    await waitFor(() => expect(topics.at(-1)).toBe('自由意志'))
+  })
+
+  it.each(['invalid_filter', 'empty'])('allows clearing %s without retrying the same filter', async state => {
+    server.use(http.get('/api/summaries', ({ request }) => {
+      if (!new URL(request.url).searchParams.has('topic')) return HttpResponse.json(page(rows))
+      return state === 'empty' ? HttpResponse.json(page([])) : apiError(400, 'invalid_filter')
+    }))
+    renderTeacherPage(<SummariesPage />)
+    await select('題目', '電車難題')
+    await screen.findByText(state === 'empty' ? '沒有符合的總結。' : '篩選條件不正確。')
+    expect(screen.queryByRole('button', { name: '重試' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '清除條件' }))
+    expect(await screen.findByText('王小明')).toBeVisible()
+  })
+})
 
 describe('SummariesPage classification', () => {
   it('shows the claim, and the masked claim for admins as-is', async () => {
@@ -85,6 +166,64 @@ describe('SummariesPage classification', () => {
     setup([row({ claim: '該拉桿' })])
     const card = cardOf(await screen.findByText('該拉桿'))
     expect(within(card).queryByText(/倫理|學派|義務論|效益主義/)).not.toBeInTheDocument()
+  })
+})
+
+describe('on-device final claims', () => {
+  const claim = '合成主張不可傳送'
+  const translation = { language: 'en' as const, stance: 'Pull the lever', reasons: 'Save more people' }
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'userAgentData')
+  })
+
+  function browser(brand: string, translate: (text: string) => Promise<string>) {
+    Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: { brands: [{ brand }] } })
+    Object.assign(globalThis, { Translator: { availability: async () => 'available', create: async () => ({ translate }) } })
+  }
+
+  it('keeps saved translations visible while translating only the claim and restores the whole original', async () => {
+    let finish!: (text: string) => void
+    const pending = new Promise<string>(resolve => { finish = resolve })
+    const translate = vi.fn(() => pending)
+    browser('Google Chrome', translate)
+    server.use(http.get('/api/summaries', () => HttpResponse.json(page([row({ claim, translation })]))))
+    renderTeacherPage(<SummariesPage />, 'en')
+    const card = within(cardOf(await screen.findByText(translation.stance)))
+    expect(card.getByText(translation.reasons)).toBeInTheDocument()
+    await waitFor(() => expect(translate.mock.calls).toEqual([[claim]]))
+    finish('Synthetic final position')
+    expect(await card.findByText('Synthetic final position')).toBeInTheDocument()
+    expect(card.queryByText('Original')).not.toBeInTheDocument()
+    await userEvent.click(card.getByRole('button', { name: 'Show original' }))
+    expect(card.getByText(claim)).toBeInTheDocument()
+    expect(card.getByText('應該拉桿')).toBeInTheDocument()
+    expect(card.queryByText('Synthetic final position')).not.toBeInTheDocument()
+  })
+
+  it.each(['Google Chrome', 'Microsoft Edge'])('keeps the original claim labeled and out of every backend request in %s', async brand => {
+    const translate = vi.fn(async () => { throw new Error('unavailable') })
+    browser(brand, translate)
+    const requests: Request[] = []
+    server.events.on('request:start', ({ request }) => { requests.push(request.clone()) })
+    server.use(
+      http.get('/api/summaries', () => HttpResponse.json(page([row({ claim })]))),
+      http.post('/api/summaries/c1/translation', () => HttpResponse.json(translation)),
+    )
+    renderTeacherPage(<SummariesPage />, 'en')
+    const card = within(cardOf(await screen.findByText(claim)))
+    await userEvent.click(card.getByRole('button', { name: 'Translate to English' }))
+    expect(await card.findByText(translation.stance)).toBeInTheDocument()
+    expect(card.getByText(translation.reasons)).toBeInTheDocument()
+    expect(card.getByText('Original')).toBeInTheDocument()
+    expect(card.getByText(claim)).toBeInTheDocument()
+    expect(translate.mock.calls.flat()).toEqual(brand === 'Google Chrome' ? ['應該拉桿', '拯救較多人', claim] : ['應該拉桿', '拯救較多人'])
+    const posts = requests.filter(request => request.method === 'POST')
+    expect(posts.map(request => new URL(request.url).pathname)).toEqual(['/api/summaries/c1/translation'])
+    expect(posts[0]!.body).toBeNull()
+    for (const request of requests) {
+      expect(decodeURIComponent(request.url) + JSON.stringify(Object.fromEntries(request.headers.entries())) + await request.text()).not.toContain(claim)
+    }
   })
 })
 
@@ -258,6 +397,16 @@ describe('SummariesPage', () => {
     expect(within(card).queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('shows a Vedute summary card with the student number and accessible actions', async () => {
+    setup([{ ...row(), student_number: '41147001' }])
+    const card = cardOf(await screen.findByText('王小明'))
+    expect(within(card).getByText('41147001')).toBeVisible()
+    expect(card).toHaveClass('border-ink', 'bg-surface')
+    expect(within(card).getByRole('link', { name: '查看完整對話' })).toHaveClass('vedute-button')
+    expect(screen.getByLabelText('搜尋學生或題目')).toHaveClass('vedute-input')
+    expect(screen.getByRole('button', { name: '搜尋' })).toHaveClass('vedute-button')
+  })
+
   it('lists student, topic, localized date and the stance and reasons', async () => {
     setup()
     const card = cardOf(await screen.findByText('王小明'))
@@ -297,7 +446,7 @@ describe('SummariesPage', () => {
       http.get('/api/summaries', ({ request }) => {
         const q = new URL(request.url).searchParams.get('q')
         seen.push(q)
-        return HttpResponse.json(page(q ? [rows[1]] : [rows[0]]))
+        return HttpResponse.json(page(q ? [rows[1]!] : [rows[0]!]))
       }),
     )
     renderTeacherPage(<SummariesPage />)
@@ -332,8 +481,8 @@ describe('SummariesPage', () => {
       http.get('/api/summaries', ({ request }) => {
         const params = new URL(request.url).searchParams
         seen.push({ cursor: params.get('cursor'), q: params.get('q') })
-        if (params.get('q')) return HttpResponse.json(page([rows[1]]))
-        return HttpResponse.json(params.get('cursor') ? page([rows[1]]) : page([rows[0]], 'c2'))
+        if (params.get('q')) return HttpResponse.json(page([rows[1]!]))
+        return HttpResponse.json(params.get('cursor') ? page([rows[1]!]) : page([rows[0]!], 'c2'))
       }),
     )
     renderTeacherPage(<SummariesPage />)
@@ -355,6 +504,7 @@ describe('SummariesPage', () => {
   it('shows loading, then the empty state', async () => {
     setup([])
     expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(document.querySelector('[aria-busy="true"] .vedute-skeleton')).toBeInTheDocument()
     expect(await screen.findByText('還沒有學生完成對話。')).toBeInTheDocument()
   })
 
@@ -368,6 +518,7 @@ describe('SummariesPage', () => {
     )
     renderTeacherPage(<SummariesPage />)
     expect(await screen.findByText('你沒有權限執行這個操作。')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveClass('vedute-alert')
     await userEvent.click(screen.getByRole('button', { name: '重試' }))
     expect(await screen.findByText('王小明')).toBeInTheDocument()
   })
@@ -378,7 +529,7 @@ describe('SummariesPage', () => {
       http.get('/api/summaries', ({ request }) => {
         const cursor = new URL(request.url).searchParams.get('cursor')
         cursors.push(cursor)
-        return HttpResponse.json(cursor ? page([rows[1]]) : page([rows[0]], 'opaque+/='))
+        return HttpResponse.json(cursor ? page([rows[1]!]) : page([rows[0]!], 'opaque+/='))
       }),
     )
     renderTeacherPage(<SummariesPage />)
@@ -399,7 +550,7 @@ describe('SummariesPage', () => {
       http.get('/api/summaries', ({ request }) => {
         const cursor = new URL(request.url).searchParams.get('cursor')
         cursors.push(cursor)
-        return cursor ? apiError(400, 'invalid_cursor') : HttpResponse.json(page([rows[0]], 'stale'))
+        return cursor ? apiError(400, 'invalid_cursor') : HttpResponse.json(page([rows[0]!], 'stale'))
       }),
     )
     renderTeacherPage(<SummariesPage />)

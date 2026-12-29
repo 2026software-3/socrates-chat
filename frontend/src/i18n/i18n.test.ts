@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { dictionaries, errorText, translate } from '@/i18n'
+import '@/i18n/staff'
 import { LANGS, pickLang } from '@/i18n/define'
 import { ApiError } from '@/lib/api'
 
@@ -19,7 +20,7 @@ describe('i18n', () => {
     const placeholders = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join(',')
     for (const [key, zh] of Object.entries(dictionaries['zh-TW'])) {
       for (const lang of LANGS) {
-        const text = dictionaries[lang][key]
+        const text = dictionaries[lang][key]!
         expect(text.trim(), `${lang}:${key}`).not.toBe('')
         expect(placeholders(text), `${lang}:${key}`).toBe(placeholders(zh))
       }
@@ -50,16 +51,20 @@ describe('i18n', () => {
       .filter((file): file is string => typeof file === 'string' && file.endsWith('.rs'))
       .map((file) => readFileSync(resolve(backend, file), 'utf8'))
       .join('\n')
+      // In rustfmt output the impl ends at the next unindented closing brace.
+      .replace(/^impl ApiError \{[\s\S]*?^\}/gm, (block) => block.replaceAll('Self::', 'ApiError::'))
     const codes = new Set<string>(['invalid_name', 'invalid_description'])
     const patterns = [
       /ApiError::(?:bad_request|conflict|forbidden)\(\s*"([a-z][a-z0-9_]+)"/g,
-      /(?:ApiError|Self)::new\(\s*[^,]+,\s*"([a-z][a-z0-9_]+)"/g,
+      /ApiError::new\(\s*[^,]+,\s*"([a-z][a-z0-9_]+)"/g,
       /StatusCode::[A-Z_]+\s*=>\s*\("([a-z][a-z0-9_]+)"/g,
     ]
     for (const pattern of patterns) {
-      for (const match of files.matchAll(pattern)) codes.add(match[1])
+      for (const match of files.matchAll(pattern)) codes.add(match[1]!)
     }
 
+    // Keep checking codes constructed via Self::new inside impl ApiError.
+    expect(codes.has('unauthorized')).toBe(true)
     for (const code of codes) {
       for (const lang of LANGS) {
         expect(dictionaries[lang][`error.${code}`], `${lang}:error.${code}`).toBeTruthy()

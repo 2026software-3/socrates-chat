@@ -52,5 +52,12 @@
       "relation": "precision",
       "origin": "user"
     }
-  ]
+  ],
+  "views": [
+    {
+      "status": "current",
+      "root_id": "TEST-C0"
+    }
+  ],
+  "transitions": []
 }

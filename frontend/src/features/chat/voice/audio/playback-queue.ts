@@ -31,7 +31,8 @@ export function createPlaybackQueue<C>(play: PlayChunk<C>, { merge, hold }: Play
   function nextChunk(chunks: C[]): C {
     let chunk = chunks.shift() as C
     while (merge && chunks.length > 0) {
-      const merged = merge(chunk, chunks[0])
+      // The length check guarantees the next element in the queue.
+      const merged = merge(chunk, chunks[0]!)
       if (merged === undefined) break
       chunk = merged
       chunks.shift()

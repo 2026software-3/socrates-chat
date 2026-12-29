@@ -1,9 +1,9 @@
 import { http, HttpResponse } from 'msw'
 import type { SetupWorker } from 'msw/browser'
-import type { Activity, Classroom, Topic } from '@/lib/types'
+import type { Activity, Classroom, ListedActivity, Topic } from '@/lib/types'
 
 import {
-  ACTIVITY_CURSOR, ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM,
+  ACTIVITY_CURSOR, ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM, CLOSING_ACTIVITIES,
 } from './e2e-classroom-activities-data'
 
 const created = '2026-09-01T00:00:00Z'
@@ -16,18 +16,27 @@ const rooms: Classroom[] = [ACTIVITY_ROOM, ARCHIVED_ACTIVITY_ROOM].map((id, inde
   is_archived: Boolean(index), created_at: created, updated_at: created,
 }))
 const states = ['draft', 'published', 'closed', 'archived', 'long'] as const
+const PARTICIPATING = { draft: 0, published: 22, closed: 26, archived: 0, long: 0 } as const
 const WRITABLE_FIELDS = ['title', 'description', 'topic_ids', 'opens_at', 'closes_at'] as const
 type ActivityFields = Pick<Activity, typeof WRITABLE_FIELDS[number]>
 
 export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
-  const activities: Activity[] = states.map((state, index) => ({
+  const activities: ListedActivity[] = states.map((state, index) => ({
     id: `00000000-0000-4000-8000-00000000033${index}`, classroom_id: ACTIVITY_ROOM,
     title: ACTIVITY_TITLES[state], description: state === 'long' ? '合成說明'.repeat(35) : '',
     topic_ids: topics.slice(0, state === 'long' ? 5 : index + 1).map(({ id }) => id),
     status: state === 'archived' || state === 'long' ? 'draft' : state,
     is_archived: state === 'archived', opens_at: null, closes_at: null, created_at: created,
+    students_participating: PARTICIPATING[state], students_total: 28,
   }))
   activities.push({ ...activities[0]!, id: '00000000-0000-4000-8000-000000000339', classroom_id: ARCHIVED_ACTIVITY_ROOM })
+  if (scenario === 'closing') {
+    // 排在最後面，證明卡片不靠列表第一頁
+    activities.push(...CLOSING_ACTIVITIES.map(([title, hours], index) => ({
+      ...activities[1]!, id: `00000000-0000-4000-8000-00000000035${index}`, title,
+      closes_at: new Date(Date.now() + hours * 3_600_000).toISOString(),
+    })))
+  }
   let failedPublish = false
   const error = (status: number, code: string) => HttpResponse.json({ error: { code, request_id: 'e2e-activities' } }, { status })
   worker.use(
@@ -44,10 +53,20 @@ export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
           ? HttpResponse.json({ items: [], next_cursor: null })
           : error(500, 'internal')
       }
+      const before = query.get('closes_before')
+      if (before) {
+        const closing = activities.filter((activity) => activity.classroom_id === query.get('classroom_id') &&
+          activity.status === 'published' && !activity.is_archived && activity.closes_at !== null &&
+          (activity.opens_at === null || Date.parse(activity.opens_at) <= Date.now()) &&
+          Date.parse(activity.closes_at) > Date.now() && Date.parse(activity.closes_at) < Date.parse(before))
+          .sort((a, b) => Date.parse(a.closes_at!) - Date.parse(b.closes_at!))
+        return HttpResponse.json({ items: closing.slice(0, Number(query.get('limit') ?? 50)), next_cursor: null })
+      }
       const cursor = query.get('cursor')
       if (cursor && cursor !== ACTIVITY_CURSOR) return error(400, 'invalid_cursor')
       const matches = activities.filter((activity) => activity.classroom_id === query.get('classroom_id') &&
-        activity.is_archived === (query.get('archived') === 'true'))
+        activity.is_archived === (query.get('archived') === 'true') &&
+        (!query.has('status') || activity.status === query.get('status')))
       const page = matches.filter((activity) => cursor ? activity.title === ACTIVITY_TITLES.long : activity.title !== ACTIVITY_TITLES.long)
       return HttpResponse.json({
         items: query.has('limit') ? matches : page,
@@ -57,9 +76,10 @@ export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
     http.post('/api/activities', async ({ request }) => {
       const { classroom_id, ...fields } = await request.json() as Partial<ActivityFields> & Pick<Activity, 'classroom_id'>
       if (classroom_id !== ACTIVITY_ROOM) return error(400, 'invalid_classroom')
-      const activity: Activity = {
+      const activity: ListedActivity = {
         id: '00000000-0000-4000-8000-000000000340', classroom_id, status: 'draft', is_archived: false, created_at: created,
-        title: '', description: '', topic_ids: [], opens_at: null, closes_at: null, ...fields,
+        title: '', description: '', topic_ids: [], opens_at: null, closes_at: null,
+        students_participating: 0, students_total: 28, ...fields,
       }
       activities.unshift(activity)
       return HttpResponse.json(activity, { status: 201 })

@@ -198,3 +198,30 @@ async fn voice_calls_count_against_the_same_budget(pool: PgPool) {
     assert_eq!(json_body(res).await["error"]["code"], "ai_usage_exceeded");
     assert_eq!(usage(&app, Some(&a.student)).await.1["used"], 2);
 }
+
+#[tokio::test]
+async fn refund_with_overlapping_requests_keeps_the_other_requests_slot() {
+    use std::time::Instant;
+
+    use sqlx::postgres::PgPoolOptions;
+
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+        .unwrap();
+    let config = Config {
+        ai_usage_max: 2,
+        ai_usage_window: Duration::from_secs(60),
+        ..test_config()
+    };
+    let state = AppState::new(pool, config, Arc::new(FakeIdentity), FakeAi::with(vec![]));
+    let user = uuid::Uuid::new_v4();
+    let t0 = Instant::now();
+    assert!(state.try_acquire_ai_usage_at(user, t0));
+    assert!(state.try_acquire_ai_usage_at(user, t0 + Duration::from_secs(30)));
+    state.refund_ai_usage(user, t0);
+    assert!(state.try_acquire_ai_usage_at(user, t0 + Duration::from_secs(61)));
+    assert!(
+        !state.try_acquire_ai_usage_at(user, t0 + Duration::from_secs(62)),
+        "B (acquired at t0+30) still counts, so only one slot is free at t0+62"
+    );
+}

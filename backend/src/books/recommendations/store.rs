@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use sqlx::{Acquire, FromRow, PgConnection, PgPool, Postgres, Transaction, types::Json};
+use sqlx::{FromRow, PgConnection, PgPool, types::Json};
 use uuid::Uuid;
 
 use crate::books::store::{self, BookWork};
@@ -7,7 +7,8 @@ use crate::books::store::{self, BookWork};
 use super::{Recommendation, RecommendationStatus, selection};
 
 #[derive(FromRow)]
-pub(super) struct Source {
+#[doc(hidden)]
+pub struct Source {
     pub id: Uuid,
     pub user_id: Uuid,
     pub classroom_id: Option<Uuid>,
@@ -24,7 +25,8 @@ pub(super) struct Source {
 
 macro_rules! eligible_sql {
     () => { "
-    u.disabled_at IS NULL AND NOT u.is_admin
+    c.status = 'ended'
+    AND u.disabled_at IS NULL AND NOT u.is_admin
     AND NOT EXISTS (SELECT 1 FROM teachers t WHERE t.email = u.email)
     AND (c.classroom_id IS NULL OR (
         EXISTS (SELECT 1 FROM classrooms cl WHERE cl.id = c.classroom_id AND NOT cl.is_archived)
@@ -39,7 +41,8 @@ pub(super) async fn eligible(conn: &mut PgConnection, id: Uuid) -> Result<bool, 
     Ok(sqlx::query_scalar(concat!(
         "SELECT ",
         eligible_sql!(),
-        " FROM conversations c JOIN users u ON u.id = c.user_id WHERE c.id = $1"
+        " FROM conversations c JOIN users u ON u.id = c.user_id
+          JOIN summaries s ON s.conversation_id = c.id AND s.status = 'ready' WHERE c.id = $1"
     ))
     .bind(id)
     .fetch_optional(conn)
@@ -80,7 +83,7 @@ pub(super) struct Snapshot {
 
 pub(super) async fn view(pool: &PgPool, id: Uuid) -> Result<Option<StateRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT COALESCE(r.status, CASE WHEN s.status = 'ready' THEN 'interrupted'
+        "SELECT COALESCE(r.status, CASE WHEN s.status = 'ready' THEN 'not_started'
                         ELSE 'waiting_for_summary' END) AS status,
                 r.started_at + interval '30 seconds' AS retry_at, r.error_code, r.snapshot
          FROM conversations c
@@ -105,7 +108,8 @@ pub(super) async fn references<'e>(
     }
 }
 
-pub(super) async fn shared(
+#[doc(hidden)]
+pub async fn shared(
     pool: &PgPool,
     exclude: &[Uuid],
     language: &str,
@@ -116,18 +120,17 @@ pub(super) async fn shared(
          FROM book_works w
          CROSS JOIN LATERAL (
              SELECT jsonb_agg(to_jsonb(b) ORDER BY b.created_at, b.id) AS editions,
-                    bool_or(lang = ANY($3) OR starts_with(lang, $4)) AS native_language
+                    bool_or(lang = ANY($2) OR starts_with(lang, $3)) AS native_language
              FROM books b
              CROSS JOIN LATERAL (SELECT lower(replace(btrim(b.language), '_', '-')) AS lang) codes
              WHERE b.work_id = w.id AND b.is_active
-               AND (lang = ANY($3) OR starts_with(lang, $4)
-                    OR ($5 AND (lang = ANY($6) OR starts_with(lang, $7))))
+               AND (lang = ANY($2) OR starts_with(lang, $3)
+                    OR ($4 AND (lang = ANY($5) OR starts_with(lang, $6))))
          ) e
          WHERE w.is_active AND NOT (w.id = ANY($1)) AND e.editions IS NOT NULL
-         ORDER BY e.native_language DESC, w.created_at DESC, w.id LIMIT $2",
+         ORDER BY e.native_language DESC, w.created_at DESC, w.id",
     )
     .bind(exclude)
-    .bind(selection::MAX_WORKS as i64)
     .bind(aliases)
     .bind(prefix)
     .bind(matches!(language, "zh-TW" | "es"))
@@ -141,22 +144,19 @@ fn version(language: &str) -> String {
     format!("{}/{language}", super::RULES_VERSION)
 }
 
-pub(super) async fn claim_automatic(
-    transaction: &mut Transaction<'_, Postgres>,
+pub(super) async fn claim_initial(
+    conn: &mut PgConnection,
     id: Uuid,
     language: &str,
 ) -> Result<bool, sqlx::Error> {
-    // A savepoint keeps bookkeeping failures from affecting the summary transaction.
-    let mut tx = transaction.begin().await?;
     let new = sqlx::query(
         "INSERT INTO book_recommendations (conversation_id, status, rules_version)
          VALUES ($1, 'pending', $2) ON CONFLICT DO NOTHING",
     )
     .bind(id)
     .bind(version(language))
-    .execute(&mut *tx)
+    .execute(conn)
     .await?;
-    tx.commit().await?;
     Ok(new.rows_affected() == 1)
 }
 
@@ -166,15 +166,16 @@ pub(super) async fn claim_retry(
     language: &str,
 ) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query_scalar(
-        "INSERT INTO book_recommendations (conversation_id, status, rules_version)
-         SELECT $1, 'pending', $2
-         FROM summaries WHERE conversation_id = $1 AND status = 'ready'
-         ON CONFLICT (conversation_id) DO UPDATE SET status = 'pending', error_code = NULL,
-             attempt = book_recommendations.attempt + 1, started_at = clock_timestamp(), rules_version = $2
-         WHERE book_recommendations.status IN ('failed', 'interrupted')
-             AND book_recommendations.started_at <= clock_timestamp() - interval '30 seconds'
+        "UPDATE book_recommendations SET status = 'pending', error_code = NULL,
+             attempt = attempt + 1, started_at = clock_timestamp(), rules_version = $2
+         WHERE conversation_id = $1 AND status IN ('failed', 'interrupted')
+             AND started_at <= clock_timestamp() - interval '30 seconds'
          RETURNING attempt",
-    ).bind(id).bind(version(language)).fetch_optional(conn).await
+    )
+    .bind(id)
+    .bind(version(language))
+    .fetch_optional(conn)
+    .await
 }
 
 pub(super) async fn pending(pool: &PgPool, id: Uuid, attempt: i64) -> Result<bool, sqlx::Error> {

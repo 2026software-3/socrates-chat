@@ -1,0 +1,2 @@
+voice-node-create
+{"name": "節點", "realtime_url": "ws://127.0.0.1:9/v1/realtime", "max_sessions": 1}

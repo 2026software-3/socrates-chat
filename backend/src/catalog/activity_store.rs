@@ -3,6 +3,8 @@ use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
+use crate::pagination::DbTime;
+
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
 pub struct Activity {
     pub id: Uuid,
@@ -23,6 +25,34 @@ pub struct Activity {
     pub opens_at: Option<DateTime<Utc>>,
     pub closes_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
+pub struct ListedActivity {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub activity: Activity,
+    /// 目前修課名單中未停用且在此活動開始過對話的學生數，跨題去重，不要求完成。
+    pub students_participating: i64,
+    /// 此活動所屬教室目前修課名單中的未停用學生數。
+    pub students_total: i64,
+}
+
+#[derive(serde::Deserialize, sqlx::Type, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum ActivityStatus {
+    Draft,
+    Published,
+    Closed,
+}
+
+pub struct ActivityFilter {
+    pub classroom: Option<Uuid>,
+    pub archived: bool,
+    pub status: Option<ActivityStatus>,
+    /// 有值時只列進行中（學生現在能開始對話）且在這個時間之前截止的活動，改依截止時間排序
+    pub closes_before: Option<DbTime>,
 }
 
 macro_rules! topic_columns {
@@ -55,33 +85,87 @@ macro_rules! activity_select {
     };
 }
 
-/// 操作者看得到的活動，依 `created_at DESC, id ASC`，從 `after`（不含）之後取 `limit` 筆；
+/// `$filter`、`$order` 用於取一頁（`a` 為活動），`$page_order` 是同一個順序套在取出的頁面 `p`。
+macro_rules! list_sql {
+    ($filter:literal, $order:literal, $page_order:literal) => {
+        concat!(
+            // 先取可見活動的一頁，再以同一份有效名單計算分母和分子。
+            "WITH page AS (",
+            activity_select!(
+                "JOIN classrooms cl ON cl.id = a.classroom_id
+             WHERE ($1 OR cl.created_by = $2) AND ($3::uuid IS NULL OR a.classroom_id = $3)
+               AND a.is_archived = $4 AND ($5::text IS NULL OR a.status = $5) AND "
+            ),
+            $filter,
+            " ORDER BY ",
+            $order,
+            " LIMIT $8
+         ), roster AS (
+             SELECT e.classroom_id, e.user_id
+             FROM enrollments e JOIN users u ON u.id = e.user_id
+             WHERE u.disabled_at IS NULL AND e.classroom_id IN (SELECT classroom_id FROM page)
+         ), totals AS (
+             SELECT classroom_id, count(*) AS students_total FROM roster GROUP BY classroom_id
+         ), participation AS (
+             SELECT p.id, count(DISTINCT c.user_id) AS students_participating
+             FROM page p
+             JOIN conversations c ON c.activity_id = p.id AND c.classroom_id = p.classroom_id
+             JOIN roster r ON r.classroom_id = p.classroom_id AND r.user_id = c.user_id
+             GROUP BY p.id
+         )
+         SELECT p.*, coalesce(t.students_total, 0) AS students_total,
+                coalesce(n.students_participating, 0) AS students_participating
+         FROM page p
+         LEFT JOIN totals t ON t.classroom_id = p.classroom_id
+         LEFT JOIN participation n ON n.id = p.id
+         ORDER BY ",
+            $page_order
+        )
+    };
+}
+
+/// 操作者看得到的活動，從 `after`（不含）之後取 `limit` 筆，依 `created_at DESC, id ASC`；
+/// `closes_before` 有值時依 `closes_at ASC, id ASC`，`after` 的時間也是截止時間。
 /// `classroom` 有值時只看那間教室（呼叫端須先確認教室可見）。
 pub async fn list(
     pool: &PgPool,
     actor_id: Uuid,
     is_admin: bool,
-    classroom: Option<Uuid>,
-    archived: bool,
-    after: Option<(DateTime<Utc>, Uuid)>,
+    filter: ActivityFilter,
+    after: Option<(DbTime, Uuid)>,
     limit: i64,
-) -> Result<Vec<Activity>, sqlx::Error> {
+) -> Result<Vec<ListedActivity>, sqlx::Error> {
     let (after_time, after_id) = after.unzip();
-    sqlx::query_as(activity_select!(
-        "JOIN classrooms cl ON cl.id = a.classroom_id
-         WHERE ($1 OR cl.created_by = $2) AND ($3::uuid IS NULL OR a.classroom_id = $3)
-           AND a.is_archived = $4
-           AND ($5::timestamptz IS NULL
-                OR a.created_at < $5 OR (a.created_at = $5 AND a.id > $6))
-         ORDER BY a.created_at DESC, a.id ASC LIMIT $7"
-    ))
-    .bind(is_admin)
-    .bind(actor_id)
-    .bind(classroom)
-    .bind(archived)
-    .bind(after_time)
-    .bind(after_id)
-    .bind(limit)
+    let sql = if filter.closes_before.is_some() {
+        list_sql!(
+            "a.status = 'published' AND NOT a.is_archived AND NOT cl.is_archived
+               AND (a.opens_at IS NULL OR statement_timestamp() >= a.opens_at)
+               AND statement_timestamp() < a.closes_at AND a.closes_at < $9
+               AND ($6::timestamptz IS NULL OR (a.closes_at, a.id) > ($6, $7))",
+            "a.closes_at ASC, a.id ASC",
+            "p.closes_at ASC, p.id ASC"
+        )
+    } else {
+        list_sql!(
+            "($6::timestamptz IS NULL
+                    OR a.created_at < $6 OR (a.created_at = $6 AND a.id > $7))",
+            "a.created_at DESC, a.id ASC",
+            "p.created_at DESC, p.id ASC"
+        )
+    };
+    let query = sqlx::query_as(sql)
+        .bind(is_admin)
+        .bind(actor_id)
+        .bind(filter.classroom)
+        .bind(filter.archived)
+        .bind(filter.status)
+        .bind(after_time)
+        .bind(after_id)
+        .bind(limit);
+    match filter.closes_before {
+        Some(time) => query.bind(time),
+        None => query,
+    }
     .fetch_all(pool)
     .await
 }

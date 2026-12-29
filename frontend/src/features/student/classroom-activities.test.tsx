@@ -5,7 +5,7 @@ import { useLocation } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { AppRoutes } from '@/app/routes'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
-import type { StudentActivity, Topic } from '@/lib/types'
+import type { StudentActivity, StudentCatalogTopic } from '@/lib/types'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 import { ClassroomActivityList } from './classroom-activities'
@@ -23,7 +23,7 @@ function activity(title: string, overrides: Partial<StudentActivity> = {}): Stud
 
 const route = '/classrooms/room/activities'
 
-function setup(activities: StudentActivity[], topics: Topic[] = []) {
+function setup(activities: StudentActivity[], topics: StudentCatalogTopic[] = []) {
   mockMe(makeMe({ student: true }))
   server.use(http.get('/api/catalog', () => HttpResponse.json({ activities, topics })))
   renderApp(null, { route })
@@ -34,7 +34,7 @@ describe('classroom AI provider', () => {
 
   it('shows the classroom provider name and opens the privacy explanation from InfoHint', async () => {
     server.use(http.get('/api/classrooms/room/ai-provider', () => HttpResponse.json({
-      provider: { id: 'openai', name: 'OpenAI' },
+      provider: { id: 'openai', name: 'OpenAI', gateway: false },
     })))
     setup([activity('合成活動')])
 
@@ -46,6 +46,14 @@ describe('classroom AI provider', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(privacy)
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('says that a gateway passes conversations on to other companies', async () => {
+    server.use(http.get('/api/classrooms/room/ai-provider', () => HttpResponse.json({
+      provider: { id: 'openrouter', name: 'OpenRouter', gateway: true },
+    })))
+    setup([activity('合成活動')])
+    expect(await screen.findByText('本教室的 AI 由 OpenRouter 提供；對話會再轉給實際執行模型的其他公司。')).toBeInTheDocument()
   })
 
   it('keeps the general privacy explanation when no provider is configured', async () => {
@@ -65,7 +73,7 @@ it('shows only the selected classroom’s activities and excludes practice topic
     activity('本班第一個活動'),
     activity('別班活動', { classroom_id: 'other' }),
     activity('本班第二個活動'),
-  ], [{ id: 'practice', title: '獨立題庫題目', description: '', is_active: true, title_pending: false, pending_questions: [] }])
+  ], [{ id: 'practice', title: '獨立題庫題目', description: '', book_count: 0, practice_count: 0, is_active: true, title_pending: false, pending_questions: [] }])
 
   const directory = await screen.findByRole('tabpanel', { name: /^進行中/ })
   expect(within(directory).getByRole('link', { name: '本班第一個活動' })).toBeInTheDocument()
@@ -171,7 +179,7 @@ describe('multi-topic activities', () => {
   function multiTopic(done: number, active = false) {
     const titles = ['題目甲', '題目乙', '題目丙']
     const topics = titles.map((title, index) => ({
-      ...activity(title).topics[0],
+      ...activity(title).topics[0]!,
       conversation_id: index < done || index === 0 ? `c-${index}` : null,
       conversation_status: index === 0 && active ? 'active' as const : index < done || index === 0 ? 'ended' as const : null,
       summary_ready: index < done,
@@ -304,26 +312,26 @@ it.each([
   mockMe(makeMe({ student: true }))
   server.use(http.get('/api/catalog', () => HttpResponse.json({
     activities: [item], topics: [{
-      id: item.topics[0].topic_id, title: item.topics[0].title, description: '', is_active: true,
+      id: item.topics[0]!.topic_id, title: item.topics[0]!.title, description: '', book_count: 0, practice_count: 0, is_active: true,
       title_pending: false, pending_questions: [], guiding_questions: ['合成引導問題？'],
     }],
   })))
-  renderApp(null, { route: `/topics/${encodeURIComponent(item.topics[0].topic_id)}?activity=act` })
+  renderApp(null, { route: `/topics/${encodeURIComponent(item.topics[0]!.topic_id)}?activity=act` })
   expect((await screen.findAllByText(reason)).length).toBeGreaterThan(0)
   expect(screen.getByRole('link', { name: '返回活動列表' })).toHaveAttribute('href', '/classrooms/room/activities')
   expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
 })
 
-it('uses only matching conversation stages and supports local IME search', async () => {
+it('shows matching rounds without stages and supports local IME search', async () => {
   const item = activity('勇氣是什麼？')
-  item.topics[0].conversation_id = 'c1'
-  item.topics[0].conversation_status = 'active'
+  item.topics[0]!.conversation_id = 'c1'
+  item.topics[0]!.conversation_status = 'active'
   server.use(http.get('/api/conversations', () => HttpResponse.json({
-    items: [makeConversation({ id: 'c1', activity_id: item.id, topic_id: item.topics[0].topic_id, stage: 2 })], next_cursor: null,
+    items: [makeConversation({ id: 'c1', activity_id: item.id, topic_id: item.topics[0]!.topic_id })], next_cursor: null,
   })))
   setup([item, activity('自由是什麼？')])
-  const stage = await screen.findByRole('list', { name: '追問階段' })
-  expect(within(stage).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step')
+  await screen.findByText(/^第 \d+ 回合$/)
+  expect(screen.queryByRole('list', { name: '追問階段' })).not.toBeInTheDocument()
   const input = screen.getByRole('searchbox')
   input.focus()
   fireEvent.compositionStart(input)
@@ -375,7 +383,7 @@ it('starts one conversation per pending action and opens the returned conversati
     http.get('/api/conversations/c1', () => HttpResponse.json(makeDetail({ title: item.title }))),
   )
   await userEvent.dblClick(await screen.findByRole('button', { name: /開始討論：開始這個討論/ }))
-  await waitFor(() => expect(posts).toEqual([{ activity_id: item.id, topic_id: item.topics[0].topic_id }]))
+  await waitFor(() => expect(posts).toEqual([{ activity_id: item.id, topic_id: item.topics[0]!.topic_id }]))
   expect(screen.getByRole('button', { name: '建立中…' })).toBeDisabled()
   release()
   expect(await screen.findByRole('link', { name: /返回我的對話/ })).toBeInTheDocument()

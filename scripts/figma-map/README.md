@@ -8,6 +8,7 @@
 | `dump-frames.figma.js` | 匯出用的 Figma Plugin API 片段（只讀，不修改檔案） |
 | `screens.mjs` | 人工維護的對照：畫面怎麼比對 frame、路由、功能目錄、測試、負責 Issue、哪些狀態尚未重畫或只是提案 |
 | `build.mjs` | 讀上面兩者，產生文件 |
+| `build.test.mjs` | 確認手改文件會被 `--check` 擋下，且錯誤訊息說明該改哪個檔案 |
 
 ## 更新
 
@@ -31,7 +32,7 @@ node scripts/figma-map/build.mjs --check
 - 有管理者版本的畫面，路由沒列 `/admin`。
 - 文件不是最新。
 
-CI（`.github/workflows/figma-map.yml`）在 `frontend/src/**`、`scripts/figma-map/**` 或文件有改動時跑 `--check`。前端 PR 搬檔或改名而失敗時，照錯誤訊息改 `screens.mjs`，再重新產生文件。
+CI（`.github/workflows/figma-map.yml`）在 `frontend/src/**`、`scripts/figma-map/**` 或文件有改動時跑 `--check` 與 `build.test.mjs`。前端 PR 搬檔或改名而失敗時，照錯誤訊息改 `screens.mjs`，再重新產生文件。
 
 ## frame 名稱怎麼對到同一列
 

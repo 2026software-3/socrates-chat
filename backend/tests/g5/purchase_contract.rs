@@ -9,12 +9,16 @@ async fn purchase_endpoints_document_auth_and_errors() {
     let paths = &doc["paths"];
     assert!(paths["/api/parts"]["get"]["responses"]["200"].is_object());
     let purchase = &paths["/api/parts/{id}/purchase"]["post"];
-    for status in ["401", "403", "404", "409", "500"] {
+    for status in ["400", "401", "403", "404", "409", "422", "500"] {
         assert_eq!(
             purchase["responses"][status]["content"]["application/json"]["schema"]["$ref"],
             "#/components/schemas/ErrorBody"
         );
     }
+    assert_eq!(purchase["requestBody"]["required"], true);
+    let request = &doc["components"]["schemas"]["PurchaseRequest"];
+    assert_eq!(request["required"], serde_json::json!(["expected_price"]));
+    assert_eq!(request["properties"]["expected_price"]["minimum"], 0);
     assert!(paths["/api/admin/parts"]["get"]["responses"]["200"].is_object());
     let update = &paths["/api/admin/parts/{id}"]["patch"];
     assert!(update["requestBody"].is_object());
@@ -25,6 +29,8 @@ async fn purchase_endpoints_document_auth_and_errors() {
     let props = &doc["components"]["schemas"]["PartView"]["properties"];
     for field in [
         "id",
+        "category",
+        "sort_order",
         "name_zh_tw",
         "name_en",
         "name_es",

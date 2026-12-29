@@ -4,7 +4,7 @@
 //! 離線：cargo run --example try_main_argument_tree -- --replay transcript.json outline.json tree.json tree.html
 
 use socrates_chat_backend::summary::main_argument_tree::{
-    MainTreeClient, PROMPT_VERSION, Transcript, parse_and_build, parse_transcript, render_html,
+    MainTreeClient, Transcript, parse_and_build, parse_transcript, prompt_version_for, render_html,
     sanitized_transcript,
 };
 use std::{
@@ -62,7 +62,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         );
         eprintln!(
             "API model: {}; prompt: {}",
-            completion.model, PROMPT_VERSION
+            completion.model,
+            prompt_version_for("zh-TW")
         );
         raw = completion.content;
         // 原始 JSON 先保存，讓驗證失敗時可定位問題，不會自動補邊／修 ID。

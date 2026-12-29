@@ -32,11 +32,46 @@ fn compile(pattern: &str) -> Regex {
     Regex::new(pattern).expect("pii masking rules must compile")
 }
 
+/// 所有規則中最少需要的 ASCII 數字數（學號 8 碼、身分證 9 碼、市話／手機 ≥ 8 碼）。
+const MIN_ID_OR_PHONE_DIGITS: usize = 8;
+
+/// 單趟掃描快速檢查是否可能含有 email 或 8 碼以上證號／電話，無關文字直接跳過 4 個正則引擎。
+#[inline]
+fn scan_pii_hints(bytes: &[u8]) -> (bool, bool) {
+    let mut has_at = false;
+    let mut digits = 0usize;
+    for &b in bytes {
+        if b == b'@' {
+            has_at = true;
+            if digits >= MIN_ID_OR_PHONE_DIGITS {
+                return (true, true);
+            }
+        } else if b.is_ascii_digit() {
+            digits += 1;
+            if has_at && digits >= MIN_ID_OR_PHONE_DIGITS {
+                return (true, true);
+            }
+        }
+    }
+    (has_at, digits >= MIN_ID_OR_PHONE_DIGITS)
+}
+
 pub(crate) fn mask(text: String) -> String {
-    let emails_masked = mask_with(text, &EMAIL, "[EMAIL]");
+    let (has_at, has_digits) = scan_pii_hints(text.as_bytes());
+    if !has_at && !has_digits {
+        return text;
+    }
+    let after_email = if has_at {
+        mask_with(text, &EMAIL, "[EMAIL]")
+    } else {
+        text
+    };
+    if !has_digits {
+        return after_email;
+    }
     IDS_AND_PHONES
         .iter()
-        .fold(emails_masked, |text, (re, placeholder)| {
+        .fold(after_email, |text, (re, placeholder)| {
             mask_with(text, re, placeholder)
         })
 }
@@ -130,10 +165,7 @@ impl AiProvider for MaskingAi {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
-    use crate::ai::{ChatRole, ChatTurn};
 
     fn masked(text: &str) -> String {
         mask(text.to_string())
@@ -309,44 +341,5 @@ mod tests {
         ] {
             assert_eq!(masked(&prompt), prompt);
         }
-    }
-
-    #[derive(Default)]
-    struct Recorder(Mutex<Vec<AiRequest>>);
-
-    #[async_trait]
-    impl AiProvider for Recorder {
-        async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
-            self.0.lock().unwrap().push(req);
-            Ok(Box::pin(futures_util::stream::empty()))
-        }
-    }
-
-    fn request() -> AiRequest {
-        AiRequest {
-            system: "題目說明：聯絡 teacher@example.com".to_string(),
-            messages: vec![
-                ChatTurn {
-                    role: ChatRole::User,
-                    content: "我的手機是 0912345678".to_string(),
-                },
-                ChatTurn {
-                    role: ChatRole::Assistant,
-                    content: "為什麼？".to_string(),
-                },
-            ],
-        }
-    }
-
-    #[tokio::test]
-    async fn masking_ai_masks_the_system_prompt_and_every_message() {
-        let inner = Arc::new(Recorder::default());
-        let ai = MaskingAi::new(inner.clone());
-        assert!(ai.stream_chat(request()).await.is_ok());
-
-        let sent = inner.0.lock().unwrap();
-        assert_eq!(sent[0].system, "題目說明：聯絡 [EMAIL]");
-        assert_eq!(sent[0].messages[0].content, "我的手機是 [PHONE]");
-        assert_eq!(sent[0].messages[1].content, "為什麼？");
     }
 }

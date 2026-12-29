@@ -1,3 +1,4 @@
+import { useContext } from 'react'
 import {
   BarChart2,
   Eye,
@@ -9,6 +10,8 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'
+import { Avatar } from '@/components/vedute/avatar'
+import { StudentAvatarContext } from '@/components/vedute/shell/shell-context'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Switch } from '@/components/vedute/switch'
 import { useT, type MessageKey } from '@/i18n'
@@ -38,11 +41,11 @@ const PRIVACY_ITEMS: readonly PrivacyItem[] = [
 export function PrivacySettingsSection() {
   const t = useT()
   const auth = useAuth()
+  const { outfit } = useContext(StudentAvatarContext)
   if (auth.status !== 'authed') return null
 
   // 同學只會看到顯示名稱；沒設定時不能拿電子郵件代替（電子郵件永不公開）。
   const name = auth.me.display_name?.trim() || null
-  const initial = name ? [...name][0].toUpperCase() : '?'
 
   return (
     <div className="space-y-6">
@@ -100,12 +103,7 @@ export function PrivacySettingsSection() {
           </h2>
 
           <div className="flex flex-col items-center gap-3 rounded-sm border border-ink-faint bg-paper p-6 text-center">
-            <div
-              aria-hidden="true"
-              className="font-serif flex size-20 items-center justify-center rounded-full border border-ink bg-paper-deep text-3xl font-bold text-ink"
-            >
-              {initial}
-            </div>
+            <Avatar name={name} outfit={outfit} className="size-20 font-serif text-3xl font-bold" />
             <div className="space-y-1.5">
               <p className={name ? 'type-h2 text-ink' : 'type-control text-ink-soft'}>{name ?? t('privacy.previewNoName')}</p>
               <StatusChip tone="inactive">{t('role.student')}</StatusChip>

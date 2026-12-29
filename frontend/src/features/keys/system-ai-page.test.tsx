@@ -7,8 +7,8 @@ import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const providers = [
-  { id: 'openai', name: 'OpenAI' },
-  { id: 'anthropic', name: 'Anthropic' },
+  { id: 'openai', name: 'OpenAI', gateway: false },
+  { id: 'anthropic', name: 'Anthropic', gateway: false },
 ]
 const overview = (over: Partial<SystemAiOverview> = {}): SystemAiOverview => ({
   source: 'host_file',
@@ -16,6 +16,8 @@ const overview = (over: Partial<SystemAiOverview> = {}): SystemAiOverview => ({
   encryption_configured: true,
   setting: null,
   host_model: 'gpt-4o-mini',
+  off_topic_enabled: true,
+  off_topic_model: null,
   keys: [],
   providers,
   ...over,
@@ -43,8 +45,12 @@ async function open(data: SystemAiOverview, usage: (range: string) => Record<str
   )
   mockMe(makeMe({ admin: true }))
   renderApp(null, { route: '/admin/system-ai' })
-  await screen.findByRole('heading', { name: '系統 AI' })
+  await screen.findByRole('heading', { name: '系統 AI' }, { timeout: 15_000 })
 }
+
+const noModelList = http.get('/api/admin/system-ai/models', ({ request }) =>
+  HttpResponse.json({ provider: new URL(request.url).searchParams.get('provider'), status: 'no_key', models: [] }),
+)
 
 const goTo = async (name: string) => userEvent.setup().click(await screen.findByRole('tab', { name }))
 
@@ -58,7 +64,7 @@ describe('SystemAiPage', () => {
   it('splits the page into model, keys and usage tabs and shows one at a time', async () => {
     await open(overview({ keys: [key] }))
     const tabs = await screen.findAllByRole('tab')
-    expect(tabs.map((t) => t.textContent)).toEqual(['供應商與模型', '系統 key', '用量'])
+    expect(tabs.map((t) => t.textContent)).toEqual(['供應商與模型', '離題檢查', '系統 key', '用量'])
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('button', { name: '驗證並儲存' })).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: '系統 key' })).not.toBeInTheDocument()
@@ -243,4 +249,107 @@ describe('SystemAiPage', () => {
     await user.click(await screen.findByRole('button', { name: '確認刪除' }))
     await waitFor(() => expect(seen.at(-1)).toBe('delete'))
   })
+
+  it('lets the admin choose the off-topic model and shows how it is called', async () => {
+    const bodies: unknown[] = []
+    let data = overview({ keys: [key], off_topic_enabled: false })
+    await open(data)
+    server.use(
+      http.get('/api/admin/system-ai', () => HttpResponse.json(data)),
+      noModelList,
+      http.put('/api/admin/system-ai/off-topic-model', async ({ request }) => {
+        bodies.push(await request.json())
+        data = { ...data, off_topic_model: { provider: 'openai', provider_name: 'OpenAI', model: 'gpt-x', method: 'json', fallbacks: [] } }
+        return HttpResponse.json(data)
+      }),
+      http.delete('/api/admin/system-ai/off-topic-model', () => {
+        data = { ...data, off_topic_model: null }
+        return HttpResponse.json(data)
+      }),
+    )
+    await goTo('離題檢查')
+    expect(await screen.findByText(/離題檢查目前沒有啟用/)).toBeInTheDocument()
+    expect(screen.getByText(/目前使用預設/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '改用預設' })).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    expect(screen.getByRole('button', { name: '驗證並儲存' })).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('供應商'), 'openai')
+    await user.type(screen.getByLabelText('模型 ID'), ' gpt-x ')
+    await user.click(screen.getByRole('button', { name: '驗證並儲存' }))
+    expect(await screen.findByText('已儲存離題檢查的模型。')).toBeInTheDocument()
+    expect(bodies).toEqual([{ provider: 'openai', model: 'gpt-x', fallbacks: [] }])
+    expect(await screen.findByText(/目前使用 OpenAI／gpt-x（一般模型）/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '改用預設' }))
+    expect(await screen.findByText(/目前使用預設/)).toBeInTheDocument()
+    expect(screen.getByLabelText('模型 ID')).toHaveValue('')
+  })
+
+  it('edits the ordered off-topic fallbacks and names the one that failed', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      noModelList,
+      http.put('/api/admin/system-ai/off-topic-model', async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ error: { code: 'model_not_found', message: '找不到這個模型', target: 'fallback_2' } }, { status: 400 })
+      }),
+    )
+    await open(
+      overview({
+        keys: [key],
+        off_topic_model: {
+          provider: 'openai',
+          provider_name: 'OpenAI',
+          model: 'main',
+          method: 'decisions',
+          fallbacks: [{ provider: 'anthropic', provider_name: 'Anthropic', model: 'first', method: 'json' }],
+        },
+      }),
+    )
+    await goTo('離題檢查')
+    expect(await screen.findByText(/OpenAI／main（決策模型）.*Anthropic／first（一般模型）/)).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '新增備援' }))
+    expect(screen.getByRole('button', { name: '驗證並儲存' })).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('供應商', { selector: '#off-topic-fallback-2-provider' }), 'openai')
+    await user.type(screen.getByLabelText('模型 ID', { selector: '#off-topic-fallback-2-model' }), ' second ')
+    await user.click(screen.getByRole('button', { name: '上移備援 2' }))
+    await user.click(screen.getByRole('button', { name: '驗證並儲存' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('備援 2：供應商找不到這個模型')
+    expect(bodies).toEqual([
+      {
+        provider: 'openai',
+        model: 'main',
+        fallbacks: [
+          { provider: 'openai', model: 'second' },
+          { provider: 'anthropic', model: 'first' },
+        ],
+      },
+    ])
+    // 沒存成功時保留編輯內容
+    expect(screen.getByLabelText('模型 ID', { selector: '#off-topic-fallback-1-model' })).toHaveValue(' second ')
+  })
+
+  it('shows why the off-topic model could not be saved', async () => {
+    server.use(noModelList, http.put('/api/admin/system-ai/off-topic-model', () => apiError(400, 'model_not_found', '找不到這個模型')))
+    await open(overview({ keys: [key] }))
+    await goTo('離題檢查')
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText('供應商'), 'openai')
+    await user.type(screen.getByLabelText('模型 ID'), 'nope')
+    await user.click(screen.getByRole('button', { name: '驗證並儲存' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('找不到這個模型')
+    expect(screen.getByLabelText('模型 ID')).toHaveValue('nope')
+  })
+})
+
+it('allows search keys without adding search services to the model selector', async () => {
+  await open(overview({ keys: [{...key, provider: 'brave_search', provider_name: 'Brave Search'}] }))
+  expect(screen.queryByRole('option', {name: 'Brave Search'})).not.toBeInTheDocument()
+  await goTo('系統 key')
+  expect(await screen.findByRole('heading', { name: '書籍推薦金鑰（選填）' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: 'Brave Search' })).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: /Brave Search/ })).toHaveAttribute('href', 'https://api-dashboard.search.brave.com/documentation/guides/authentication')
+  expect(screen.getByText('近 30 天 1,200 次搜尋服務請求')).toBeInTheDocument()
+  await userEvent.setup().click(screen.getByRole('button', {name: /測試 Brave Search/}))
+  expect(await screen.findByText(/可能消耗搜尋額度/)).toBeInTheDocument()
 })

@@ -100,8 +100,7 @@ function parseJson(data: string): unknown {
 
 function isStreamDone(p: unknown): p is StreamDone {
   if (typeof p !== 'object' || p === null) return false
-  const d = p as Record<string, unknown>
-  return (d.stage === 1 || d.stage === 2 || d.stage === 3) && typeof d.suggest_end === 'boolean'
+  return typeof (p as Record<string, unknown>).suggest_end === 'boolean'
 }
 
 function isSentMessage(p: unknown): p is SentMessage {
@@ -166,4 +165,18 @@ export async function* streamReply(conversationId: string, signal?: AbortSignal)
   for await (const ev of openStream(`/api/conversations/${conversationId}/stream`, {}, signal)) {
     if (ev.type !== 'sent') yield ev
   }
+}
+
+/** 編輯先前的學生訊息（回退＝編輯，S-02.5）：事件與一般送出相同，先回改寫好的訊息再串流新回覆。 */
+export function editMessage(
+  conversationId: string,
+  messageId: string,
+  body: { content: string; last_message_id: string; language?: string },
+  signal?: AbortSignal,
+): AsyncGenerator<SendEvent> {
+  return openStream(
+    `/api/conversations/${conversationId}/messages/${messageId}/edit`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    signal,
+  )
 }

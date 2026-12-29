@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw'
 import type { SetupWorker } from 'msw/browser'
-import type { Activity, Classroom, ClassDashboard, StudentRow } from '@/lib/types'
+import type { Classroom, ClassDashboard, ListedActivity, StudentRow } from '@/lib/types'
 
 import {
   ARCHIVED_ROSTER_ROOM, ARCHIVED_ROSTER_TITLE, LONG_EMAIL, LONG_NAME,
@@ -24,25 +24,26 @@ const otherStudents: StudentRow[] = [
     student_number: '12345678C', completed_conversations: 0 },
 ]
 
-const activity: Activity = {
+const activity: ListedActivity = {
   id: '00000000-0000-4000-8000-000000000221', title: '合成討論活動', description: '',
   topic_ids: ['00000000-0000-4000-8000-000000000231'], opens_at: null, closes_at: null,
   classroom_id: ROSTER_ROOM, status: 'published', is_archived: false, created_at: createdAt,
+  students_participating: 1, students_total: 3,
 }
 
 function error(status: number, code: string) {
   return HttpResponse.json({ error: { code, request_id: 'e2e-classroom-roster' } }, { status })
 }
 
-export function mockClassroomRoster(worker: SetupWorker, scenario: 'roster' | 'error-then-empty') {
+export function mockClassroomRoster(worker: SetupWorker, scenario: 'roster' | 'error-then-empty', admin: boolean) {
   worker.use(
     http.get('/api/classrooms', () => HttpResponse.json(rooms)),
     http.get('/api/dashboard/class', ({ request }) => {
       const active = new URL(request.url).searchParams.get('classroom_id') === ROSTER_ROOM
-      const stats: ClassDashboard = {
-        masked: false, students_total: active ? 3 : 1, students_participating: active ? 1 : 0,
-        completed: active ? 1 : 0, activities: active ? [{ activity_id: activity.id, title: activity.title, completed: 1, topics: [] }] : [],
-      }
+      const counts = { students_total: active ? 3 : 1, students_participating: active ? 1 : 0 }
+      const stats: ClassDashboard = admin
+        ? { masked: true, ...counts, activities: active ? [{ activity_id: activity.id, title: activity.title, topics: [] }] : [] }
+        : { masked: false, ...counts, completed: active ? 1 : 0, activities: active ? [{ activity_id: activity.id, title: activity.title, completed: 1, topics: [] }] : [] }
       return HttpResponse.json(stats)
     }),
     http.get('/api/activities', ({ request }) => {

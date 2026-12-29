@@ -20,3 +20,16 @@ it('uses a separate icon for plain information', () => {
   render(<InfoHint label="說明">細節</InfoHint>)
   expect(screen.getByRole('button', { name: '說明' })).toHaveAttribute('data-vedute-info-hint', 'info')
 })
+
+it('uses sparkles in the AI colour for what AI produced', () => {
+  render(<InfoHint kind="ai" label="總結說明">總結由 AI 產生</InfoHint>)
+  const trigger = screen.getByRole('button', { name: '總結說明' })
+  expect(trigger).toHaveAttribute('data-vedute-info-hint', 'ai')
+  expect(trigger).toHaveClass('text-caeruleum')
+  expect(trigger.querySelector('.lucide-sparkles')).toBeInTheDocument()
+})
+
+it('uses a lock for who can see the content', () => {
+  render(<InfoHint kind="privacy" label="隱私說明">教師看得到</InfoHint>)
+  expect(screen.getByRole('button', { name: '隱私說明' })).toHaveAttribute('data-vedute-info-hint', 'privacy')
+})

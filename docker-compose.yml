@@ -22,11 +22,11 @@ services:
     build: .
     # 固定位址：反向代理（Pingap）沿用 DNS 記錄的 TTL（Docker 內建 DNS 是 600 秒），app 換 IP 時代理要很久才跟上。
     # 固定在獨立的 edge 網路（app、proxy、cloudflared 才在上面），其他容器的位址只從 edge 的 ip_range 配置，不會佔用它（S-16）。
-    # app 同時在 default 網路，連 db 與 cascade；default 完全不宣告網段，所以套用時 compose 不必重建它、不會停 db 與 cascade。
+    # app 同時在 default 網路，連 db 與 cascade。
     networks:
       default: {}
       edge:
-        ipv4_address: 172.29.250.10
+        ipv4_address: &app_ip 172.29.250.10
     # 避免 Docker 預設日誌無限制占用主機磁碟；舊檔由 local driver 壓縮與輪替。
     logging:
       driver: local
@@ -45,8 +45,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    # 打本機 /ready（資料庫可連線才算健康）。映像是 distroless，沒有 shell 與 curl，
-    # 所以呼叫 binary 自己的 healthcheck 子命令。只標示狀態，不會因此重啟容器。
+    # 打本機 /ready（資料庫可連線才算健康）。只標示狀態，不會因此重啟容器。
     healthcheck:
       test: ["CMD", "/usr/local/bin/socrates-chat-backend", "healthcheck"]
       interval: 30s
@@ -77,9 +76,13 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+    environment:
+      # 快取一律放 /cache：非 root 的映像讀不到 /root，以 root 執行的映像也適用
+      XDG_CACHE_HOME: /cache
+      HF_HOME: /cache/huggingface
     volumes:
-      - cascade_cache:/root/.cache
-      - ${CASCADE_HF_CACHE:-cascade_hf}:/root/.cache/huggingface
+      - cascade_cache:/cache
+      - ${CASCADE_HF_CACHE:-cascade_hf}:/cache/huggingface
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
       interval: 10s
@@ -101,8 +104,9 @@ services:
       WHISPER_COMPUTE: int8
       WHISPER_HOST: 0.0.0.0
       WHISPER_PORT: "8101"
+      HF_HOME: /cache/huggingface
     volumes:
-      - ${CASCADE_HF_CACHE:-cascade_hf}:/root/.cache/huggingface
+      - ${CASCADE_HF_CACHE:-cascade_hf}:/cache/huggingface
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8101/openapi.json', timeout=3)"]
       interval: 10s
@@ -113,7 +117,7 @@ services:
   # ---- 反向代理（S-16，docker/proxy/）----
   # 預設不啟動。啟用：docker compose --profile app --profile proxy up -d proxy。
   # 對外入口（NTNU 是 Cloudflare Tunnel 的 cloudflared → proxy:80）接到代理，代理轉發到 app:3000；本機可用 127.0.0.1:${PROXY_PORT:-3080} 測試；
-  # 後端連不上時回三語靜態停機頁（503）。刻意不 depends_on app：app 停掉時代理要還活著。
+  # 後端連不上時回三語靜態停機頁（503）。
   # 後端的 TRUSTED_PROXIES 要包含 compose 網段（例如 172.16.0.0/12），登入限流才看得到真實來源 IP。
   # 維運與回退步驟見 docs/ops/ntnu-ops.md；驗證見 scripts/verify-proxy.sh。
   proxy:
@@ -132,10 +136,13 @@ services:
       - ./docker/proxy/down.html:/opt/pingap/down.html:ro
     ports:
       - "127.0.0.1:${PROXY_PORT:-3080}:80"
-    # 只接 edge：解析 app 得到固定位址；不需要連 db 與 cascade。cloudflared 也在 edge 上（docker-compose.tunnel.yml）。
+    # 只接 edge：解析 app 得到固定位址。cloudflared 也在 edge 上（docker-compose.tunnel.yml）。
     networks:
       - edge
-    # 映像沒有 wget／curl，用 bash 內建的 TCP 連線打 /proxy-health
+    # 固定位址直接寫進 /etc/hosts（S-16）。
+    extra_hosts:
+      app: *app_ip
+    # 用 bash 內建的 TCP 連線打 /proxy-health
     healthcheck:
       test:
         - "CMD"
@@ -148,8 +155,7 @@ services:
 
 # 固定網段（S-16）：edge 網路上 app 用 ipv4_address 固定在 172.29.250.10；其他容器只從 ip_range 配置，不會佔走它。
 # 網段必須在後端 TRUSTED_PROXIES（例如 172.16.0.0/12）之內，登入限流才看得到真實來源 IP。
-# default 網路刻意不在這裡宣告（維持隱含的預設設定）：宣告網段會讓 compose 判定設定有變而重建它，
-# 重建要先停掉所有接在上面的容器（db、cascade…）。不要在這裡加 default 的 ipam／labels／driver_opts（ntnu-ops.md）。
+# 不要在這裡加 default 的 ipam／labels／driver_opts（ntnu-ops.md）。
 networks:
   edge:
     ipam:

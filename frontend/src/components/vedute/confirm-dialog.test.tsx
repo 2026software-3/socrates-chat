@@ -53,3 +53,16 @@ it('accepts keyboard confirmation and keeps a pending dialog open', async () => 
   expect(dialog).toBeInTheDocument()
   expect(onConfirm).toHaveBeenCalledTimes(1)
 })
+
+it('shows only the confirm button when it just acknowledges', async () => {
+  const onConfirm = vi.fn()
+  render(<I18nProvider initial="zh-TW">
+    <ConfirmDialog open onOpenChange={() => {}} title="點數不足" description="還差 20 點。"
+      confirmLabel="知道了" onConfirm={onConfirm} acknowledgeOnly />
+  </I18nProvider>)
+  const dialog = await screen.findByRole('alertdialog', { name: '點數不足' })
+  expect(within(dialog).queryByRole('button', { name: '取消' })).not.toBeInTheDocument()
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: '知道了' })).toHaveFocus())
+  await userEvent.click(within(dialog).getByRole('button', { name: '知道了' }))
+  expect(onConfirm).toHaveBeenCalledOnce()
+})

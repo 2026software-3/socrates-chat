@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect } from 'react'
+import type { AvatarOutfit } from '@/components/vedute/avatar'
 import type { FetchState } from '@/lib/use-fetch'
 import type { ShellArea } from './areas'
 
@@ -16,6 +17,8 @@ export type ShellHeaderContextValue = {
 }
 
 export const ShellHeaderContext = createContext<ShellHeaderContextValue | null>(null)
+/** The signed-in student's outfit in use; call `reload` after changing it. */
+export const StudentAvatarContext = createContext<{ outfit: AvatarOutfit; reload: () => void }>({ outfit: null, reload: () => {} })
 export const StudentPointsContext = createContext<FetchState<{ balance: number }> | null>(null)
 
 /** Gives student conversations a wide shell, with desktop actions during active discussion. */

@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, type CSSProperties } from 'react'
 import { CircleCheck, Trophy } from 'lucide-react'
 import { Button } from './button'
 import { Skeleton } from './skeleton'
@@ -6,6 +6,8 @@ import './task-card.css'
 
 type TaskCardProps = {
   row?: boolean
+  /** Decorative picture of the task; the title already names it. */
+  icon?: string
   title: string
   progress: string
   reward: string
@@ -13,13 +15,21 @@ type TaskCardProps = {
   statusLabel: string
   actionLabel: string
   disabled: boolean
-  onClaim: () => void
+  /** Plays the stamp on a card whose reward was just claimed. */
+  stamped?: boolean
+  /** Place of the card in the ring that runs through its group; leave out when none plays. */
+  celebrateStep?: number
+  onClaim: (button: HTMLButtonElement) => void
 }
 
-export function TaskCard({ row = false, title, progress, reward, state, statusLabel, actionLabel, disabled, onClaim }: TaskCardProps) {
+export function TaskCard({ row = false, icon, title, progress, reward, state, statusLabel, actionLabel, disabled, stamped = false, celebrateStep, onClaim }: TaskCardProps) {
   const titleId = useId()
   return (
-    <article className="vedute-task-card" data-state={state} data-row={row || undefined}>
+    <article className="vedute-task-card" data-state={state} data-row={row || undefined} data-icon={icon ? '' : undefined}
+      data-stamped={stamped && state === 'claimed' ? '' : undefined}
+      data-celebrate={celebrateStep === undefined ? undefined : ''}
+      style={celebrateStep === undefined ? undefined : { '--step': celebrateStep } as CSSProperties}>
+      {icon && <img src={icon} alt="" className="vedute-task-card-icon" />}
       <h3 id={titleId} className="type-body-strong wrap-break-word lg:type-h3">{title}</h3>
       <div className="type-note flex flex-wrap gap-x-2 text-ink-soft lg:flex-col-reverse">
         <p>{progress}</p>
@@ -32,7 +42,7 @@ export function TaskCard({ row = false, title, progress, reward, state, statusLa
         </p>
       ) : (
         <Button className="vedute-task-card-action" disabled={disabled || state === 'incomplete'}
-          onClick={onClaim} aria-describedby={titleId}>
+          onClick={(event) => onClaim(event.currentTarget)} aria-describedby={titleId}>
           {actionLabel}
           <Trophy aria-hidden="true" />
         </Button>
@@ -44,8 +54,9 @@ export function TaskCard({ row = false, title, progress, reward, state, statusLa
 
 export function TaskCardSkeleton() {
   return (
-    <div className="vedute-task-card" data-skeleton="" data-row="">
-      <Skeleton className="h-6 w-24" />
+    <div className="vedute-task-card" data-skeleton="" data-icon="">
+      <Skeleton className="vedute-task-card-icon" />
+      <Skeleton className="h-6 w-24 max-w-full" />
       <div><Skeleton className="h-5 w-32" /></div>
       <div data-skeleton-action=""><Skeleton className="h-11 w-28" /></div>
     </div>

@@ -34,6 +34,8 @@ async fn dashboard_includes_each_topic_in_activity_order_even_without_summaries(
     assert_eq!(activity["topics"][0]["topic_id"], t2);
     assert_eq!(activity["topics"][1]["topic_id"], t1);
     assert_eq!(activity["topics"][0]["completed"], 0);
+    assert_eq!(activity["topics"][0]["students_participating"], 0);
+    assert_eq!(activity["topics"][0]["students_without_position"], 0);
     assert_eq!(activity["topics"][0]["claims"], json!([]));
 }
 
@@ -145,6 +147,8 @@ async fn groups_regroup_and_deletion_are_scoped_to_one_activity_topic(pool: PgPo
     );
     let d = json_body(send(&app, get("/api/dashboard/class", Some(&a.teacher))).await).await;
     let topics = &d["activities"][0]["topics"];
+    assert_eq!(topics[0]["students_participating"], 1);
+    assert_eq!(topics[1]["students_participating"], 1);
     assert_eq!(topics[0]["claims"][0]["name"], "新甲群");
     assert_eq!(topics[1]["claims"][0]["name"], "同名群");
     {
@@ -170,7 +174,14 @@ async fn groups_regroup_and_deletion_are_scoped_to_one_activity_topic(pool: PgPo
     assert_eq!(d["activities"][0]["topics"][1]["completed"], 1);
     let d = json_body(send(&app, get("/api/dashboard/class", Some(&a.admin))).await).await;
     assert_eq!(d["masked"], true);
-    assert_eq!(d["activities"], json!([]));
+    assert_eq!(
+        d["activities"],
+        json!([{"activity_id": act, "title": "多題活動", "topics": [
+            {"topic_id": t1, "title": "第一題", "students_participating": 0},
+            {"topic_id": t2, "title": "第二題", "students_participating": 1},
+        ]}]),
+        "管理者只看得到每題的參與人數"
+    );
 }
 
 #[tokio::test]

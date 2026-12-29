@@ -1,60 +1,134 @@
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
+use axum::{extract::MatchedPath, http::Method};
 use tracing::Span;
 
 use crate::{
     AppState,
-    observability::metrics::{InFlightGuard, Metrics},
+    observability::metrics::{InFlightGuard, InFlightRef, Metrics},
     observability::trace_spans::{self, AsyncTraceAnchor},
 };
 
 pub(crate) const FALLBACK_ROUTE: &str = "<fallback>";
 
+/// 路由模板標籤：命中路由時直接沿用 Axum 的 `MatchedPath`（底層是 `Arc<str>`，clone 零堆積配置）。
+#[doc(hidden)]
+#[derive(Clone)]
+pub enum RouteLabel {
+    Matched(MatchedPath),
+    Static(&'static str),
+}
+
+impl RouteLabel {
+    #[inline]
+    pub(crate) fn from_matched(matched: Option<&MatchedPath>) -> Self {
+        match matched {
+            Some(path) => Self::Matched(path.clone()),
+            None => Self::Static(FALLBACK_ROUTE),
+        }
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Matched(path) => path.as_str(),
+            Self::Static(s) => s,
+        }
+    }
+}
+
+impl From<&'static str> for RouteLabel {
+    fn from(s: &'static str) -> Self {
+        Self::Static(s)
+    }
+}
+
 /// 一個已完成的請求；只含路由模板與固定的 error code，不含原始 URL、header 或 body。
-pub(crate) struct RequestLogEntry {
+#[doc(hidden)]
+pub struct RequestLogEntry {
     pub request_id: String,
     pub trace_id: String,
     pub span_id: String,
-    pub method: String,
-    pub route: String,
+    pub method: Method,
+    pub route: RouteLabel,
     pub status: u16,
     pub duration_ms: u64,
-    pub error_code: Option<String>,
+    pub error_code: Option<&'static str>,
+    pub dynamic_error_code: Option<String>,
 }
 
-/// `/ready` 的成功探測（容器健康檢查每 30 秒一次）不寫 access log，否則每天約 2,880 行。
+impl RequestLogEntry {
+    #[inline]
+    pub(crate) fn error_code_str(&self) -> Option<&str> {
+        self.error_code.or(self.dynamic_error_code.as_deref())
+    }
+}
+
+/// `/ready` 的成功探測（容器健康檢查每 30 秒一次）不寫 access log。
 /// 失敗的探測仍照常記錄，方便排查。
-pub(crate) fn is_quiet_probe(route: &str, status: u16) -> bool {
+#[doc(hidden)]
+pub fn is_quiet_probe(route: &str, status: u16) -> bool {
     route == "/ready" && (200..300).contains(&status)
 }
 
-pub(crate) fn record(span: &Span, entry: &RequestLogEntry) {
-    if is_quiet_probe(&entry.route, entry.status) {
+/// 統一一般回應與 SSE 串流結束時的 4 步收尾：統計、追蹤錨點、Prometheus 指標與 access log。
+pub(crate) fn finish_request(
+    state: &AppState,
+    span: &Span,
+    entry: &RequestLogEntry,
+    anchor: Option<&AsyncTraceAnchor>,
+    elapsed: Duration,
+    extra_trace_failure: bool,
+) {
+    state.request_stats.record(entry.status, entry.duration_ms);
+    if let Some(anchor) = anchor {
+        trace_spans::finish_with_anchor(state, anchor, entry.status, elapsed, extra_trace_failure);
+    }
+    state.metrics.record_http_request(
+        entry.method.as_str(),
+        entry.route.as_str(),
+        entry.status,
+        elapsed,
+        entry.error_code_str(),
+    );
+    record(span, entry);
+}
+
+#[doc(hidden)]
+pub fn record(span: &Span, entry: &RequestLogEntry) {
+    let route = entry.route.as_str();
+    if is_quiet_probe(route, entry.status) {
         return;
     }
+    let method = entry.method.as_str();
+    let error_code = entry.error_code_str();
     span.in_scope(|| {
         if entry.status >= 500 {
             tracing::error!(
                 request_id = %entry.request_id,
                 trace_id = %entry.trace_id,
                 span_id = %entry.span_id,
-                method = %entry.method,
-                route = %entry.route,
+                method,
+                route,
                 status = entry.status,
                 duration_ms = entry.duration_ms,
-                error_code = entry.error_code.as_deref(),
+                error_code,
                 "request completed"
             );
-        } else if entry.status >= 400 || entry.error_code.is_some() {
+        } else if entry.status >= 400 || error_code.is_some() {
             tracing::warn!(
                 request_id = %entry.request_id,
                 trace_id = %entry.trace_id,
                 span_id = %entry.span_id,
-                method = %entry.method,
-                route = %entry.route,
+                method,
+                route,
                 status = entry.status,
                 duration_ms = entry.duration_ms,
-                error_code = entry.error_code.as_deref(),
+                error_code,
                 "request completed"
             );
         } else {
@@ -62,12 +136,12 @@ pub(crate) fn record(span: &Span, entry: &RequestLogEntry) {
                 request_id = %entry.request_id,
                 trace_id = %entry.trace_id,
                 span_id = %entry.span_id,
-                method = %entry.method,
-                route = %entry.route,
+                method,
+                route,
                 status = entry.status,
                 duration_ms = entry.duration_ms,
                 // None 時不輸出這個欄位，與 API 的 null 一致
-                error_code = entry.error_code.as_deref(),
+                error_code,
                 "request completed"
             );
         }
@@ -138,7 +212,7 @@ pub(crate) struct StreamLog {
     entry: Option<RequestLogEntry>,
     outcome: SseOutcome,
     state: AppState,
-    anchor: Arc<AsyncTraceAnchor>,
+    anchor: Option<Arc<AsyncTraceAnchor>>,
     _in_flight: InFlightGuard,
 }
 
@@ -148,7 +222,7 @@ impl StreamLog {
         started: Instant,
         entry: RequestLogEntry,
         state: AppState,
-        anchor: Arc<AsyncTraceAnchor>,
+        anchor: Option<Arc<AsyncTraceAnchor>>,
         in_flight: InFlightGuard,
     ) -> Self {
         Self {
@@ -174,81 +248,69 @@ impl Drop for StreamLog {
         };
         let elapsed = self.started.elapsed();
         entry.duration_ms = elapsed.as_millis() as u64;
-        entry.error_code = self.outcome.error_code().map(str::to_string);
-        self.state
-            .request_stats
-            .record(entry.status, entry.duration_ms);
-        trace_spans::finish_with_anchor(
+        entry.error_code = None;
+        entry.dynamic_error_code = self.outcome.error_code().map(str::to_string);
+        finish_request(
             &self.state,
-            &self.anchor,
-            entry.status,
+            &self.span,
+            &entry,
+            self.anchor.as_deref(),
             elapsed,
-            entry.error_code.is_some(),
+            entry.error_code_str().is_some(),
         );
-        self.state.metrics.record_http_request(
-            &entry.method,
-            &entry.route,
-            entry.status,
-            elapsed,
-            entry.error_code.as_deref(),
-        );
-        record(&self.span, &entry);
     }
 }
 
-/// 非 SSE 請求處理期間的 RAII 守衛：持有 `InFlightGuard`，正常完成或交棒給 `StreamLog` 時
-/// 透過 [`Self::disarm`] 解除武裝；若用戶端在回應產生前斷線或發生 panic 導致 future 被丟棄，
-/// 會在 `Drop` 時寫出結構化的 `request aborted` 警告日誌、累加 `socrates_http_requests_aborted_total`
-/// 並釋放 `in_flight`。
-pub(crate) struct RequestGuard {
+/// 非 SSE 請求處理期間的 RAII 守衛：借用 `Metrics` 並在建立時對分片 in-flight 加一、
+/// 正常完成或交棒給 `StreamLog` 時透過 [`Self::disarm`] 解除武裝（零 `Arc` clone）；
+/// 若用戶端在回應產生前斷線或發生 panic 導致 future 被丟棄，會在 `Drop` 時寫出結構化的
+/// `request aborted` 警告日誌、累加 `socrates_http_requests_aborted_total` 並釋放 `in_flight`。
+#[doc(hidden)]
+pub struct RequestGuard<'a> {
     span: Span,
     started: Instant,
     entry: Option<RequestLogEntry>,
-    metrics: Arc<Metrics>,
-    in_flight: Option<InFlightGuard>,
+    metrics: &'a Metrics,
+    armed: bool,
 }
 
-impl RequestGuard {
-    pub fn new(
-        span: Span,
-        started: Instant,
-        entry: RequestLogEntry,
-        metrics: Arc<Metrics>,
-        in_flight: InFlightGuard,
-    ) -> Self {
+impl<'a> RequestGuard<'a> {
+    #[doc(hidden)]
+    pub fn new(span: Span, started: Instant, entry: RequestLogEntry, metrics: &'a Metrics) -> Self {
+        metrics.inc_http_in_flight();
         Self {
             span,
             started,
             entry: Some(entry),
             metrics,
-            in_flight: Some(in_flight),
+            armed: true,
         }
     }
 
-    pub fn disarm(mut self) -> (InFlightGuard, RequestLogEntry) {
-        let in_flight = self
-            .in_flight
-            .take()
-            .expect("RequestGuard disarmed at most once");
+    #[doc(hidden)]
+    pub fn disarm(mut self) -> (InFlightRef<'a>, RequestLogEntry) {
+        self.armed = false;
         let entry = self
             .entry
             .take()
             .expect("RequestGuard disarmed at most once");
-        (in_flight, entry)
+        (InFlightRef::adopt(self.metrics), entry)
     }
 }
 
-impl Drop for RequestGuard {
+impl Drop for RequestGuard<'_> {
     fn drop(&mut self) {
-        let Some(_in_flight) = self.in_flight.take() else {
+        if !self.armed {
             return;
-        };
+        }
+        self.metrics.dec_http_in_flight();
         let Some(entry) = self.entry.take() else {
             return;
         };
         let duration_ms = self.started.elapsed().as_millis() as u64;
-        self.metrics
-            .record_http_aborted(&entry.method, &entry.route);
+        let method = entry.method.as_str();
+        let route = entry.route.as_str();
+        self.metrics.record_http_aborted(method, route);
         let panicking = std::thread::panicking();
         let reason = if panicking {
             "panic"
@@ -261,8 +323,8 @@ impl Drop for RequestGuard {
                     request_id = %entry.request_id,
                     trace_id = %entry.trace_id,
                     span_id = %entry.span_id,
-                    method = %entry.method,
-                    route = %entry.route,
+                    method,
+                    route,
                     duration_ms,
                     reason,
                     "request aborted"
@@ -272,8 +334,8 @@ impl Drop for RequestGuard {
                     request_id = %entry.request_id,
                     trace_id = %entry.trace_id,
                     span_id = %entry.span_id,
-                    method = %entry.method,
-                    route = %entry.route,
+                    method,
+                    route,
                     duration_ms,
                     reason,
                     "request aborted"
@@ -285,34 +347,7 @@ impl Drop for RequestGuard {
 
 #[cfg(test)]
 mod tests {
-    use std::{io, sync::Mutex};
-
-    use serde_json::Value;
-    use tracing_subscriber::fmt::MakeWriter;
-
     use super::*;
-
-    #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-
-    struct Sink(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Sink {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> MakeWriter<'a> for Captured {
-        type Writer = Sink;
-        fn make_writer(&'a self) -> Sink {
-            Sink(self.0.clone())
-        }
-    }
 
     #[test]
     fn stream_outcome_reads_the_error_code_across_chunk_boundaries() {
@@ -344,153 +379,5 @@ mod tests {
         outcome.observe(b": keep-alive\n\n");
         outcome.observe(b"event: done\ndata: {}\n\n");
         assert_eq!(outcome.error_code(), None);
-    }
-
-    #[test]
-    fn successful_ready_probes_are_not_logged() {
-        assert!(is_quiet_probe("/ready", 200));
-        assert!(!is_quiet_probe("/ready", 503));
-        assert!(!is_quiet_probe("/health", 200));
-        assert!(!is_quiet_probe("/api/conversations/{id}", 200));
-    }
-
-    #[test]
-    fn record_uses_severity_matching_outcome_and_includes_trace_fields() {
-        let captured = Captured::default();
-        let subscriber = crate::observability::logging::json_subscriber()
-            .with_env_filter(crate::observability::logging::env_filter(Some("info")))
-            .with_writer(captured.clone())
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
-        let span = tracing::info_span!("http_request");
-
-        for (status, error_code) in [
-            (200, None),
-            (404, Some("not_found")),
-            (500, Some("internal")),
-            (200, Some("ai_unavailable")),
-        ] {
-            record(
-                &span,
-                &RequestLogEntry {
-                    request_id: "req-1".into(),
-                    trace_id: "4bf92f3577b34da6a3ce929d0e0e4736".into(),
-                    span_id: "00f067aa0ba902b7".into(),
-                    method: "GET".into(),
-                    route: "/api/test".into(),
-                    status,
-                    duration_ms: 12,
-                    error_code: error_code.map(str::to_string),
-                },
-            );
-        }
-
-        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
-        let lines: Vec<Value> = out
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
-        assert_eq!(lines.len(), 4);
-        assert_eq!(lines[0]["level"], "INFO");
-        assert_eq!(lines[1]["level"], "WARN");
-        assert_eq!(lines[2]["level"], "ERROR");
-        assert_eq!(lines[3]["level"], "WARN");
-        for line in &lines {
-            assert_eq!(
-                line["fields"]["trace_id"],
-                "4bf92f3577b34da6a3ce929d0e0e4736"
-            );
-            assert_eq!(line["fields"]["span_id"], "00f067aa0ba902b7");
-        }
-    }
-
-    #[test]
-    fn request_guard_records_abort_only_when_dropped_without_disarm() {
-        let captured = Captured::default();
-        let subscriber = crate::observability::logging::json_subscriber()
-            .with_env_filter(crate::observability::logging::env_filter(Some("info")))
-            .with_writer(captured.clone())
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
-
-        let metrics = Arc::new(Metrics::new());
-        let span = tracing::info_span!("http_request");
-        let make_entry = |route: &str| RequestLogEntry {
-            request_id: "req-guard".into(),
-            trace_id: "4bf92f3577b34da6a3ce929d0e0e4736".into(),
-            span_id: "00f067aa0ba902b7".into(),
-            method: "POST".into(),
-            route: route.into(),
-            status: 0,
-            duration_ms: 0,
-            error_code: None,
-        };
-
-        let g_ok = RequestGuard::new(
-            span.clone(),
-            Instant::now(),
-            make_entry("/api/ok"),
-            metrics.clone(),
-            metrics.track_http_in_flight(),
-        );
-        let (in_flight, entry) = g_ok.disarm();
-        assert_eq!(entry.route, "/api/ok");
-        drop(in_flight);
-
-        {
-            let _g_aborted = RequestGuard::new(
-                span.clone(),
-                Instant::now(),
-                make_entry("/api/aborted"),
-                metrics.clone(),
-                metrics.track_http_in_flight(),
-            );
-        }
-
-        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _g_panicked = RequestGuard::new(
-                span,
-                Instant::now(),
-                make_entry("/api/panicked"),
-                metrics.clone(),
-                metrics.track_http_in_flight(),
-            );
-            panic!("SECRET-GUARD-PANIC-PAYLOAD");
-        }));
-        assert!(panicked.is_err());
-
-        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
-        assert!(!out.contains("SECRET-GUARD-PANIC-PAYLOAD"));
-        let lines: Vec<Value> = out
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0]["level"], "WARN");
-        assert_eq!(lines[0]["fields"]["message"], "request aborted");
-        assert_eq!(lines[0]["fields"]["reason"], "client_disconnected");
-        assert_eq!(lines[0]["fields"]["route"], "/api/aborted");
-        assert_eq!(lines[0]["fields"]["method"], "POST");
-        assert_eq!(
-            lines[0]["fields"]["trace_id"],
-            "4bf92f3577b34da6a3ce929d0e0e4736"
-        );
-        assert_eq!(lines[0]["fields"]["span_id"], "00f067aa0ba902b7");
-        assert!(lines[0]["fields"]["duration_ms"].is_u64());
-
-        assert_eq!(lines[1]["level"], "ERROR");
-        assert_eq!(lines[1]["fields"]["message"], "request aborted");
-        assert_eq!(lines[1]["fields"]["reason"], "panic");
-        assert_eq!(lines[1]["fields"]["route"], "/api/panicked");
-
-        let prom = metrics.render_recorded();
-        assert!(prom.contains("socrates_http_requests_in_flight 0"));
-        assert!(prom.contains(
-            "socrates_http_requests_aborted_total{method=\"POST\",route=\"/api/aborted\"} 1"
-        ));
-        assert!(prom.contains(
-            "socrates_http_requests_aborted_total{method=\"POST\",route=\"/api/panicked\"} 1"
-        ));
-        assert!(!prom.contains("route=\"/api/ok\""));
     }
 }

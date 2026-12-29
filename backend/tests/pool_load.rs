@@ -123,7 +123,10 @@ async fn measure(options: PgConnectOptions) {
             .connect_with(options.clone())
             .await
             .unwrap();
-        let app = test_app(pool);
+        // 量的是連線池，不能被頻率與並發上限擋下
+        let mut config = test_config();
+        config.api_limits = unlimited_api();
+        let app = test_app_with_config(pool, FakeAi::with(vec![]), config);
         for path in PATHS {
             let res = app.clone().oneshot(get(path, Some(&cookie))).await.unwrap();
             assert_eq!(
@@ -162,7 +165,7 @@ async fn measure(options: PgConnectOptions) {
 #[ignore = "壓力測量，手動執行：cargo test --test pool_load -- --ignored --nocapture"]
 async fn find_highest_sustainable_load_per_pool_size(pool: PgPool) {
     let options: PgConnectOptions = (*pool.connect_options()).clone();
-    // 在自己的多執行緒 runtime 執行：sqlx::test 預設的單執行緒 runtime 會讓 CPU 先成為瓶頸，量不到連線池。
+    // 在自己的多執行緒 runtime 執行。
     std::thread::spawn(move || {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()

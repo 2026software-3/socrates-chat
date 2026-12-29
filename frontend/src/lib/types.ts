@@ -47,6 +47,11 @@ export type Activity = {
   created_at: string
 }
 
+export type ListedActivity = Activity & {
+  students_participating: number
+  students_total: number
+}
+
 export type TopicProgress = {
   title_pending?: boolean
   topic_id: string
@@ -65,14 +70,21 @@ export type StudentActivity = Activity & {
   completed: boolean
 }
 
-export type Available = { activities: StudentActivity[]; topics: Topic[] }
+export type StudentCatalogTopic = Topic & {
+  /** 題目書單中可用的書目數。 */
+  book_count: number
+  /** 本人對這題的個人練習場數，含已封存。 */
+  practice_count: number
+}
+
+export type Available = { activities: StudentActivity[]; topics: StudentCatalogTopic[] }
 
 export type ConversationStatus = 'active' | 'ended'
 
 export type Conversation = {
   title_pending?: boolean
   id: string
-  /** 這位學生的第幾場對話（「TAV.」版號），建立後不變 */
+  /** 這位學生的第幾場對話（「ΠΙΝ.」版號），建立後不變 */
   conversation_number: number
   activity_id: string | null
   activity_title: string | null
@@ -81,7 +93,6 @@ export type Conversation = {
   description: string
   language: string
   status: ConversationStatus
-  stage: 1 | 2 | 3
   turn_count: number
   converge_ready: boolean
   created_at: string
@@ -139,7 +150,7 @@ export type BookRecommendation = RecommendationReference & {
   question: string
 }
 export type RecommendationView = {
-  status: 'waiting_for_summary' | 'pending' | 'ready' | 'no_results' | 'failed' | 'interrupted'
+  status: 'waiting_for_summary' | 'not_started' | 'unavailable' | 'pending' | 'ready' | 'no_results' | 'failed' | 'interrupted'
   recommendations: BookRecommendation[]
   teacher_reference_list: RecommendationReference[]
   error_code: string | null
@@ -148,6 +159,9 @@ export type RecommendationView = {
 }
 
 export type SummaryView = {
+  starting_point?: string | null
+  key_question?: string | null
+  take_away_question?: string | null
   status: SummaryStatus
   stance: string | null
   reasons: string | null
@@ -171,7 +185,21 @@ export type LocalizedText = { zh_tw: string; en: string; es: string }
 
 export type RadarDimension = { id: string; name: LocalizedText; description: LocalizedText }
 
+export type ExplorationView = {
+  /** null: uncapped axis evidence; absent: legacy cap 100. */
+  axis_cap?: number | null
+  schema_version: string
+  parameter_version: string | null
+  status: 'complete' | 'partial' | 'unavailable'
+  experimental: boolean
+  axes: { branch_id: string; label: string; score: number; debt: number; stance_summary: string; evidence_refs: string[]; status: 'active' | 'superseded' }[]
+  remaining_questions: { id: string; branch_id: string; question: string; critical: boolean }[]
+  termination_reason: string | null
+}
+
 export type RadarView = {
+  exploration?: ExplorationView
+  /** Absent only for older servers; stance allows unknown (omitted) dimension scores. */
   scale?: 'legacy' | 'stance'
   status: RadarStatus
   retryable: boolean
@@ -191,6 +219,7 @@ export type TeacherSummary = {
   ended_at: string
   student_user_id: string
   student_name: string | null
+  student_number?: string | null
   student_email: string
   language: Lang
   stance: string | null
@@ -207,6 +236,7 @@ export type Transcript = {
   title: string
   language: Lang
   ended_at: string
+  turn_count: number
   student_user_id: string
   student_name: string | null
   messages: Message[]
@@ -231,6 +261,8 @@ export type StudentRow = {
 export type ClaimGroup = {
   name: string | null
   other: boolean
+  /** 「未明確表態」群：這些人已算在 `students_without_position`，不可重複加總 */
+  no_position: boolean
   count: number
   reasons: string[]
 }
@@ -246,6 +278,8 @@ export type TopicDistribution = {
   topic_id: string
   title: string
   completed: number
+  students_participating: number
+  students_without_position: number
   claims: ClaimGroup[]
   ungrouped: number
 }
@@ -263,21 +297,32 @@ export type PersonalDashboard = {
     title: string
     title_pending?: boolean
     ended_at: string | null
-    stage: 1 | 2 | 3
     turn_count: number
     stance: string | null
     claim: string | null
   }[]
 }
 
-export type ClassDashboard = {
-  /** 管理者身分看不到分析結果（S-02.2），只有人數 */
-  masked: boolean
+export type TopicParticipation = Pick<TopicDistribution, 'topic_id' | 'title' | 'students_participating'>
+
+/** 教師的論點分布。 */
+export type TeacherClassDashboard = {
+  masked: false
   students_total: number
   students_participating: number
   completed: number
   activities: ActivityDistribution[]
 }
+
+/** 管理者看不到分析結果（S-02.2），`masked` 為 `true`；參與人數是真實數字。 */
+export type AdminClassDashboard = {
+  masked: true
+  students_total: number
+  students_participating: number
+  activities: { activity_id: string; title: string; topics: TopicParticipation[] }[]
+}
+
+export type ClassDashboard = TeacherClassDashboard | AdminClassDashboard
 
 export type EmailList = { emails: string[] }
 
@@ -288,6 +333,9 @@ export type AdminList = {
 
 export type Classroom = {
   ai_model_missing?: boolean
+  student_count?: number
+  active_activity_count?: number
+  next_closes_at?: string | null
   is_archived: boolean
   id: string
   name: string
@@ -297,11 +345,17 @@ export type Classroom = {
   updated_at: string
 }
 
+/** `GET /api/classrooms` 的一列：一定帶教室統計。 */
+export type ClassroomListItem = Classroom &
+  Required<Pick<Classroom, 'ai_model_missing' | 'student_count' | 'active_activity_count' | 'next_closes_at'>>
+
 export type ImportErrorReason = 'missing_fields' | 'invalid_format'
 
 export type RosterImportResult = {
   added: number
   existing: number
+  /** 格式錯誤的總筆數；`invalid` 只列前 20 筆 */
+  errors: number
   invalid: { line: number; reason: ImportErrorReason }[]
   credentials?: { student_number: string; temporary_password: string }[]
 }
@@ -309,7 +363,6 @@ export type RosterImportResult = {
 export type StreamDone = {
   message_id: string
   question_type: string | null
-  stage: 1 | 2 | 3
   suggest_end: boolean
   ended?: boolean
 }
@@ -327,7 +380,12 @@ export type AiUsage = {
 
 export type KeyStatus = 'ok' | 'invalid' | 'rate_limited' | 'quota_exhausted'
 
-export type AiProvider = { id: string; name: string }
+export type AiProvider = {
+  id: string
+  name: string
+  /** 轉接供應商：對話會再轉給實際執行模型的其他公司 */
+  gateway: boolean
+}
 
 export type ModelList = { provider: string; status: 'ok' | 'no_key' | 'unavailable'; models: string[] }
 
@@ -401,6 +459,13 @@ export type SystemAiKey = {
   unreported_requests_30d: number
 }
 
+export interface OffTopicModelItem {
+  provider: string
+  provider_name: string
+  model: string
+  method: 'decisions' | 'json'
+}
+
 export type SystemAiOverview = {
   source: 'database' | 'host_file'
   routing_enabled: boolean
@@ -412,6 +477,8 @@ export type SystemAiOverview = {
     fallbacks: { provider: string; provider_name: string; model: string }[]
   } | null
   host_model: string
+  off_topic_enabled: boolean
+  off_topic_model?: (OffTopicModelItem & { fallbacks: OffTopicModelItem[] }) | null
   keys: SystemAiKey[]
   providers: AiProvider[]
 }

@@ -74,7 +74,7 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
         {view && !view.dimensions ? (
           <div className="space-y-3">
             <p role="status">{t('admin.dimensions.pending')}</p>
-            <Button disabled={pending || generating} onClick={() => void retry()}>
+            <Button type="button" disabled={pending || generating} onClick={() => void retry()}>
               {t(pending || generating ? 'admin.dimensions.generating' : 'admin.dimensions.retry')}
             </Button>
           </div>
@@ -98,7 +98,7 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm">{t('admin.dimensions.translationPending')}</p>
                 {/* 產生時翻譯失敗的語言要能補翻；重試同一個端點，後端只補待完成語言的名稱與說明 */}
-                <Button size="sm" variant="outline" disabled={pending || generating} onClick={() => void retry()}>
+                <Button type="button" size="sm" variant="outline" disabled={pending || generating} onClick={() => void retry()}>
                   {t(pending || generating ? 'admin.dimensions.translating' : 'admin.dimensions.retryTranslation')}
                 </Button>
               </div>

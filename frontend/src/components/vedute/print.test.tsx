@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
   ArrowRight,
@@ -21,34 +21,30 @@ import { Meta } from './meta'
 import { PlateCard, PlateCardSkeleton } from './plate-card'
 import { SkeletonRegion } from './skeleton'
 import { StackBar, StackBarSkeleton } from './stack-bar'
-import { StageScale, StageScaleSkeleton } from './stage-scale'
 import { Stamp, StampSkeleton } from './stamp'
 import { StatusChip } from './status-chip'
 import { WorkRow, WorkRowSkeleton } from './work-row'
-
-const STAGES = ['釐清', '論證', '挑戰'] as const
 
 describe('Stamp', () => {
   it('renders prefix and numeral (string or integer) across tones and marks decorative by default', () => {
     const { container } = render(
       <>
-        <Stamp prefix="TAV." numeral={12} tone="aerugo" />
-        <Stamp prefix="QVAEST." numeral="IV" tone="caeruleum" size="sm" />
-        <Stamp prefix="ACTVM" numeral={2} tone="ochra" ariaLabel="活動二" />
+        <Stamp prefix="ΠΙΝ." numeral={12} tone="aerugo" />
+        <Stamp prefix="QVAEST." numeral="4" tone="caeruleum" size="sm" />
+        <Stamp prefix="ΠΡΑΞ." numeral={2} tone="ochra" ariaLabel="活動二" />
       </>,
     )
 
-    expect(screen.getByText('TAV.')).toBeVisible()
-    expect(screen.getByText('XII')).toBeVisible()
-    expect(screen.getByText('QVAEST.')).toBeVisible()
-    expect(screen.getByText('IV')).toBeVisible()
-    expect(screen.getByText('II')).toBeVisible()
+    expect(screen.getByText('ΠΙΝ.')).toBeVisible()
+    expect(screen.getByText('12')).toBeVisible()
+    expect(screen.getByText('ΖΗΤ.')).toBeVisible()
+    expect(screen.getByText('4')).toBeVisible()
+    expect(screen.getByText('2')).toBeVisible()
 
     const stamps = container.querySelectorAll('[data-vedute-stamp]')
     expect(stamps).toHaveLength(3)
     expect(stamps[0]).toHaveAttribute('aria-hidden', 'true')
     expect(stamps[0]).toHaveAttribute('data-tone', 'aerugo')
-    expect(stamps[1]).toHaveAttribute('data-compact-prefix', 'true')
     expect(stamps[1]).toHaveAttribute('data-size', 'sm')
     expect(stamps[2]).toHaveAttribute('aria-label', '活動二')
     expect(stamps[2]).not.toHaveAttribute('aria-hidden')
@@ -71,7 +67,7 @@ describe('DirectoryRow', () => {
         <DirectoryRow
           variant="status"
           tone="active"
-          stamp={<Stamp prefix="TAV." numeral={12} tone="aerugo" />}
+          stamp={<Stamp prefix="ΠΙΝ." numeral={12} tone="aerugo" />}
           title="電車難題"
           status={<StatusChip tone="active">進行中</StatusChip>}
           meta={
@@ -80,7 +76,7 @@ describe('DirectoryRow', () => {
               <Meta icon={Clock} label="時間" value="今天 14:20" />
             </>
           }
-          trailing={<StageScale round={8} roundLabel="8 回合" labels={STAGES} ariaLabel="追問階段" />}
+          trailing={<span>8 回合</span>}
           actions={
             <Button onClick={onContinue}>
               繼續對話
@@ -126,7 +122,7 @@ describe('DirectoryRow', () => {
     const { container } = render(
       <>
         <SkeletonRegion loadingLabel="正在載入對話列表">
-          <DirectoryRowSkeleton variant="status" showStage />
+          <DirectoryRowSkeleton variant="status" />
           <DirectoryRowSkeleton variant="topic" />
         </SkeletonRegion>
         <button>Next</button>
@@ -170,7 +166,7 @@ describe('PlateCard', () => {
           }
         />
         <PlateCard
-          numeral="II"
+          numeral={2}
           title="2025 邏輯導論"
           archived
           action={
@@ -183,8 +179,8 @@ describe('PlateCard', () => {
       </>,
     )
 
-    expect(screen.getByText('CLASSIS I')).toBeVisible()
-    expect(screen.getByText('CLASSIS II')).toBeVisible()
+    expect(screen.getByText('ΤΑΞΙΣ 1')).toBeVisible()
+    expect(screen.getByText('ΤΑΞΙΣ 2')).toBeVisible()
     expect(screen.getByText('軟體工程')).toBeVisible()
     expect(screen.getByText('2025 邏輯導論')).toBeVisible()
 
@@ -207,43 +203,6 @@ describe('PlateCard', () => {
 
     rerender(<PlateCardSkeleton metaCount={0} />)
     expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3)
-  })
-})
-
-describe('StageScale', () => {
-  it('derives stage from round (including round 0) and highlights current stage in full mode', () => {
-    const { rerender } = render(<StageScale round={0} labels={STAGES} ariaLabel="追問階段" />)
-    const list = screen.getByRole('list', { name: '追問階段' })
-    const items = within(list).getAllByRole('listitem')
-    expect(items).toHaveLength(3)
-    expect(items[0]).toHaveAttribute('aria-current', 'step')
-    expect(items[1]).not.toHaveAttribute('aria-current')
-
-    rerender(<StageScale round={8} roundLabel="8 回合" labels={STAGES} ariaLabel="追問階段" />)
-    expect(screen.getByText('8 回合')).toBeVisible()
-    const updated = within(screen.getByRole('list', { name: '追問階段' })).getAllByRole('listitem')
-    expect(updated[1]).toHaveAttribute('aria-current', 'step')
-    expect(updated[0]).toHaveAttribute('data-state', 'done')
-    expect(updated[1]).toHaveAttribute('data-state', 'current')
-    expect(updated[2]).toHaveAttribute('data-state', 'upcoming')
-  })
-
-  it('renders compact single-line variant with only the current stage label', () => {
-    render(<StageScale variant="compact" round={3} roundLabel="回合 3" labels={STAGES} ariaLabel="追問階段" />)
-    expect(screen.getByText('回合 3')).toBeVisible()
-    expect(screen.getByText('釐清')).toBeVisible()
-    expect(screen.queryByText('論證')).not.toBeInTheDocument()
-    expect(screen.queryByText('挑戰')).not.toBeInTheDocument()
-  })
-
-  it('renders StageScaleSkeleton for full and compact variants', () => {
-    const { container } = render(
-      <>
-        <StageScaleSkeleton variant="full" showRound />
-        <StageScaleSkeleton variant="compact" showRound />
-      </>,
-    )
-    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(5)
   })
 })
 
@@ -385,6 +344,16 @@ describe('StackBar', () => {
     expect(screen.getByText('拉桿救五人')).toBeVisible()
     expect(screen.getByText('14')).toBeVisible()
     expect(screen.getByText('未表態')).toBeVisible()
+  })
+
+  it('hatches segments and legend swatches that reuse a hue', () => {
+    const { container } = render(
+      <StackBar segments={[{ label: '甲', value: 2, tone: 'caeruleum' }, { label: '丁', value: 1, tone: 'caeruleum-hatch' }]} />,
+    )
+    const [solid, hatched] = container.querySelectorAll('[data-vedute-segment]')
+    expect(solid).not.toHaveClass('hatch')
+    expect(hatched).toHaveClass('hatch')
+    expect(screen.getByText('丁').previousElementSibling).toHaveClass('hatch')
   })
 
   it('handles empty and zero-total datasets without NaN widths and supports compact inline mode', () => {

@@ -5,22 +5,25 @@ test('shows progress and confirms deletion from edit mode', async ({ page, login
   await page.evaluate(() => sessionStorage.setItem('socrates:e2e-conversation-list', 'list'))
   await page.goto('/conversations')
   const row = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: '勇氣是一種知識嗎？' }) })
-  const stage = row.getByRole('list', { name: '追問階段' })
-  await expect(stage.getByText('論證')).toBeVisible()
+  await expect(row.getByRole('img', { name: 'ΠΙΝ. 14' })).toContainText('14')
+  await expect(page.getByRole('img', { name: 'ΠΙΝ. 3' })).toContainText('3')
+  await expect(page.locator('[data-vedute-stage-scale]')).toHaveCount(0)
+  await expect(row.getByRole('link', { name: /繼續對話/ })).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
-  const progressBox = await stage.boundingBox()
-  const continueBox = await row.getByRole('link', { name: /繼續對話/ }).boundingBox()
-  expect(progressBox!.y).toBeLessThan(continueBox!.y + continueBox!.height)
-  expect(continueBox!.y).toBeLessThan(progressBox!.y + progressBox!.height)
   if (testInfo.project.name === 'mobile') {
-    // 標題一行：印章對齊標題＋第一行資訊
-    const [stamp, heading, source] = await Promise.all([
-      row.locator('[data-vedute-stamp]').boundingBox(), row.locator('.type-h3').boundingBox(),
-      row.getByText('個人練習', { exact: true }).boundingBox(),
+    // 印章 64，和標題＋資訊那一塊垂直置中（按鈕列在下一行，不算）
+    const [stamp, block] = await Promise.all([
+      row.locator('[data-vedute-stamp]').boundingBox(), row.locator('.type-h3').locator('xpath=..').boundingBox(),
     ])
-    expect(heading!.height).toBe(27)
-    const center = (heading!.y + source!.y + source!.height) / 2
-    expect(Math.abs(stamp!.y + stamp!.height / 2 - center)).toBeLessThanOrEqual(1)
+    expect(stamp!.height).toBe(64)
+    expect(Math.abs(stamp!.y + stamp!.height / 2 - (block!.y + block!.height / 2))).toBeLessThanOrEqual(1)
+  }
+  if (testInfo.project.name !== 'mobile') {
+    // 平板與桌機：狀態標籤和右側按鈕同一條中線
+    const [status, action] = await Promise.all([
+      row.getByText('進行中', { exact: true }).boundingBox(), row.getByRole('link', { name: /繼續對話/ }).boundingBox(),
+    ])
+    expect(Math.abs(status!.y + status!.height / 2 - (action!.y + action!.height / 2))).toBeLessThanOrEqual(1)
   }
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation-list.png')
@@ -83,3 +86,17 @@ test('shows an empty list and recovers from a read error', async ({ page, loginA
   await page.getByRole('button', { name: '重試' }).click()
   await expect(page.getByRole('heading', { name: '勇氣是一種知識嗎？' })).toBeVisible()
 })
+
+for (const [lang, resume, clarify] of [['en', 'Continue', 'Clarify'], ['es', 'Continuar', 'Aclarar']] as const) {
+  test(`shows the localized action without stages in ${lang}`, async ({ page, loginAs }) => {
+    await loginAs('student')
+    await page.evaluate(() => sessionStorage.setItem('socrates:e2e-conversation-list', 'list'))
+    await page.goto('/conversations')
+    await page.getByRole('button', { name: '合成學生' }).click()
+    await page.getByLabel('語言').selectOption(lang)
+    await page.keyboard.press('Escape')
+    const row = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: '勇氣是一種知識嗎？' }) })
+    await expect(row.getByRole('link', { name: `${resume}: 勇氣是一種知識嗎？` })).toBeVisible()
+    await expect(row.getByText(clarify)).toHaveCount(0)
+  })
+}

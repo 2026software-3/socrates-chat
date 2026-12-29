@@ -86,18 +86,19 @@ describe('shadcn 變數對應到 Vedute token', () => {
 })
 
 describe('字型', () => {
-  it('改用 Noto Serif TC 與 IM FELL English，移除 Inter 與 Noto Sans', () => {
+  it('改用 Noto Serif TC、GFS Didot 與 IM FELL English，移除 Inter、Noto Sans 與 IM FELL English SC', () => {
     expect(index).not.toMatch(/inter|noto-sans/i)
     expect(index).toMatch(/@fontsource-variable\/noto-serif-tc/)
-    expect(index).toMatch(/@fontsource\/im-fell-english-sc/)
+    expect(index).not.toMatch(/im-fell-english-sc/)
     expect(index).toMatch(/@fontsource\/im-fell-english\//)
     expect(declared(tokens, 'font-sans')).toMatch(/^'Noto Serif TC Variable'/)
-    expect(declared(tokens, 'font-latin')).toMatch(/^'IM FELL English SC'/)
+    expect(index).toMatch(/@fontsource\/gfs-didot\/greek/)
+    expect(declared(tokens, 'font-greek')).toMatch(/^'GFS Didot'/)
     expect(declared(tokens, 'font-chalk')).toMatch(/^'IM FELL English'/)
   })
 })
 
-describe('文字樣式（Figma Title/Text/Latin）', () => {
+describe('文字樣式（Figma Title/Text/Greek）', () => {
   const STYLES: Array<[string, string, string, string]> = [
     ['type-h1', '28px', '36px', '900'],
     ['type-h2', '22px', '31px', '700'],
@@ -105,9 +106,9 @@ describe('文字樣式（Figma Title/Text/Latin）', () => {
     ['type-body', '15px', '26px', '400'],
     ['type-body-strong', '15px', '26px', '700'],
     ['type-note', '13px', '21px', '400'],
-    ['type-latin-label', '17px', '22px', '400'],
-    ['type-latin-numeral', '20px', '24px', '400'],
-    ['type-latin-small', '12px', '1.2', '400'],
+    ['type-greek-label', '17px', '22px', '400'],
+    ['type-greek-small', '12px', '1.2', '400'],
+    ['type-legend', '12px', '17px', '400'],
     ['type-chalk-note', '15px', '20px', '400'],
   ]
 

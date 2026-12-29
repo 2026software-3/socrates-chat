@@ -25,6 +25,17 @@ test('sleeps whose length is a variable are not flagged', () => {
   assert.deepEqual(rules('tokio::time::sleep(delay).await;'), [])
 })
 
+test('polling loops that give up within 5 seconds are flagged on the loop line', () => {
+  const poll = (loop, sleep) =>
+    [`    for _ in ${loop} {`, '        if done() {', '            return;', '        }', `        ${sleep}`, '    }'].join('\n')
+  assert.deepEqual(scan(poll('0..200', 'tokio::time::sleep(Duration::from_millis(10)).await;')).map((f) => [f.rule, f.line]), [
+    ['short-poll', 1],
+  ])
+  assert.deepEqual(rules(poll('0..1000', 'tokio::time::sleep(Duration::from_millis(10)).await;')), [])
+  assert.deepEqual(rules(poll('0..=199', 'sleep(std::time::Duration::from_millis(25)).await;')), [])
+  assert.deepEqual(rules(poll('0..3', 'send(&app).await;')), [])
+})
+
 test('elapsed() and before_acquire are flagged', () => {
   assert.deepEqual(rules('assert!(started.elapsed() < Duration::from_secs(8));'), ['elapsed'])
   assert.deepEqual(rules('.before_acquire(move |_, _| {'), ['pool-acquire-count'])

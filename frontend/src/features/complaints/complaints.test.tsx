@@ -55,11 +55,16 @@ describe('complaint form', () => {
 
   it('limits the description to 2000 characters and shows the count', async () => {
     mockMe(makeMe({ student: true }))
+    const calls = mockSubmit()
     renderApp(null, { route: '/complaint' })
     const box = await screen.findByLabelText('問題描述')
-    expect(box).toHaveAttribute('maxlength', '2000')
     await userEvent.type(box, '你好')
     expect(screen.getByText('2 / 2000')).toBeInTheDocument()
+    await userEvent.paste('字'.repeat(1999))
+    expect(box).toHaveValue(`你好${'字'.repeat(1999)}`)
+    expect(screen.getByText('目前 2001 字，最多 2000 字，請縮短後再送出。')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    expect(calls.count).toBe(0)
   })
 
   it('attaches the conversation id only when opened from a conversation, and says so', async () => {
@@ -129,7 +134,7 @@ describe('complaint form', () => {
 })
 
 describe('report link in a conversation', () => {
-  it('links the conversation page to the form with the conversation id', async () => {
+  it('opens the form with the conversation id from the conversation page menu', async () => {
     const { makeDetail } = await import('@/features/chat/test-data')
     mockMe(makeMe({ student: true }))
     server.use(
@@ -137,7 +142,11 @@ describe('report link in a conversation', () => {
       http.get('/api/conversations/c1/summary', () => apiError(404, 'not_found')),
     )
     renderApp(null, { route: '/conversations/c1' })
-    const link = await screen.findByRole('link', { name: '回報此對話的問題' })
-    expect(link).toHaveAttribute('href', '/complaint?conversation=c1')
+    // 進行中的對話把回報收在頁首的「更多操作」裡（#1025）
+    await userEvent.click(await screen.findByRole('button', { name: '更多操作' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: '回報此對話的問題' }))
+    expect(await screen.findByLabelText('問題描述')).toBeInTheDocument()
+    // 帶著對話 id 時表單才會註明「不含對話內容」
+    expect(screen.getByText(/不含對話內容/)).toBeInTheDocument()
   })
 })

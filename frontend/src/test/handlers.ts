@@ -1,11 +1,20 @@
 import { http, HttpResponse } from 'msw'
+import { makeConversation } from '@/features/chat/test-data'
 
 export const defaultHandlers = [
+  // 學生首頁用它判斷首次使用；預設已有對話，指引不出現
+  http.get('/api/conversations', () => HttpResponse.json({ items: [makeConversation()], next_cursor: null })),
   http.get('/api/conversations/:id/recommendations', () => HttpResponse.json({ status: 'no_results', recommendations: [], teacher_reference_list: [], error_code: null, retry_at: null, can_retry: false })),
   http.get('/api/books/:id/editions', () => HttpResponse.json([])),
   http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: [] })),
   http.get('/api/me/usage', () => HttpResponse.json({ used: 0, limit: 200, window_secs: 86400, resets_in_secs: null })),
+  http.get('/api/parts', () => HttpResponse.json([])),
+  http.get('/api/outfits', () => HttpResponse.json([1, 2, 3].map((number) => (
+    { number, active: number === 1, clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null }
+  )))),
   http.get('/api/points', () => HttpResponse.json({ balance: 0 })),
+  http.get('/api/points/daily', () => HttpResponse.json([])),
+  http.get('/api/points/history', () => HttpResponse.json({ items: [], next_cursor: null })),
   http.get('/api/announcements', () => HttpResponse.json({ maintenance: false, announcements: [] })),
   http.get('/api/notifications', () => HttpResponse.json([])),
   http.get('/api/classrooms/:id/ai-provider', () => HttpResponse.json({ provider: null })),
@@ -42,6 +51,13 @@ export const defaultHandlers = [
       diagnostic_breakdown: [],
     })
   }),
+  http.get('/api/book-works', () => HttpResponse.json([])),
+  http.get('/api/admin/system-ai', () =>
+    HttpResponse.json({
+      source: 'env', routing_enabled: true, encryption_configured: true, setting: null, host_model: 'synthetic',
+      off_topic_enabled: false, off_topic_model: null, providers: [], keys: [],
+    }),
+  ),
   http.get('/api/admin/audit-logs', () => HttpResponse.json({ items: [], next_cursor: null })),
   http.get('/api/admin/ai-jobs', () =>
     HttpResponse.json({

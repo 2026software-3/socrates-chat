@@ -26,6 +26,11 @@ npm run test:e2e        # Playwright：點擊測試、截圖、axe（本機瀏�
 npm run test:e2e:linux  # 同上，但在官方 Playwright Docker image 裡跑（與 CI 相同，比對進版控的基準截圖）
 ```
 
+啟動開發伺服器後，可直接開啟 [Vedute 元件總覽](http://localhost:5173/__design)，免登入。
+頁面使用合成資料，切換預覽角色或操作殼層連結只會改變示例。執行
+`npm run test:e2e:linux -- vedute-components` 比對三種寬度的基準截圖。
+正式建置若包含 `/__design` 路徑或 `src/design/` 模組，Vite 會讓建置失敗。
+
 後端 API 說明見 [`docs/api/api-reference.md`](../docs/api/api-reference.md)。
 
 ## 目錄慣例
@@ -46,8 +51,14 @@ tests/e2e/      Playwright 點擊測試、截圖與 axe（S-11.6）；__screensh
 
 1. 建立 `src/features/<name>/`，在 `index.tsx` 匯出 `Feature`（路由＋導覽，各自標明 `access`: `member`／`teacher`／`admin`）。
 2. 在 `messages.ts` 用 `defineMessages` 寫三種語言的翻譯；鍵名加功能前綴。三種語言的鍵值不一致時 `tsc` 會失敗，`i18n.test.ts` 也會檢查。
-3. 把 `Feature` 加進 `src/app/routes.tsx`，把 `messages` 加進 `src/i18n/index.tsx`。
+3. 把 `Feature` 加進 `src/app/routes.tsx`，把 `messages` 加進 `src/i18n/index.tsx`；只有教職員頁面用到的加進 `src/i18n/staff.ts`，學生就不必下載。教職員頁面載入前就會用到的鍵（導覽列、學生頁面共用的提示）放 `src/i18n/staff-shell.messages.ts`，放錯時 `first-load.test.ts` 會失敗。
 4. 用 `renderApp`＋`mockMe`＋`server.use(http.get(...))` 寫測試；沒被處理的請求會直接讓測試失敗。
+
+中文字型另有一份只含介面與對話常用字的子集（`src/styles/ui-font.css`），省去下載整片切片。新文案用到子集沒有的字時畫面不受影響，只是多下載一片；累積太多時 `ui-font.test.ts` 會失敗，在 repo 根目錄執行 `uv run scripts/ui-font/build.py` 重新產生。
+
+### 3D 蘇格拉底
+
+元件用法、新增部件與產生縮圖見 [`src/components/vedute/companion/README.md`](src/components/vedute/companion/README.md)；開發時在 `/__design/companion` 試穿。
 
 ### 測試
 
@@ -98,6 +109,7 @@ tests/e2e/      Playwright 點擊測試、截圖與 axe（S-11.6）；__screensh
   這個 example 不進正式映像、不改 `main.rs`；代價是 `main.rs` 的組裝（讀設定、背景工作啟動）沒被涵蓋。
 - **測試**放在 `tests/fullstack/*.spec.ts`，設定在 `playwright.fullstack.config.ts`（只跑 Chromium、單一寬度、不比截圖、一次一個測試，
   因為共用一個資料庫）。帳號與假 AI 回覆的常數在 `tests/fullstack/accounts.ts`，要與 `e2e_server.rs` 一致。
+- **契約**：每個測試收到的 API 回應都會對照 `docs/api/openapi.json`；`contract.spec.ts` 以三種身分讀取全部 GET 端點。
 - **執行**需要一個**可丟棄的空 PostgreSQL**（`e2e_server` 會跑 migration 並寫入固定帳號與本次執行隨機產生的密碼，絕不能指向真實資料庫）：
 
   ```bash

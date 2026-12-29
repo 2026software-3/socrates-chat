@@ -1,55 +1,58 @@
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
-import { AssistantRuntimeProvider, useAuiState, useLocalRuntime, type ThreadMessageLike } from '@assistant-ui/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { AssistantRuntimeProvider, useAuiState, useLocalRuntime } from '@assistant-ui/react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Link } from 'react-router'
-import { ArrowRight } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router'
+import { ArrowRight, ChartColumn, Eye, Flag, Network } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { useConversationWorkspace } from '@/components/vedute/shell/shell-context'
 import { Button as VeduteButton } from '@/components/vedute/button'
-import companion from '@/assets/dialogue-companion.png'
+import { InfoHint } from '@/components/vedute/info-hint'
+import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import { MoreMenu } from '@/components/vedute/more-menu'
+import { DialoguePortrait } from '@/features/chat/dialogue-portrait'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { createChatAdapter } from '@/features/chat/chat-adapter'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
+import { dropUnsent, syncSavedThread, toThreadMessages } from '@/features/chat/saved-thread'
+import { useChatDraft } from '@/lib/use-chat-draft'
 import { useMessageSource } from '@/features/chat/use-message-source'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
 import { createVoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
+import { roundsOf } from '@/features/chat/argument-tree'
 import { ChatThread } from '@/features/chat/chat-thread'
+import { createEditHandoff, MessageEditProvider, useMessageEdit } from '@/features/chat/message-edit-context'
 import { DiscussionCompleted, EndConfirmation } from '@/features/chat/dialogue-end-dialogs'
-import { ResponsiveStageScale } from '@/features/chat/stage-indicator'
-import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
+import type { OnDeviceTranslations } from '@/lib/use-on-device-translation'
 import { RecommendationsPanel } from '@/features/chat/recommendations-panel'
 import { translate, useI18n, useT } from '@/i18n'
 import { DEFAULT_LANG, isLang } from '@/i18n/define'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
+import { roundFromHash } from '@/lib/round-hash'
+import { useServerResource } from '@/lib/use-server-resource'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
+
+function showSummary(element: HTMLElement) {
+  element.scrollIntoView?.({ block: 'start' })
+  element.focus({ preventScroll: true })
+}
 
 export type SummaryTiming = { pollMs?: number; maxPollMs?: number }
 
-function toInitialMessages(detail: ConversationDetail): ThreadMessageLike[] {
-  return detail.messages.map((m) => ({
-    id: m.id,
-    role: m.role === 'student' ? 'user' : 'assistant',
-    content: [{ type: 'text', text: m.content }],
-    createdAt: new Date(m.created_at),
-    ...(m.role === 'ai' ? { status: { type: 'complete', reason: 'stop' } as const } : {}),
-  }))
-}
-
 export function ConversationView({ detail, pollMs, maxPollMs }: { detail: ConversationDetail } & SummaryTiming) {
   const t = useT()
-  // 切換介面語言會重新載入詳情；用新的詳情重建對話串會打斷進行中的回覆，assistant-ui 也找不到原本的訊息而丟錯
   const [loaded] = useState(detail)
   const [status, setStatus] = useState<ConversationStatus>(detail.status)
-  const [stage, setStage] = useState(detail.stage)
   const [suggestEnd, setSuggestEnd] = useState(detail.suggest_end)
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState<unknown>()
   const [completionOpen, setCompletionOpen] = useState(false)
+  const [unsentNotice, setUnsentNotice] = useState(false)
+  const [keptLastId, setKeptLastId] = useState<string>()
   const [hasClosingRemark, setHasClosingRemark] = useState(detail.messages.at(-1)?.question_type === 'wrap_up')
   // 後端沒算回合的學生訊息（被打斷、沒聽到回覆的接話）：標題列的回合數要扣掉它們
   const [uncounted, setUncounted] = useState(() =>
@@ -61,6 +64,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   const language = useLatestLanguage(lang)
 
   const voiceTurns = useMemo(() => createVoiceTurns(), [])
+  const editHandoff = useMemo(() => createEditHandoff(), [])
 
   const adapter = useMemo(
     () =>
@@ -69,23 +73,28 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         takeSource: messageSource.take,
         takeLanguage: language.take,
         takeVoiceTurn: voiceTurns.take,
+        takeEdit: editHandoff.take,
         persistedIds: loaded.messages.filter((m) => m.role === 'student').map((m) => m.id),
+        savedIds: loaded.messages.map((m) => m.id),
         onSent: (sent) => {
           if (sent.auto_ended) setStatus('ended')
         },
-        onEnded: () => setStatus('ended'),
+        onEnded: ({ unsent }) => {
+          setStatus('ended')
+          if (unsent) setUnsentNotice(true)
+        },
         onDone: (done) => {
-          setStage(done.stage)
           setSuggestEnd(done.suggest_end)
           setHasClosingRemark(done.question_type === 'wrap_up' && Boolean(done.ended))
           // AI 的結束語：討論已結束、總結產生中
           if (done.ended) setStatus('ended')
         },
       }),
-    [loaded, messageSource, language, voiceTurns],
+    [loaded, messageSource, language, voiceTurns, editHandoff],
   )
-  const initialMessages = useMemo(() => toInitialMessages(loaded), [loaded])
+  const initialMessages = useMemo(() => toThreadMessages(loaded), [loaded])
   const runtime = useLocalRuntime(adapter, { initialMessages })
+  useChatDraft(runtime, loaded.id, status === 'ended')
 
   const resumed = useRef(false)
   useEffect(() => {
@@ -111,30 +120,87 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         api
           .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
           .then((d) => {
-            setStage(d.stage)
             setSuggestEnd(d.suggest_end)
             setHasClosingRemark(d.status === 'ended' && d.messages.at(-1)?.question_type === 'wrap_up')
             setStatus(d.status)
-            const students = runtime.thread.getState().messages.filter((m) => m.role === 'user').length
+            const shown = runtime.thread.getState().messages
+            // 語音對話送出的訊息沒有經過 adapter 拿到後端 ID；順序對得上時補上，之後才能編輯
+            if (shown.length === d.messages.length && shown.every((m, i) => (m.role === 'user') === (d.messages[i]?.role === 'student'))) {
+              adapter.adoptServerIds(shown.map((m, i) => [m.id, d.messages[i]!.id] as const))
+            }
+            const students = shown.filter((m) => m.role === 'user').length
             setUncounted(Math.max(0, students - d.turn_count))
           })
           .catch((e: unknown) => console.warn('[voice] could not refresh the conversation:', e))
       },
     }
-  }, [loaded, lang, runtime, voiceTurns])
+  }, [loaded, lang, runtime, voiceTurns, adapter])
+
+  // 編輯會刪掉之後的訊息，其中可能有沒算回合的接話：照後端改寫後的回合數重算要扣掉幾則
+  const recountRounds = useCallback(() => {
+    // 改寫後的訊息自己算一回合，所以先把扣除數壓在其他學生訊息的則數以內，避免等待時顯示負數。
+    // 在 updater 裡讀對話串：這時 append 換上的分支才已生效
+    setUncounted((n) => {
+      const shownStudents = runtime.thread.getState().messages.filter((m) => m.role === 'user').length
+      return Math.min(n, Math.max(0, shownStudents - 1))
+    })
+    api
+      .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
+      .then((d) => {
+        // 學生訊息數與回合數都取自同一份回應：等待期間又送出的訊息不會被當成沒算回合的接話
+        const students = d.messages.filter((m) => m.role === 'student').length
+        setUncounted(Math.max(0, students - d.turn_count))
+      })
+      .catch((e: unknown) => console.warn('[edit] could not refresh the round count:', e))
+  }, [loaded.id, runtime])
+
+  const loadFinalDetail = useCallback(async (path: string, signal: AbortSignal) => {
+    // 被拒絕的訊息不等補讀結果就移除，補讀失敗時也不會留在紀錄裡
+    const refusedId = adapter.refusedId()
+    if (refusedId !== undefined) dropUnsent(runtime, refusedId, adapter.serverIdOf, signal, setKeptLastId)
+    const latest = await api.get<ConversationDetail>(path, signal)
+    if (latest.status === 'ended' && !signal.aborted) syncSavedThread(runtime, latest, signal)
+    return latest
+  }, [runtime, adapter])
 
   const ended = status === 'ended'
+  // 同頁結束時才補讀最終詳情，並讓對話串與後端一致（可能在另一個分頁聊完）。失敗時可單獨重試，不影響總結。
+  const needsFinalDetail = ended && loaded.status !== 'ended'
+  const finalDetail = useServerResource(
+    needsFinalDetail ? `/api/conversations/${detail.id}?language=${lang}` : null,
+    loadFinalDetail,
+  )
+  const saved = detail.status === 'ended' ? detail : finalDetail.data
+  const final = saved?.status === 'ended' ? saved : undefined
+  const unsentToast = useMemo<ToastNotification | null>(
+    () => unsentNotice ? { id: 'unsent', kind: 'error', message: t('chat.ended.unsent') } : null,
+    [unsentNotice, t],
+  )
+  const messageEdit = useMessageEdit({
+    conversationId: loaded.id,
+    enabled: !ended && !detail.classroom_archived,
+    adapter,
+    runtime,
+    handoff: editHandoff,
+    takeLanguage: language.take,
+    onEdited: recountRounds,
+  })
   const desktop = useMediaQuery('(min-width: 1024px)', false)
   const activeFocusActions = useConversationWorkspace(ended ? 'read-only' : 'active')
   const viewport = useRef<HTMLDivElement>(null)
   const endedTitle = useRef<HTMLHeadingElement>(null)
   const endedSummary = useRef<HTMLElement>(null)
+  const [radarDetail, setRadarDetail] = useState<HTMLElement | null>(null)
   const completionTarget = useRef<'review' | 'summary'>('review')
   const guidingQuestion = useMemo(
     () => pickGuidingQuestion(detail.id, detail.guiding_questions ?? []),
     [detail.id, detail.guiding_questions],
   )
+  // 切換帳號語言時，總結重新載入會暫時卸載書單。只在這個對話頁重用譯文與進行中的翻譯。
+  const [recommendationTranslations] = useState<OnDeviceTranslations>(() => new Map())
   const [summaryReady, setSummaryReady] = useState(false)
+  const [realtimeLive, setRealtimeLive] = useState(false)
+  const navigate = useNavigate()
 
   async function endDiscussion() {
     if (ending) return
@@ -152,9 +218,31 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     }
   }
 
+  // 從邏輯樹返回時直接停在總結；只看進頁當下的網址
+  const { hash } = useLocation()
+  const returning = useRef(hash === '#summary' && detail.status === 'ended')
+  const summaryRef = useCallback((element: HTMLElement | null) => {
+    endedSummary.current = element
+    if (!element || !returning.current) return
+    returning.current = false
+    showSummary(element)
+  }, [])
+
+  // 從邏輯樹的原句過來：依回合標出，不比對文字，因為原句的個資可能被遮住
+  const round = useMemo(() => {
+    const number = loaded.status === 'ended' ? roundFromHash(hash) : null
+    const messages = number === null ? undefined : roundsOf(loaded.messages)[number - 1]
+    return number !== null && messages ? { number, ids: messages.map((message) => message.id) } : undefined
+  }, [loaded, hash])
+
   function goToSummary() {
-    endedSummary.current?.scrollIntoView?.({ block: 'start' })
-    endedSummary.current?.focus({ preventScroll: true })
+    if (endedSummary.current) showSummary(endedSummary.current)
+  }
+
+  function reviewConversation() {
+    if (viewport.current) viewport.current.scrollTop = 0
+    if (document.scrollingElement) document.scrollingElement.scrollTop = 0
+    endedTitle.current?.focus({ preventScroll: true })
   }
 
   function dismissCompletion(target: 'review' | 'summary') {
@@ -164,25 +252,42 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
   function restoreCompletionFocus() {
     if (completionTarget.current === 'summary') goToSummary()
-    else endedTitle.current?.focus({ preventScroll: true })
+    else reviewConversation()
   }
 
-  const endControl = (
-    <EndDiscussion ended={ended} suggestEnd={suggestEnd} pending={ending} error={endError}
-      onClearError={() => setEndError(undefined)} onConfirm={endDiscussion} />
+  const reportPath = `/complaint?conversation=${encodeURIComponent(detail.id)}`
+  // 頁首「結束討論」旁：隱私鎖頭與「更多」（回報此對話的問題），輸入區因此只佔一列（#1025，2026-12-20）
+  const endControl = ended ? null : (
+    // 鎖頭與更多是 44×44 圖示鈕，觸控區互相重疊 8 讓圖示靠近（留白 20）；結束討論與更多圖示的留白也約 20
+    <div className="flex items-center">
+      <div className="flex items-center -space-x-2">
+      <InfoHint kind="privacy" standalone label={t('chat.privacyLabel')}>
+        <span className="flex flex-col gap-2">
+          <span>{t('chat.privacy')}</span>
+          {realtimeLive ? <span>{t('voice.realtime.privacy')}</span> : null}
+        </span>
+      </InfoHint>
+      <MoreMenu label={t('chat.more')} items={[{ label: t('complaints.report'), icon: Flag, onSelect: () => navigate(reportPath) }]} />
+      </div>
+      <span className="ms-1">
+        <EndDiscussion ended={ended} suggestEnd={suggestEnd} pending={ending} error={endError}
+          onClearError={() => setEndError(undefined)} onConfirm={endDiscussion} />
+      </span>
+    </div>
   )
   const report = (
-    <VeduteButton variant="link" className="dialogue-report" asChild>
-      <Link to={`/complaint?conversation=${encodeURIComponent(detail.id)}`}>{t('complaints.report')}</Link>
+    <VeduteButton variant="link" className="dialogue-report whitespace-normal" asChild>
+      <Link to={reportPath}>{t('complaints.report')}</Link>
     </VeduteButton>
   )
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
+      <MessageEditProvider value={messageEdit}>
       {desktop && activeFocusActions ? createPortal(endControl, activeFocusActions) : null}
       <div className={ended ? 'min-w-0' : 'contents'}>
       <div className={ended ? 'dialogue-workspace dialogue-ended-workspace min-h-0' : 'dialogue-workspace min-h-0 flex-1'}>
-        <header className="dialogue-topic min-w-0">
+        <header data-guide-shell="" className="dialogue-topic min-w-0">
           <p className="type-note mb-3 hidden text-ink-soft lg:block">{t('chat.design.topic')}</p>
           <div className="dialogue-topic-main flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -193,83 +298,106 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           </div>
           {!ended && <div className="dialogue-end">{!desktop || !activeFocusActions ? endControl : null}</div>}
           <div className="dialogue-aside hidden min-h-0 flex-1 flex-col gap-4 lg:flex">
-            {/* 進行中對話的思考脈絡（#77）與名詞查詢（#64）還沒有資料，完成後再放回入口 */}
-            {ended && (
-              <aside aria-label={t('chat.design.overview')} className="dialogue-map-summary flex flex-col gap-3 border border-ink-faint p-4">
-                <div className="flex items-baseline justify-between gap-2">
-                  <h2 className="type-h2">{t('chat.design.thinkingMap')}</h2>
-                  <span className="type-note text-ink-soft">{t('chat.design.overview')}</span>
-                </div>
-                <p className="type-note text-ink-soft">{t('chat.end.treeLocation')}</p>
-              </aside>
-            )}
-            <div className="dialogue-portrait mt-auto flex min-h-0 items-end justify-center">
-              <img src={companion} alt="" width={351} height={659} className="h-full w-auto max-w-full object-contain" />
-            </div>
+            <DialoguePortrait desktop={desktop} />
           </div>
         </header>
 
-        <div className="dialogue-progress flex items-center gap-2 lg:items-start lg:justify-between">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <RoundCount uncounted={uncounted} />
-            {!ended && suggestEnd && <span className="type-note text-ink-soft">{t('chat.suggestEnd.title')}</span>}
-            {ended && <span className="type-note text-ink-soft">{t('chat.end.readonlyShort')}</span>}
-          </div>
-          <ResponsiveStageScale stage={stage} />
+        <div className="dialogue-progress flex flex-wrap items-baseline gap-2">
+          <RoundCount uncounted={uncounted} saved={final?.turn_count} />
+          {!ended && suggestEnd && <span className="type-note text-ink-soft">{t('chat.suggestEnd.title')}</span>}
+          {ended && <span className="type-note text-ink-soft">{t('chat.end.readonlyShort')}</span>}
         </div>
 
         <ChatThread
           opening={guidingQuestion ?? translate(isLang(detail.language) ? detail.language : DEFAULT_LANG, 'chat.thread.start')}
-          initialLastId={loaded.messages.at(-1)?.id}
+          initialLastId={final ? final.messages.at(-1)?.id : keptLastId ?? loaded.messages.at(-1)?.id}
           showComposer={!ended}
-          showUnanswered={!hasClosingRemark}
+          showUnanswered={final ? final.messages.at(-1)?.question_type !== 'wrap_up' : !hasClosingRemark}
           composerDisabled={ending}
           language={lang}
           onVoiceSource={(s: RecognitionSource) => messageSource.set(s)}
           realtime={realtime}
-          footer={!ended ? report : <div className="flex flex-col gap-2 border-t border-paper-deep pt-3 lg:mx-6 lg:mb-5 lg:flex-row lg:items-center lg:justify-between">
+          onRealtimeLiveChange={setRealtimeLive}
+          footer={!ended ? undefined : <div className="relative flex flex-col gap-2 border-t border-paper-deep pt-3 lg:mx-6 lg:mb-5 lg:flex-row lg:items-center lg:justify-between">
+            <Toast notification={unsentToast} dismissLabel={t('voice.dismiss')} onDismiss={() => setUnsentNotice(false)} placement="anchor" />
             <p className="type-note text-ink-soft">{t('chat.ended.readonly')}</p>
             <VeduteButton variant="primary" onClick={goToSummary}>{t('chat.end.summary')}<ArrowRight aria-hidden /></VeduteButton>
           </div>}
           viewport={viewport}
+          round={round}
         />
       </div>
         {ended ? (
-          <section ref={endedSummary} tabIndex={-1} aria-label={t('chat.end.summary')} className="mx-auto w-full max-w-3xl scroll-mt-18 space-y-4 px-4 py-6 md:px-8">
+          <section
+            ref={summaryRef}
+            tabIndex={-1}
+            aria-label={t('chat.end.summary')}
+            className="mx-auto flex w-full max-w-192 scroll-mt-18 flex-col gap-6 px-4 py-6 wrap-anywhere md:px-6 lg:grid lg:max-w-262 lg:grid-cols-[minmax(0,1fr)_--spacing(94)] lg:items-start lg:py-10"
+          >
             <SummaryPanel
               conversationId={detail.id}
+              conversationNumber={detail.conversation_number}
               topicTitle={detail.title}
-              turnCount={detail.turn_count}
+              turnCount={final?.turn_count}
+              onRetryDetail={needsFinalDetail && finalDetail.error !== undefined && !finalDetail.loading ? finalDetail.reload : undefined}
+              classroomActivity={detail.activity_id != null}
               classroomName={detail.classroom_name}
-              endedAt={detail.ended_at}
+              endedAt={saved?.ended_at}
               pollMs={pollMs}
               maxPollMs={maxPollMs}
               onReadyChange={setSummaryReady}
             />
-            {summaryReady ? <RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
-            {summaryReady ? <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
-            <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
-            {report}
             {summaryReady ? (
-              <div className="flex justify-end pt-2">
-                <VeduteButton asChild variant="primary" className="w-full sm:w-auto">
+              <>
+                <div className="min-w-0 empty:hidden"><RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} detailsRef={setRadarDetail} /></div>
+                <div className="min-w-0 empty:hidden lg:col-span-2">
+                  <RecommendationsPanel
+                    conversationId={detail.id}
+                    sourceLanguage={final?.language}
+                    translations={recommendationTranslations}
+                    pollMs={pollMs}
+                    maxPollMs={maxPollMs}
+                  />
+                </div>
+              </>
+            ) : null}
+            <div className="flex min-w-0 flex-col gap-3 lg:col-span-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end">
+              <VeduteButton variant="quiet" className="whitespace-normal" onClick={reviewConversation}>
+                <Eye aria-hidden />{t('chat.summary.reviewConversation')}
+              </VeduteButton>
+              <VeduteButton asChild variant="quiet">
+                <Link to={`/conversations/${detail.id}/argument-tree`}><Network aria-hidden />{t('chat.tree.button')}</Link>
+              </VeduteButton>
+              {radarDetail ? (
+                <VeduteButton variant="quiet" className="whitespace-normal" onClick={() => {
+                  radarDetail.scrollIntoView({ block: 'center' })
+                  radarDetail.focus({ preventScroll: true })
+                }}>
+                  <ChartColumn aria-hidden />{t('chat.summary.radarDetails')}
+                </VeduteButton>
+              ) : null}
+              {report}
+              {summaryReady ? (
+                <VeduteButton asChild variant="primary" className="w-full lg:w-auto">
                   <Link to="/conversations">{t('chat.summary.backToConversations')}<ArrowRight aria-hidden /></Link>
                 </VeduteButton>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </section>
         ) : null}
       </div>
       {completionOpen && <DiscussionCompleted title={detail.title} onReview={() => dismissCompletion('review')}
         onSummary={() => dismissCompletion('summary')} onRestore={restoreCompletionFocus} />}
+      </MessageEditProvider>
     </AssistantRuntimeProvider>
   )
 }
 
 /** 回合數扣掉後端沒計入的接話，並跟著對話串即時更新。 */
-function RoundCount({ uncounted }: { uncounted: number }) {
+function RoundCount({ uncounted, saved }: { uncounted: number; saved?: number }) {
   const t = useT()
-  const count = useAuiState((s) => s.thread.messages.filter((m) => m.role === 'user').length) - uncounted
+  const shown = useAuiState((s) => s.thread.messages.filter((m) => m.role === 'user').length) - uncounted
+  const count = saved ?? shown
   return <span className="type-note text-ink-soft lg:type-h3 lg:font-medium">{t('chat.round', { count })}</span>
 }
 

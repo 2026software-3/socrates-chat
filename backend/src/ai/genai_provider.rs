@@ -5,7 +5,6 @@
 use std::{
     fmt,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -13,10 +12,13 @@ use futures_util::StreamExt;
 pub use genai::adapter::AdapterKind;
 use genai::{
     ModelIden, ModelSpec, ServiceTarget,
-    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, JsonSpec, Usage},
+    chat::{
+        ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, JsonSpec, ReasoningEffort, Usage,
+    },
     resolver::{AuthData, Endpoint},
     webc,
 };
+use serde_json::json;
 
 use crate::{
     ai::{
@@ -28,10 +30,10 @@ use crate::{
 
 /// 串流時能用 JSON schema 強制回覆格式的供應商（依各家文件）：
 /// OpenAI、xAI、Mistral 走 Chat Completions 的 `response_format: json_schema`；
-/// Gemini 走 `responseJsonSchema`；Anthropic 走 `output_config.format`。
+/// Gemini 走 `responseJsonSchema`；Anthropic 走 `output_config.format`。OpenRouter 只有部分模型支援，
+/// 所以儲存前會實際測試（[`is_gateway`]）。
 ///
-/// 不納入：Groq（文件寫明結構化輸出不支援串流）、DeepSeek（`response_format` 只有 `json_object`，
-/// 不是 schema）、Together 與 Fireworks（文件沒說明串流下的行為）。這些維持分隔標記格式。
+/// Groq、DeepSeek、Together、Fireworks 與 Nebius 維持分隔標記格式。
 ///
 /// 支援與否有的看模型（Anthropic、Mistral 的少數模型）。模型不接受時請求會被 400／422 拒絕，
 /// 或收下了卻沒照格式回；兩種情況 `reply::generate` 都會改用分隔標記格式重送。
@@ -43,7 +45,14 @@ pub fn adapter_supports_structured_chat(adapter: AdapterKind) -> bool {
             | AdapterKind::Anthropic
             | AdapterKind::Xai
             | AdapterKind::Mistral
+            | AdapterKind::OpenRouter
     )
+}
+
+/// 轉接供應商：自己不執行模型，把對話再轉給其他公司。每個模型背後的公司與支援的功能都不同，
+/// 所以只收串流時能照 JSON schema 回覆的模型，每次請求也限制能轉給誰（見 [`AiTarget::options`]）。
+pub fn is_gateway(adapter: AdapterKind) -> bool {
+    matches!(adapter, AdapterKind::OpenRouter)
 }
 
 #[derive(Clone)]
@@ -72,6 +81,41 @@ impl AiTarget {
     /// 這個目標的供應商串流時能不能用 JSON schema 強制格式，見 [`adapter_supports_structured_chat`]。
     pub fn supports_structured_chat(&self) -> bool {
         adapter_supports_structured_chat(self.adapter)
+    }
+
+    /// 把 genai 的錯誤轉成 [`AiError`]，並套用轉接供應商自己的錯誤格式。
+    fn error(&self, error: &genai::Error) -> AiError {
+        let mut classified = classify(error);
+        if is_gateway(self.adapter) {
+            // 開始產生後才發生的錯誤是 HTTP 200，狀態碼寫在事件的 `code`
+            if let genai::Error::ChatResponse { body, .. } = error
+                && let Some(status) = body["code"].as_u64().and_then(|c| u16::try_from(c).ok())
+            {
+                classified =
+                    AiError::classified(status_class(status, None)).with_http_status(status);
+            }
+            // 無效的 key 是 401；403 是這一則內容被審核或帳號規則擋下
+            if classified.http_status == Some(403) {
+                classified.class = Failure::ServiceError;
+            }
+        }
+        classified.with_model(&self.model)
+    }
+
+    fn options(&self) -> ChatOptions {
+        let mut options = ChatOptions::default().with_capture_usage(true);
+        if is_gateway(self.adapter) {
+            // 只轉給支援請求中所有參數（含 JSON schema）、而且不收集資料的公司；沒有符合的就回錯誤
+            options = options.with_extra_body(json!({
+                "provider": {"require_parameters": true, "data_collection": "deny"}
+            }));
+        }
+        if matches!(self.adapter, AdapterKind::OpenRouter | AdapterKind::Nebius) {
+            // genai 會把模型名稱結尾的 `-max`、`-high` 等拆成推理強度，但這兩家的模型 ID 本來就可能這樣結尾
+            // （例如 `qwen/qwen3-max`）。指定 token 預算時不拆名稱，而 Chat Completions 也不會送出這個值。
+            options = options.with_reasoning_effort(ReasoningEffort::Budget(0));
+        }
+        options
     }
 
     fn service_target(&self) -> ServiceTarget {
@@ -146,16 +190,19 @@ pub struct GenaiProvider {
 
 impl GenaiProvider {
     pub fn last_usage(&self) -> TokenUsage {
-        *self.usage.lock().expect("usage lock poisoned")
+        *crate::mutex::lock(&self.usage)
     }
-}
 
-impl GenaiProvider {
     async fn stream(
         &self,
         req: AiRequest,
         schema: Option<ReplySchema>,
     ) -> Result<AiStream, AiError> {
+        let trace = crate::observability::diagnostics::current_trace();
+        if let Some(t) = &trace {
+            t.note(1, &self.target.model);
+            t.request_sent();
+        }
         let messages = req
             .messages
             .into_iter()
@@ -165,11 +212,11 @@ impl GenaiProvider {
             })
             .collect();
         let chat_req = ChatRequest::new(messages).with_system(req.system);
-        let mut options = ChatOptions::default().with_capture_usage(true);
+        let mut options = self.target.options();
         if let Some(schema) = schema {
             options = options.with_response_format(JsonSpec::new(schema.name, schema.schema));
         }
-        let model = self.target.model.clone();
+        let target = self.target.clone();
 
         let response = self
             .client
@@ -179,24 +226,29 @@ impl GenaiProvider {
                 Some(&options),
             )
             .await
-            .map_err(|e| classify(&e).with_model(&model))?;
+            .map_err(|e| self.target.error(&e))?;
 
         let usage = self.usage.clone();
         let stream = response.stream.filter_map(move |event| {
             let usage = usage.clone();
-            let model = model.clone();
+            let target = target.clone();
+            let trace = trace.clone();
             async move {
                 match event {
                     Ok(ChatStreamEvent::Chunk(chunk)) => Some(Ok(AiChunk::Text(chunk.content))),
                     Ok(ChatStreamEvent::ReasoningChunk(_)) => Some(Ok(AiChunk::ReasoningStarted)),
                     Ok(ChatStreamEvent::End(end)) => {
                         if let Some(u) = end.captured_usage {
-                            *usage.lock().expect("usage lock poisoned") = TokenUsage::from(&u);
+                            let measured = TokenUsage::from(&u);
+                            if let Some(t) = &trace {
+                                t.usage(measured.input, measured.output);
+                            }
+                            *crate::mutex::lock(&usage) = measured;
                         }
                         None
                     }
                     Ok(_) => None,
-                    Err(e) => Some(Err(classify(&e).with_model(&model))),
+                    Err(e) => Some(Err(target.error(&e))),
                 }
             }
         });
@@ -223,12 +275,24 @@ impl AiProvider for GenaiProvider {
     }
 
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        let trace = crate::observability::diagnostics::current_trace();
+        if let Some(t) = &trace {
+            t.note(1, &self.target.model);
+            t.request_sent();
+        }
+        let low = matches!(self.target.adapter, AdapterKind::OpenAI)
+            && crate::books::recommendations::low_selection_effort(&req, &self.target.model);
         let chat_req = ChatRequest::new(vec![ChatMessage::user(req.input.to_string())])
             .with_system(req.system);
-        let options = ChatOptions::default()
-            .with_capture_usage(true)
+        let options = self
+            .target
+            .options()
             .with_response_format(JsonSpec::new(req.name, req.schema));
-        let model = self.target.model.clone();
+        let options = if low {
+            options.with_reasoning_effort(ReasoningEffort::Low)
+        } else {
+            options
+        };
 
         let response = self
             .client
@@ -238,9 +302,13 @@ impl AiProvider for GenaiProvider {
                 Some(&options),
             )
             .await
-            .map_err(|e| classify(&e).with_model(&model))?;
+            .map_err(|e| self.target.error(&e))?;
 
-        *self.usage.lock().expect("usage lock poisoned") = TokenUsage::from(&response.usage);
+        let measured = TokenUsage::from(&response.usage);
+        *crate::mutex::lock(&self.usage) = measured;
+        if let Some(t) = &trace {
+            t.usage(measured.input, measured.output);
+        }
         let used_model = response.provider_model_iden.model_name.to_string();
         crate::books::recommendations::trace::record(
             "ai_usage",
@@ -259,8 +327,9 @@ impl AiProvider for GenaiProvider {
 
 fn classify(error: &genai::Error) -> AiError {
     if let Some(status) = error.status() {
-        let body = failed_body(error);
-        let class = status_class(status.as_u16(), body);
+        let body =
+            failed_body(error).and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok());
+        let class = status_class(status.as_u16(), body.as_ref());
         let header_number = |name: &str| {
             error
                 .headers()
@@ -268,17 +337,17 @@ fn classify(error: &genai::Error) -> AiError {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<u64>().ok())
         };
-        let retry_after = header_number("retry-after").map(Duration::from_secs);
-        let code = body_json(body).and_then(|v| {
-            v.pointer("/error/code")
-                .and_then(|c| c.as_str())
-                .map(str::to_owned)
-        });
+        let retry_after = error
+            .headers()
+            .and_then(crate::ai::key_pool::parse_retry_after);
+        let code = body
+            .as_ref()
+            .and_then(|v| v.pointer("/error/code").and_then(|c| c.as_str()));
         return AiError::classified(class)
             .with_retry_after(retry_after)
             .with_http_status(status.as_u16())
             .with_rate_limit_details(
-                code.as_deref(),
+                code,
                 header_number("x-ratelimit-remaining-requests"),
                 header_number("x-ratelimit-remaining-tokens"),
             );
@@ -307,6 +376,7 @@ fn classify(error: &genai::Error) -> AiError {
         | genai::Error::ChatResponseGeneration { .. }
         | genai::Error::InvalidJsonResponseElement { .. }
         | genai::Error::StreamParse { .. }
+        | genai::Error::StreamResponseNotSse { .. }
         | genai::Error::JsonValueExt(_)
         | genai::Error::SerdeJson(_) => Failure::InvalidOutput,
         _ => Failure::ServiceError,
@@ -343,33 +413,25 @@ fn failed_body(error: &genai::Error) -> Option<&str> {
     }
 }
 
-fn status_class(status: u16, body: Option<&str>) -> Failure {
-    match status {
-        401 | 403 => Failure::InvalidKey,
-        // Gemini 對無效或已撤銷的 key 回 400（原因 API_KEY_INVALID）
-        400 if body_reason(body, "API_KEY_INVALID") => Failure::InvalidKey,
-        402 => Failure::QuotaExceeded,
-        408 | 504 => Failure::Timeout,
-        429 if is_quota_body(body) => Failure::QuotaExceeded,
-        429 => Failure::RateLimited,
-        // 容量錯誤（Anthropic 529 overloaded_error）與限流同等看待：換 key，再換備援模型
-        529 => Failure::RateLimited,
-        _ if body_error_type(body, "overloaded_error") => Failure::RateLimited,
-        _ => Failure::ServiceError,
+fn status_class(status: u16, body: Option<&serde_json::Value>) -> Failure {
+    // Gemini 對無效或已撤銷的 key 回 400（原因 API_KEY_INVALID）
+    if status == 400 && body_reason(body, "API_KEY_INVALID") {
+        return Failure::InvalidKey;
     }
+    // 容量錯誤（Anthropic 529 overloaded_error）與限流同等看待：換 key，再換備援模型
+    if status == 529 || body_error_type(body, "overloaded_error") {
+        return Failure::RateLimited;
+    }
+    crate::ai::classify_http_status(status, body)
 }
 
-fn body_json(body: Option<&str>) -> Option<serde_json::Value> {
-    body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())
-}
-
-fn body_error_type(body: Option<&str>, kind: &str) -> bool {
-    body_json(body).is_some_and(|v| v.pointer("/error/type").and_then(|t| t.as_str()) == Some(kind))
+fn body_error_type(body: Option<&serde_json::Value>, kind: &str) -> bool {
+    body.is_some_and(|v| v.pointer("/error/type").and_then(|t| t.as_str()) == Some(kind))
 }
 
 /// Google 的錯誤細節：`error.details[].reason`。
-fn body_reason(body: Option<&str>, reason: &str) -> bool {
-    body_json(body).is_some_and(|v| {
+fn body_reason(body: Option<&serde_json::Value>, reason: &str) -> bool {
+    body.is_some_and(|v| {
         v.pointer("/error/details")
             .and_then(|d| d.as_array())
             .is_some_and(|d| {
@@ -378,15 +440,3 @@ fn body_reason(body: Option<&str>, reason: &str) -> bool {
             })
     })
 }
-
-fn is_quota_body(body: Option<&str>) -> bool {
-    let Some(value) = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()) else {
-        return false;
-    };
-    ["/error/code", "/error/type"]
-        .iter()
-        .any(|p| value.pointer(p).and_then(|v| v.as_str()) == Some("insufficient_quota"))
-}
-
-#[cfg(test)]
-mod tests;

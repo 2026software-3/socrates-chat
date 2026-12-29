@@ -1,11 +1,12 @@
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { Button } from '@/components/vedute/button'
+import { LengthNote } from '@/components/vedute/length-note'
 import { useT } from '@/i18n'
+import { charCount, LIMITS, overLimit } from '@/lib/limits'
 
 export const MAX_GUIDING_QUESTIONS = 5
-export const MAX_GUIDING_QUESTION_LENGTH = 200
 
 export function GuidingQuestionsField({
   idPrefix,
@@ -20,13 +21,17 @@ export function GuidingQuestionsField({
   const full = value.length >= MAX_GUIDING_QUESTIONS
 
   function move(i: number, delta: number) {
+    const current = value[i]
+    const neighbor = value[i + delta]
+    if (current === undefined || neighbor === undefined) return
     const next = [...value]
-    ;[next[i], next[i + delta]] = [next[i + delta], next[i]]
+    next[i] = neighbor
+    next[i + delta] = current
     onChange(next)
   }
 
   return (
-    <fieldset className="space-y-2">
+    <fieldset className="min-w-0 space-y-2">
       <legend className="flex w-full items-center justify-between text-sm font-medium">
         <span>{t('admin.topics.guiding.legend')}</span>
         <span className="text-muted-foreground font-normal">{`${value.length} / ${MAX_GUIDING_QUESTIONS}`}</span>
@@ -37,28 +42,30 @@ export function GuidingQuestionsField({
           <Label htmlFor={`${idPrefix}-gq-${i}`} className="sr-only">
             {t('admin.topics.guiding.item', { n: i + 1 })}
           </Label>
-          <div className="flex items-start gap-1">
+          <div className="flex flex-wrap items-start justify-end gap-1 md:flex-nowrap">
             <Textarea
               id={`${idPrefix}-gq-${i}`}
               rows={2}
-              maxLength={MAX_GUIDING_QUESTION_LENGTH}
+              aria-invalid={overLimit(q, LIMITS.guidingQuestion) || undefined}
               value={q}
               onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))}
             />
-            <Button type="button" variant="ghost" size="icon" className="size-8" disabled={i === 0} aria-label={t('admin.topics.guiding.up', { n: i + 1 })} onClick={() => move(i, -1)}>
+            <Button variant="icon" disabled={i === 0} aria-label={t('admin.topics.guiding.up', { n: i + 1 })} onClick={() => move(i, -1)}>
               <ArrowUp aria-hidden />
             </Button>
-            <Button type="button" variant="ghost" size="icon" className="size-8" disabled={i === value.length - 1} aria-label={t('admin.topics.guiding.down', { n: i + 1 })} onClick={() => move(i, 1)}>
+            <Button variant="icon" disabled={i === value.length - 1} aria-label={t('admin.topics.guiding.down', { n: i + 1 })} onClick={() => move(i, 1)}>
               <ArrowDown aria-hidden />
             </Button>
-            <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={t('admin.topics.guiding.remove', { n: i + 1 })} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+            <Button variant="icon" aria-label={t('admin.topics.guiding.remove', { n: i + 1 })} onClick={() => onChange(value.filter((_, j) => j !== i))}>
               <X aria-hidden />
             </Button>
           </div>
-          <p className="text-muted-foreground text-right text-xs">{`${[...q].length} / ${MAX_GUIDING_QUESTION_LENGTH}`}</p>
+          {overLimit(q, LIMITS.guidingQuestion)
+            ? <LengthNote value={q} limit={LIMITS.guidingQuestion} />
+            : <p className="text-muted-foreground text-right text-xs">{`${charCount(q)} / ${LIMITS.guidingQuestion}`}</p>}
         </div>
       ))}
-      <Button type="button" variant="outline" disabled={full} onClick={() => onChange([...value, ''])}>
+      <Button variant="quiet" disabled={full} onClick={() => onChange([...value, ''])}>
         <Plus aria-hidden />
         {t('admin.topics.guiding.add')}
       </Button>

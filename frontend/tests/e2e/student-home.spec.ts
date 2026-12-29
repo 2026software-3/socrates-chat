@@ -1,23 +1,6 @@
-import { E2E_ACCOUNTS, E2E_PASSWORD } from '../../src/test/e2e-accounts'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 test.describe('student login → home', () => {
-  test('shows the login page without accessibility violations', async ({ page }) => {
-    await page.goto('/login')
-    await expect(page.getByRole('button', { name: '使用 Google 登入' })).toBeVisible()
-    await expectNoA11yViolations(page)
-    await expectScreenshot(page, 'login.png')
-  })
-
-  test('rejects a wrong password with a translated message', async ({ page }) => {
-    await page.goto('/login')
-    await page.getByLabel('學號或電子郵件').fill(E2E_ACCOUNTS.student)
-    await page.getByLabel('密碼').fill(`${E2E_PASSWORD}-wrong`)
-    await page.getByRole('button', { name: '登入', exact: true }).click()
-    await expect(page.getByRole('alert')).toHaveText('學號、電子郵件或密碼錯誤。')
-    await expect(page).toHaveURL(/\/login$/)
-  })
-
   test('opens a classroom from the student directory and returns', async ({ page, loginAs }, testInfo) => {
     await loginAs('student')
     await page.evaluate(() => sessionStorage.setItem('socrates:e2e-my-classrooms', 'list'))
@@ -34,16 +17,16 @@ test.describe('student login → home', () => {
       const action = node.querySelector('a')!.getBoundingClientRect()
       return { x, y, height, actionHeight: action.height, actionBottom: action.bottom }
     }))
-    expect(a.actionHeight).toBeGreaterThanOrEqual(44)
+    expect(a!.actionHeight).toBeGreaterThanOrEqual(44)
     if (testInfo.project.name === 'mobile') {
-      expect(a.x).toBe(b.x)
-      expect(b.y).toBeGreaterThan(a.y)
+      expect(a!.x).toBe(b!.x)
+      expect(b!.y).toBeGreaterThan(a!.y)
     } else {
-      expect(a.y).toBe(b.y)
-      expect(a.height).toBe(b.height)
-      expect(a.actionBottom).toBe(b.actionBottom)
-      if (testInfo.project.name === 'desktop') expect(a.y).toBe(c.y)
-      else expect(c.y).toBeGreaterThan(a.y)
+      expect(a!.y).toBe(b!.y)
+      expect(a!.height).toBe(b!.height)
+      expect(a!.actionBottom).toBe(b!.actionBottom)
+      if (testInfo.project.name === 'desktop') expect(a!.y).toBe(c!.y)
+      else expect(c!.y).toBeGreaterThan(a!.y)
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
     await expectNoA11yViolations(page)

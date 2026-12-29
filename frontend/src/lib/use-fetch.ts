@@ -40,7 +40,7 @@ export type PagedState<T, P extends Page<T>> = {
 
 export function usePagedFetch<T, P extends Page<T> = Page<T>>(path: string | null): PagedState<T, P> {
   const [loaded, setLoaded] = useState<{ path: string | null; pages: P[] }>()
-  const [error, setError] = useState<ApiError>()
+  const [failed, setFailed] = useState<{ path: string; error: ApiError | undefined }>()
   const [moreError, setMoreError] = useState<ApiError>()
   const [loading, setLoading] = useState(path !== null)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -58,11 +58,11 @@ export function usePagedFetch<T, P extends Page<T> = Page<T>>(path: string | nul
       .get<P>(path, c.signal)
       .then((first) => {
         setLoaded({ path, pages: [first] })
-        setError(undefined)
+        setFailed(undefined)
       })
       .catch((e: unknown) => {
         if (isAbortError(e)) return
-        setError(isApiError(e) ? e : undefined)
+        setFailed({ path, error: isApiError(e) ? e : undefined })
       })
       .finally(() => {
         if (!c.signal.aborted) setLoading(false)
@@ -105,7 +105,7 @@ export function usePagedFetch<T, P extends Page<T> = Page<T>>(path: string | nul
   return {
     items: pages?.flatMap((p) => p.items),
     page: last,
-    error,
+    error: failed?.path === path ? failed.error : undefined,
     moreError,
     loading,
     loadingMore,

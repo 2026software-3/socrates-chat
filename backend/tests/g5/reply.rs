@@ -62,6 +62,14 @@ async fn stream_events(s: &Setup) -> Vec<(String, Value)> {
     parse_sse(&text_body(res).await)
 }
 
+async fn saved_stage(s: &Setup, pool: &PgPool) -> i16 {
+    sqlx::query_scalar("SELECT stage FROM conversations WHERE id = $1::uuid")
+        .bind(&s.conv)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 async fn detail(s: &Setup) -> Value {
     json_body(
         send(
@@ -97,7 +105,7 @@ async fn streams_reply_saves_it_and_hides_meta(pool: PgPool) {
     let (name, done) = events.last().unwrap();
     assert_eq!(name, "done");
     assert_eq!(done["question_type"], "clarify");
-    assert_eq!(done["stage"], 1);
+    assert!(done.get("stage").is_none(), "{done}");
     assert_eq!(done["suggest_end"], false);
 
     let d = detail(&s).await;
@@ -156,7 +164,7 @@ async fn english_conversation_uses_an_english_prompt_and_version(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(version, "v1.24/en");
+    assert_eq!(version, "v1.25/en");
 }
 
 #[sqlx::test]
@@ -171,25 +179,27 @@ async fn stage_advances_one_step_at_a_time_and_never_back(pool: PgPool) {
             "問題？<<<META>>>{\"question_type\":\"reason\",\"advance\":false}",
         ])
     };
-    let s = setup(pool, vec![adv(), stay(), adv(), adv()]).await;
+    let s = setup(pool.clone(), vec![adv(), stay(), adv(), adv()]).await;
 
-    assert_eq!(say(&s, "一").await.last().unwrap().1["stage"], 2);
-    assert_eq!(say(&s, "二").await.last().unwrap().1["stage"], 2);
+    say(&s, "一").await;
+    assert_eq!(saved_stage(&s, &pool).await, 2);
+    say(&s, "二").await;
+    assert_eq!(saved_stage(&s, &pool).await, 2);
     let done = say(&s, "三").await.last().unwrap().1.clone();
-    assert_eq!(done["stage"], 3);
+    assert_eq!(saved_stage(&s, &pool).await, 3);
     assert_eq!(done["suggest_end"], false);
     let done = say(&s, "四").await.last().unwrap().1.clone();
-    assert_eq!(done["stage"], 3);
+    assert_eq!(saved_stage(&s, &pool).await, 3);
     assert_eq!(done["suggest_end"], true);
     assert_eq!(detail(&s).await["converge_ready"], true);
 }
 
 #[sqlx::test]
 async fn bad_meta_keeps_stage_and_still_saves_reply(pool: PgPool) {
-    let s = setup(pool, vec![Reply(vec!["只有文字，沒有結構化段落"])]).await;
+    let s = setup(pool.clone(), vec![Reply(vec!["只有文字，沒有結構化段落"])]).await;
     let events = say(&s, "嗨").await;
     assert_eq!(events.last().unwrap().0, "done");
-    assert_eq!(events.last().unwrap().1["stage"], 1);
+    assert_eq!(saved_stage(&s, &pool).await, 1);
     assert_eq!(detail(&s).await["messages"].as_array().unwrap().len(), 2);
 }
 
@@ -233,6 +243,29 @@ async fn mid_stream_failure_is_not_retried_and_discards_partial(pool: PgPool) {
     assert_eq!(events.last().unwrap().0, "error");
     assert_eq!(s.ai.request_count(), 1);
     assert_eq!(detail(&s).await["messages"].as_array().unwrap().len(), 1);
+}
+
+/// 分隔標記已出現（回覆已完整）後才中斷：學生已讀到整段回覆，照常保存、不重試，只缺 META。
+#[sqlx::test]
+async fn failure_after_the_meta_marker_keeps_the_complete_reply(pool: PgPool) {
+    let s = setup(
+        pool,
+        vec![
+            FailAfter(vec![
+                "你說的「正義」",
+                "是什麼意思？\n<<<META>>>\n",
+                "{\"question_",
+            ]),
+            Reply(REPLY.to_vec()),
+        ],
+    )
+    .await;
+    let events = say(&s, "嗨").await;
+    assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+    assert_eq!(s.ai.request_count(), 1);
+    let messages = detail(&s).await["messages"].clone();
+    assert_eq!(messages.as_array().unwrap().len(), 2);
+    assert_eq!(messages[1]["content"], "你說的「正義」是什麼意思？");
 }
 
 #[sqlx::test]
@@ -626,4 +659,86 @@ async fn posting_a_message_holds_the_claim_until_the_reply_finishes(pool: PgPool
             .await
             .unwrap();
     assert!(g.is_none());
+}
+
+/// 詳情要先讀對話列、再讀訊息：回覆若在兩次讀取之間寫入，訊息一定已含那則回覆，
+/// 不會出現對話列已收斂、訊息卻還停在學生那一則的組合。用 `topics` 的鎖讓對話列查詢停住，
+/// 在這段期間寫入 AI 回覆並把對話標成可收斂，再看詳情回傳的兩者是否一致。
+#[sqlx::test]
+async fn detail_never_returns_conversation_state_newer_than_its_messages(pool: PgPool) {
+    // 連線數要夠讓詳情的各查詢同時取得連線，否則平行讀取也會因排隊而碰巧依序執行
+    let wide = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(8)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let app = test_app(wide);
+    let a = seed_actors(&app).await;
+    let conv = start_conversation(&app, &a).await;
+    seed_student_message(&pool, &conv, "我覺得要看結果").await;
+    let id: uuid::Uuid = conv.parse().unwrap();
+
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE topics IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let reading = tokio::spawn({
+        let app = app.clone();
+        let student = a.student.clone();
+        let path = format!("/api/conversations/{conv}");
+        async move { json_body(send(&app, get(&path, Some(&student))).await).await }
+    });
+    wait_until_blocked_on_lock(&pool).await;
+    sqlx::query("INSERT INTO messages (conversation_id, role, content) VALUES ($1, 'ai', $2)")
+        .bind(id)
+        .bind("那你會怎麼權衡不同人的結果？")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE conversations SET converge_ready = true WHERE id = $1")
+        .bind(id)
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    writer.commit().await.unwrap();
+
+    let detail = reading.await.unwrap();
+    assert_eq!(detail["converge_ready"], true);
+    let roles: Vec<&str> = detail["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["student", "ai"]);
+}
+
+#[test]
+fn a_replaced_reply_finishes_only_itself() {
+    use socrates_chat_backend::chat::reply::{LiveReplies, event};
+    use tokio::sync::mpsc::{self, error::TryRecvError};
+    use uuid::Uuid;
+
+    let replies = LiveReplies::default();
+    let id = Uuid::new_v4();
+    let (old_tx, mut old_rx) = mpsc::unbounded_channel();
+    let (new_tx, mut new_rx) = mpsc::unbounded_channel();
+    let old = replies.start(id, old_tx, None);
+    let new = replies.start(id, new_tx, None);
+
+    replies.finish(old, event("error", json!({"code": "ai_unavailable"})), true);
+    assert!(old_rx.try_recv().is_ok());
+    assert_eq!(old_rx.try_recv().unwrap_err(), TryRecvError::Disconnected);
+    assert!(replies.is_live(id));
+    assert_eq!(new_rx.try_recv().unwrap_err(), TryRecvError::Empty);
+
+    new.delta("嗨");
+    assert!(new_rx.try_recv().is_ok());
+    let mut joined = replies.join(id).expect("the new reply is still joinable");
+    assert!(joined.try_recv().is_ok());
+    replies.finish(new, event("done", json!({})), false);
+    assert!(!replies.is_live(id));
+    assert!(new_rx.try_recv().is_ok());
+    assert!(joined.try_recv().is_ok());
 }

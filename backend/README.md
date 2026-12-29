@@ -13,6 +13,7 @@ Rust + Axum 後端。啟動與測試指令見根目錄 [README](../README.md) �
 | `src/redoc/` | 內嵌的 API 文件頁與 Redoc bundle（授權見 [THIRD-PARTY-NOTICES](../docs/THIRD-PARTY-NOTICES.md)） |
 | `migrations/` | sqlx migration，只往前新增，不修改已合併的檔案 |
 | `tests/` | 整合測試。`common/` 是共用輔助；`g0`～`g7` 依主題分組，每組是一個測試 crate，組內檔案以 `mod` 收攏 |
+| `fuzz/` | cargo-fuzz targets、種子與執行腳本，見 [fuzz/README.md](fuzz/README.md) |
 | `examples/` | 可執行的範例與評估執行器（`try_*.rs`，會呼叫真實模型的需要 API key）；`e2e_server.rs` 供跨前後端 E2E 使用；`data/` 放範例資料 |
 | `eval/` | AI 行為評估的測資、說明與論證樹資料，見 [eval/README.md](eval/README.md) |
 

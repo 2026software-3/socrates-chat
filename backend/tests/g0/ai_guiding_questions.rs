@@ -12,7 +12,7 @@ use uuid::Uuid;
 const OLD_DESCRIPTION: &str = "舊說明DESC不該再出現";
 const GOOD_SUMMARY: &str = "{\"stance\":\"會拉桿\",\"reasons\":\"救五人優先\"}";
 const SCORES: &str = r#"{"d1":5,"d2":0,"d3":3,"d4":1,"d5":0,"d6":2}"#;
-const TREE: &str = r#"{"topic_id":"TREE","title":"電車難題","nodes":[{"id":"TREE-C0","kind":"claim","label":"會拉桿","source_round":1,"evidence":"我會拉桿。","parent":null,"relation":null,"origin":"user"}]}"#;
+const TREE: &str = r#"{"topic_id":"TREE","title":"電車難題","nodes":[{"id":"TREE-C0","kind":"claim","label":"會拉桿","source_round":1,"evidence":"我會拉桿。","parent":null,"relation":null,"origin":"user"}],"views":[{"status":"current","root_id":"TREE-C0"}],"transitions":[]}"#;
 
 struct Fixture {
     app: Router,

@@ -1,31 +1,27 @@
+import { roundFromHash } from '@/lib/round-hash'
 import { openScreens } from '@/lib/open-screens'
 import type { MessageKey } from '@/i18n'
 import type { Roles } from '@/lib/types'
-import type { PlateId } from './plates'
+import type { Place } from '../entry/plan'
 
 export type ShellRole = 'student' | 'teacher' | 'admin'
 
-export type BuildingId = 'basilica' | 'vesta' | 'rostra' | 'saturn' | 'castor' | 'tabularium' | 'curia'
+/** 每個區域是阿哥拉的一棟建築；位置與希臘文地名在 entry/plan.ts，入口和內頁共用同一份 */
+export type BuildingId = Place
 
 export type HeaderWash = 'aerugo' | 'ochra' | 'caeruleum' | 'none'
 
-export type BuildingMeta = {
-  id: BuildingId
-  latin: string
-  plate: PlateId
-  pos: string
-  wash: HeaderWash
+export const HEADER_WASH: Record<BuildingId, HeaderWash> = {
+  south: 'aerugo',
+  tholos: 'none',
+  zeus: 'caeruleum',
+  heroes: 'ochra',
+  hephaistos: 'none',
+  metroon: 'none',
+  basileios: 'none',
 }
 
-export const BUILDINGS: Record<BuildingId, BuildingMeta> = {
-  basilica: { id: 'basilica', latin: 'Basilica Ivlia', plate: 1, pos: '50% 50%', wash: 'aerugo' },
-  vesta: { id: 'vesta', latin: 'Aedes Vestae', plate: 1, pos: '50% 50%', wash: 'none' },
-  rostra: { id: 'rostra', latin: 'Rostra', plate: 2, pos: '50% 50%', wash: 'caeruleum' },
-  saturn: { id: 'saturn', latin: 'Aedes Satvrni', plate: 4, pos: '50% 50%', wash: 'ochra' },
-  castor: { id: 'castor', latin: 'Aedes Castoris', plate: 1, pos: '50% 50%', wash: 'none' },
-  tabularium: { id: 'tabularium', latin: 'Tabvlarivm', plate: 3, pos: '50% 50%', wash: 'none' },
-  curia: { id: 'curia', latin: 'Cvria', plate: 4, pos: '50% 50%', wash: 'none' },
-}
+export const buildingNameKey = (building: BuildingId): MessageKey => `entry.${building}`
 
 export type AreaSubTab = {
   to: string
@@ -45,24 +41,24 @@ export type ShellArea = {
 
 export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
   student: [
-    { id: 'classrooms', numeral: 'I', to: '/', labelKey: 'shell.area.student.classrooms', building: 'basilica' },
-    { id: 'practice', numeral: 'II', to: '/practice', labelKey: 'shell.area.student.practice', building: 'vesta' },
-    { id: 'conversations', numeral: 'III', to: '/conversations', labelKey: 'shell.area.student.conversations', building: 'rostra' },
+    { id: 'classrooms', numeral: 'Α', to: '/', labelKey: 'shell.area.student.classrooms', building: 'south' },
+    { id: 'practice', numeral: 'Β', to: '/practice', labelKey: 'shell.area.student.practice', building: 'tholos' },
+    { id: 'conversations', numeral: 'Γ', to: '/conversations', labelKey: 'shell.area.student.conversations', building: 'zeus' },
     {
       id: 'tasks',
-      numeral: 'IV',
+      numeral: 'Δ',
       to: '/tasks',
       labelKey: 'shell.area.student.tasks',
       shortLabelKey: 'shell.area.student.tasks.short',
-      building: 'saturn',
+      building: 'heroes',
     },
     {
       id: 'companion',
-      numeral: 'V',
+      numeral: 'Ε',
       to: openScreens.companion ? '/companion' : '/parts',
       labelKey: 'shell.area.student.companion',
       shortLabelKey: 'shell.area.student.companion.short',
-      building: 'castor',
+      building: 'hephaistos',
       subTabs: openScreens.companion ? [
         { to: '/companion', labelKey: 'companion.looks' },
         { to: '/companion/dress', labelKey: 'companion.dress' },
@@ -71,53 +67,53 @@ export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
     },
     {
       id: 'profile',
-      numeral: 'VI',
+      numeral: 'ΣΤ',
       to: '/account',
       labelKey: 'shell.area.student.profile',
       shortLabelKey: 'shell.area.student.profile.short',
-      building: 'tabularium',
+      building: 'metroon',
     },
   ],
   teacher: [
     {
       id: 'classrooms',
-      numeral: 'I',
+      numeral: 'Α',
       to: '/teacher/classrooms',
       labelKey: 'shell.area.teacher.classrooms',
-      building: 'basilica',
+      building: 'south',
       subTabs: [
         { to: '/teacher/classrooms', labelKey: 'shell.area.teacher.classrooms' },
         { to: '/teacher/keys', labelKey: 'keys.nav' },
       ],
     },
-    { id: 'topics', numeral: 'II', to: '/teacher/topics', labelKey: 'shell.area.teacher.topics', building: 'tabularium' },
+    { id: 'topics', numeral: 'Β', to: '/teacher/topics', labelKey: 'shell.area.teacher.topics', building: 'metroon' },
     {
       id: 'books',
-      numeral: 'III',
+      numeral: 'Γ',
       to: '/teacher/books',
       labelKey: 'shell.area.teacher.books',
       shortLabelKey: 'shell.area.teacher.books.short',
-      building: 'saturn',
+      building: 'heroes',
     },
     {
       id: 'roster',
-      numeral: 'IV',
+      numeral: 'Δ',
       to: '/teacher/roster',
       labelKey: 'shell.area.teacher.roster',
       shortLabelKey: 'shell.area.teacher.roster.short',
-      building: 'curia',
+      building: 'basileios',
     },
-    { id: 'summaries', numeral: 'V', to: '/teacher/summaries', labelKey: 'shell.area.teacher.summaries', building: 'rostra' },
+    { id: 'summaries', numeral: 'Ε', to: '/teacher/summaries', labelKey: 'shell.area.teacher.summaries', building: 'zeus' },
   ],
   admin: [
-    { id: 'overview', numeral: 'I', to: '/admin', labelKey: 'shell.area.admin.overview', building: 'curia' },
-    { id: 'classrooms', numeral: 'II', to: '/admin/classrooms', labelKey: 'shell.area.admin.classrooms', building: 'basilica' },
+    { id: 'overview', numeral: 'Α', to: '/admin', labelKey: 'shell.area.admin.overview', building: 'basileios' },
+    { id: 'classrooms', numeral: 'Β', to: '/admin/classrooms', labelKey: 'shell.area.admin.classrooms', building: 'south' },
     {
       id: 'teachers',
-      numeral: 'III',
+      numeral: 'Γ',
       to: '/admin/teachers',
       labelKey: 'shell.area.admin.teachers',
-      building: 'castor',
+      building: 'hephaistos',
       subTabs: [
         { to: '/admin/teachers', labelKey: 'admin.nav.teachers' },
         { to: '/admin/admins', labelKey: 'admin.nav.admins' },
@@ -126,27 +122,27 @@ export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
     },
     {
       id: 'books',
-      numeral: 'IV',
+      numeral: 'Δ',
       to: '/admin/books',
       labelKey: 'shell.area.admin.books',
       shortLabelKey: 'shell.area.admin.books.short',
-      building: 'saturn',
+      building: 'heroes',
     },
     {
       id: 'topics',
-      numeral: 'V',
+      numeral: 'Ε',
       to: '/admin/topics',
       labelKey: 'shell.area.admin.topics',
       shortLabelKey: 'shell.area.admin.topics.short',
-      building: 'tabularium',
+      building: 'metroon',
     },
     {
       id: 'settings',
-      numeral: 'VI',
+      numeral: 'ΣΤ',
       to: '/admin/system-ai',
       labelKey: 'shell.area.admin.settings',
       shortLabelKey: 'shell.area.admin.settings.short',
-      building: 'vesta',
+      building: 'tholos',
       subTabs: [
         { to: '/admin/system-ai', labelKey: 'systemAi.nav' },
         { to: '/admin/announcements', labelKey: 'admin.nav.announcements' },
@@ -156,11 +152,11 @@ export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
     },
     {
       id: 'logs',
-      numeral: 'VII',
+      numeral: 'Ζ',
       to: '/admin/diagnostics',
       labelKey: 'shell.area.admin.logs',
       shortLabelKey: 'shell.area.admin.logs.short',
-      building: 'rostra',
+      building: 'zeus',
       subTabs: [
         { to: '/admin/diagnostics', labelKey: 'admin.nav.diagnostics' },
         { to: '/admin/diagnostics/fingerprints', labelKey: 'admin.fp.link' },
@@ -185,12 +181,6 @@ export const ROLE_HOME: Record<ShellRole, string> = {
   student: '/',
   teacher: '/teacher/classrooms',
   admin: '/admin',
-}
-
-export const ROLE_FOOTNOTE_KEY: Record<ShellRole, MessageKey> = {
-  student: 'shell.foot.student',
-  teacher: 'shell.foot.teacher',
-  admin: 'shell.foot.admin',
 }
 
 function matchesPrefix(pathname: string, prefix: string): boolean {
@@ -275,17 +265,30 @@ export type FocusConfig = {
 }
 
 const CONVERSATION_RE = /^\/conversations\/([^/]+)$/
+const ARGUMENT_TREE_RE = /^\/conversations\/([^/]+)\/argument-tree$/
 const TRANSCRIPT_RE = /^\/(teacher|admin)\/classrooms\/([^/]+)\/conversations\/([^/]+)$/
 const STUDENT_SUMMARY_RE = /^\/(teacher|admin)\/classrooms\/([^/]+)\/students\/([^/]+)$/
 
-export function resolveFocusConfig(pathname: string, role: ShellRole): FocusConfig | null {
+export function resolveFocusConfig(pathname: string, role: ShellRole, hash = ''): FocusConfig | null {
   if (CONVERSATION_RE.test(pathname)) {
     return {
-      backTo: '/conversations',
-      backLabelKey: 'shell.focus.backToConversations',
+      // 從邏輯樹跳到某一回合時，返回的是邏輯樹
+      ...(roundFromHash(hash) === null
+        ? { backTo: '/conversations', backLabelKey: 'shell.focus.backToConversations' as const }
+        : { backTo: `${pathname}/argument-tree`, backLabelKey: 'shell.focus.backToArgumentTree' as const }),
       titleKey: 'shell.focus.conversation',
-      numeral: 'III',
-      building: 'rostra',
+      numeral: 'Γ',
+      building: 'zeus',
+    }
+  }
+  const argumentTree = pathname.match(ARGUMENT_TREE_RE)
+  if (argumentTree) {
+    return {
+      backTo: `/conversations/${argumentTree[1]}#summary`,
+      backLabelKey: 'shell.focus.backToConversation',
+      titleKey: 'shell.focus.argumentTree',
+      numeral: 'Γ',
+      building: 'zeus',
     }
   }
   const transcript = pathname.match(TRANSCRIPT_RE)
@@ -295,8 +298,8 @@ export function resolveFocusConfig(pathname: string, role: ShellRole): FocusConf
       backTo: `/${prefix}/classrooms/${classroomId}`,
       backLabelKey: 'shell.focus.backToClassroom',
       titleKey: 'shell.focus.transcript',
-      numeral: prefix === 'admin' || role === 'admin' ? 'VII' : 'V',
-      building: 'rostra',
+      numeral: prefix === 'admin' || role === 'admin' ? 'Ζ' : 'Ε',
+      building: 'zeus',
     }
   }
   const summary = pathname.match(STUDENT_SUMMARY_RE)
@@ -306,8 +309,8 @@ export function resolveFocusConfig(pathname: string, role: ShellRole): FocusConf
       backTo: `/${prefix}/classrooms/${classroomId}/students`,
       backLabelKey: 'shell.focus.backToStudents',
       titleKey: 'shell.focus.summary',
-      numeral: prefix === 'admin' || role === 'admin' ? 'VII' : 'V',
-      building: 'rostra',
+      numeral: prefix === 'admin' || role === 'admin' ? 'Ζ' : 'Ε',
+      building: 'zeus',
     }
   }
   return null

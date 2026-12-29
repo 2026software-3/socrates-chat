@@ -1,0 +1,2 @@
+activity-create
+{"title": "第一週", "description": "討論", "opens_at": "2030-01-01T00:00:00Z", "closes_at": "2030-02-01T00:00:00+08:00", "topic_ids": ["{topic}"], "classroom_id": "{classroom}"}

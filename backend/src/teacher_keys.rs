@@ -19,9 +19,9 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    ai::providers::{self, KeyCheck},
+    ai::providers::{self, KeyCheck, Provider},
     auth::{CurrentUser, RequireTeacher},
-    error::ApiError,
+    error::{ApiError, parse_uuid_or_not_found},
     teacher_keys::crypto::KeyCipher,
     teacher_keys::store::{AddError, TeacherKey},
 };
@@ -70,10 +70,6 @@ pub(crate) fn cipher(state: &AppState) -> Result<&KeyCipher, ApiError> {
         ))
 }
 
-pub(crate) fn parse_id(raw: &str) -> Result<Uuid, ApiError> {
-    Uuid::parse_str(raw).map_err(|_| ApiError::not_found())
-}
-
 const INVALID_KEY: ApiError = ApiError::bad_request("invalid_key", "API key 格式不正確");
 const DUPLICATE: ApiError = ApiError::conflict("key_already_exists", "這把 key 已經存在");
 
@@ -101,6 +97,18 @@ pub(crate) struct ProviderItem {
     pub(crate) id: &'static str,
     #[schema(example = "OpenAI")]
     pub(crate) name: &'static str,
+    /// 轉接供應商：對話會再轉給實際執行模型的其他公司
+    pub(crate) gateway: bool,
+}
+
+impl From<&Provider> for ProviderItem {
+    fn from(p: &Provider) -> Self {
+        Self {
+            id: p.id,
+            name: p.name,
+            gateway: p.is_gateway(),
+        }
+    }
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -134,6 +142,7 @@ impl From<TeacherKey> for KeyItem {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NewKey {
+    /// 對話供應商 ID，或僅供書目搜尋的 google_books、brave_search。
     #[schema(example = "openai")]
     pub(crate) provider: String,
     #[schema(max_length = 512)]
@@ -150,7 +159,7 @@ pub(crate) struct ReplaceKey {
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct KeyTestResult {
-    /// `usable` 或 `connection_failed`；額度不足仍算可用，key 無效或已撤銷算連線失敗
+    /// `usable` 或 `connection_failed`。搜尋測試必須成功，AI 金鑰僅驗證認證。
     pub(crate) result: &'static str,
 }
 
@@ -169,10 +178,7 @@ pub(crate) async fn list_providers(
     Ok(Json(
         providers::providers()
             .iter()
-            .map(|p| ProviderItem {
-                id: p.id,
-                name: p.name,
-            })
+            .map(ProviderItem::from)
             .collect(),
     ))
 }
@@ -215,12 +221,15 @@ pub(crate) async fn add_key(
     Json(body): Json<NewKey>,
 ) -> Result<(StatusCode, Json<KeyItem>), ApiError> {
     teacher_only(&cu)?;
-    let provider = providers::find(&body.provider).ok_or(ApiError::bad_request(
-        "invalid_provider",
-        "不支援這個供應商",
-    ))?;
+    let provider = body.provider.as_str();
+    if crate::books::search_keys::name(provider).is_none() {
+        return Err(ApiError::bad_request(
+            "invalid_provider",
+            "不支援這個供應商",
+        ));
+    }
     let key = clean_key(&body.key)?;
-    let created = store::add(&state.pool, cipher(&state)?, cu.user.id, provider.id, key)
+    let created = store::add(&state.pool, cipher(&state)?, cu.user.id, provider, key)
         .await
         .map_err(add_error)?;
     Ok((StatusCode::CREATED, Json(created.into())))
@@ -249,7 +258,7 @@ pub(crate) async fn replace_key(
     Json(body): Json<ReplaceKey>,
 ) -> Result<Json<KeyItem>, ApiError> {
     teacher_only(&cu)?;
-    let id = parse_id(&raw_id)?;
+    let id = parse_uuid_or_not_found(&raw_id)?;
     // 先確認是自己的 key，他人的 key 不因為輸入錯誤而得到不同的回應
     if !store::owns(&state.pool, cu.user.id, id).await? {
         return Err(ApiError::not_found());
@@ -277,14 +286,14 @@ pub(crate) async fn delete_key(
     Path(raw_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     teacher_only(&cu)?;
-    if store::delete(&state.pool, cu.user.id, parse_id(&raw_id)?).await? {
+    if store::delete(&state.pool, cu.user.id, parse_uuid_or_not_found(&raw_id)?).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::not_found())
     }
 }
 
-/// 測試自己的一把 key 是否可用：只呼叫供應商的模型清單端點，不送對話內容；可能產生 API 請求與費用。
+/// AI 金鑰查模型清單，搜尋金鑰查固定公開 ISBN。只用指定金鑰，可能消耗額度。
 #[utoipa::path(
     post,
     path = "/api/teacher/keys/{id}/test",
@@ -304,34 +313,60 @@ pub(crate) async fn test_key(
     Path(raw_id): Path<String>,
 ) -> Result<Json<KeyTestResult>, ApiError> {
     teacher_only(&cu)?;
-    let id = parse_id(&raw_id)?;
+    let id = parse_uuid_or_not_found(&raw_id)?;
     let cipher = cipher(&state)?;
     let Some((provider_id, key)) = store::get_secret(&state.pool, cipher, cu.user.id, id).await?
     else {
-        return if store::owns(&state.pool, cu.user.id, id).await? {
-            Ok(Json(KeyTestResult {
-                result: "connection_failed",
-            }))
-        } else {
-            Err(ApiError::not_found())
-        };
+        return missing_key_result(store::owns(&state.pool, cu.user.id, id).await?).map(Json);
     };
-    let provider = providers::find(&provider_id).ok_or_else(ApiError::not_found)?;
-    if state.key_test_limit.try_acquire(cu.user.id).is_none() {
+    Ok(Json(
+        run_key_test(&state, cu.user.id, true, &provider_id, &key).await?,
+    ))
+}
+
+pub(crate) fn missing_key_result(exists: bool) -> Result<KeyTestResult, ApiError> {
+    if exists {
+        Ok(KeyTestResult {
+            result: "connection_failed",
+        })
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+pub(crate) async fn run_key_test(
+    state: &AppState,
+    actor: Uuid,
+    is_teacher: bool,
+    provider_id: &str,
+    key: &store::UsableKey,
+) -> Result<KeyTestResult, ApiError> {
+    if state.key_test_limit.try_acquire(actor).is_none() {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "key_test_rate_limited",
             "測試太頻繁，請稍後再試",
         ));
     }
-    let result = match state.key_verifier.verify_key(provider, key.secret()).await {
+    let result = match crate::books::search_keys::check(state, is_teacher, provider_id, key).await?
+    {
         KeyCheck::Usable => {
-            store::set_status_for(&state.pool, &key, store::KeyStatus::Ok).await?;
+            if is_teacher {
+                store::set_status_for(&state.pool, key, store::KeyStatus::Ok).await?;
+            } else {
+                crate::system_ai::key_store::set_status_after(
+                    &state.pool,
+                    key,
+                    store::KeyStatus::Ok,
+                    None,
+                )
+                .await?;
+            }
             "usable"
         }
         KeyCheck::ConnectionFailed => "connection_failed",
     };
-    Ok(Json(KeyTestResult { result }))
+    Ok(KeyTestResult { result })
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -373,25 +408,34 @@ pub(crate) async fn list_models(
     Query(query): Query<ModelsQuery>,
 ) -> Result<Json<ModelList>, ApiError> {
     teacher_only(&cu)?;
-    let provider = providers::find(&query.provider).ok_or(ApiError::bad_request(
+    let (provider, cipher) = prepare_model_list(&state, cu.user.id, &query.provider)?;
+    let keys = store::keys_for(&state.pool, cipher, cu.user.id, provider.id).await?;
+    Ok(Json(model_list_for(&state, provider, &keys).await))
+}
+
+pub(crate) fn prepare_model_list<'a>(
+    state: &'a AppState,
+    actor: Uuid,
+    provider_id: &str,
+) -> Result<(&'static providers::Provider, &'a KeyCipher), ApiError> {
+    let provider = providers::find(provider_id).ok_or(ApiError::bad_request(
         "invalid_provider",
         "不支援這個供應商",
     ))?;
-    let cipher = cipher(&state)?;
-    if state.model_list_limit.try_acquire(cu.user.id).is_none() {
+    let cipher = cipher(state)?;
+    if state.model_list_limit.try_acquire(actor).is_none() {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "model_list_rate_limited",
             "操作太頻繁，請稍後再試",
         ));
     }
-    let keys = store::keys_for(&state.pool, cipher, cu.user.id, provider.id).await?;
-    Ok(Json(model_list_for(&state, provider, &keys).await))
+    Ok((provider, cipher))
 }
 
 pub(crate) async fn model_list_for(
     state: &AppState,
-    provider: &'static providers::Provider,
+    provider: &'static Provider,
     keys: &[store::UsableKey],
 ) -> ModelList {
     let respond = |status, models| ModelList {

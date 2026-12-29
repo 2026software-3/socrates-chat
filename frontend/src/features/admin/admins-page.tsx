@@ -1,5 +1,5 @@
 import { KeyRound } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { useAuth } from '@/auth/auth-context'
 import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label'
 import { ResetPasswordDialog, TemporaryPasswordDialog } from '@/features/admin/reset-password-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { LIMITS } from '@/lib/limits'
 import { useFetch } from '@/lib/use-fetch'
 import type { AdminList } from '@/lib/types'
 
@@ -19,6 +20,7 @@ export function AdminsPage() {
   const auth = useAuth()
   const { data, error, loading, reload } = useFetch<AdminList>('/api/admin/admins')
 
+  const emailField = useRef<HTMLInputElement>(null)
   const [email, setEmail] = useState('')
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState<unknown>()
@@ -60,15 +62,15 @@ export function AdminsPage() {
   }
 
   return (
-    <Page title={t('admin.admins.title')}>
-      <p className="text-muted-foreground text-sm">{t('admin.admins.intro')}</p>
-
+    <Page title={t('admin.admins.title')} hint={t('admin.admins.intro')}>
       <form onSubmit={onAdd} className="flex flex-col gap-2 sm:flex-row sm:items-end" noValidate>
         <div className="flex-1 space-y-1.5">
           <Label htmlFor="admin-email">{t('admin.admins.emailLabel')}</Label>
           <Input
+            ref={emailField}
             id="admin-email"
             type="email"
+            maxLength={LIMITS.email}
             autoComplete="off"
             value={email}
             placeholder={t('admin.admins.emailPlaceholder')}
@@ -115,6 +117,7 @@ export function AdminsPage() {
                     </span>
                     {canReset ? (
                       <Button
+                        type="button"
                         variant="ghost"
                         size="icon"
                         aria-label={t('admin.reset.resetPassword', { email: e })}
@@ -136,6 +139,10 @@ export function AdminsPage() {
         title={t('admin.admins.tempTitle')}
         description={(who) => t('admin.admins.tempDesc', { who })}
         onClose={() => setIssued(undefined)}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          emailField.current?.focus()
+        }}
       />
       <ResetPasswordDialog
         target={toReset === undefined ? undefined : { kind: 'email', email: toReset }}

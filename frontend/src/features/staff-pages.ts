@@ -1,3 +1,5 @@
+import '@/i18n/staff'
+
 export { AdminHome } from '@/features/admin/admin-home'
 export { ServicesPage } from '@/features/admin/services-page'
 export { DiagnosticsPage } from '@/features/admin/diagnostics-page'

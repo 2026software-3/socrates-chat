@@ -9,11 +9,12 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
+    audit::{self, AuditAction, AuditEntry},
     auth::{RequireAdmin, RequireTeacher},
     classrooms::roster::{is_staff_email, normalize_email},
     classrooms::roster_store::{self, StudentRow},
     classrooms::visible_classroom,
-    error::ApiError,
+    error::{ApiError, is_unique_violation, parse_uuid_or_not_found},
     pagination::{self, Page, Pagination},
 };
 
@@ -53,7 +54,7 @@ pub fn routes() -> Router<AppState> {
         ("id" = Uuid, Path, description = "教室 ID"),
         ("limit" = Option<u16>, Query, description = "1–200，預設 50"),
         ("cursor" = Option<String>, Query, description = "前頁 next_cursor；只對產生它時的 q 有效，換搜尋條件要從第一頁開始"),
-        ("q" = Option<String>, Query, description = "搜尋電子郵件或顯示名稱（不分大小寫的子字串，最多 100 字元），涵蓋所有頁"),
+        ("q" = Option<String>, Query, description = "搜尋電子郵件、學號或顯示名稱（不分大小寫的子字串，最多 100 字元），涵蓋所有頁"),
     ),
     responses((status = 200, description = "學生分頁，依帳號 UUID 排序，帶符合條件的 total", body = StudentPage), (status = 400, description = "invalid_limit / invalid_cursor / invalid_filter", body = crate::error::ErrorBody), crate::error::CommonErrors)
 )]
@@ -66,10 +67,10 @@ pub(crate) async fn list_students(
     let limit = query.page.limit()?;
     let q = pagination::search_term(query.q.as_deref())?;
     let fingerprint = pagination::fingerprint(&q.map(str::to_lowercase));
-    let cursor: Option<(Uuid, String)> = query.page.cursor("students")?;
-    if cursor.as_ref().is_some_and(|c| c.1 != fingerprint) {
-        return Err(ApiError::invalid_cursor());
-    }
+    let cursor: Option<(Uuid, String)> =
+        query
+            .page
+            .filtered_cursor("students", &fingerprint, |c: &(Uuid, String)| &c.1)?;
     let classroom = visible_classroom(&state, &cu, &raw_id).await?;
     let search = q.map(pagination::like_pattern);
     let (rows, total) = tokio::try_join!(
@@ -89,10 +90,6 @@ pub(crate) async fn list_students(
         next_cursor,
         total,
     }))
-}
-
-fn email_or_400(raw: &str) -> Result<String, ApiError> {
-    normalize_email(raw).ok_or(ApiError::invalid_email())
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -122,7 +119,7 @@ pub(crate) async fn correct_student_number(
     Path(raw_id): Path<String>,
     body: Result<Json<CorrectStudentNumberBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
-    let id = Uuid::parse_str(&raw_id).map_err(|_| ApiError::not_found())?;
+    let id = parse_uuid_or_not_found(&raw_id)?;
     let mut tx = state.pool.begin().await?;
     // 與匯入共用 advisory lock，避免匯入在更正期間依舊學號找到帳號。
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -131,6 +128,7 @@ pub(crate) async fn correct_student_number(
         .await?;
     // in_active_classroom：學生是否在操作者自己某間未封存教室的名單內；封存教室的名單唯讀（S-01.4、S-14）。
     let account: Option<(Option<String>, Option<String>, bool, bool)> = sqlx::query_as(
+        // pattern-ok(user-row-lock): 接著會改 student_id
         "SELECT u.email, u.student_id, u.is_admin, EXISTS (
              SELECT 1 FROM enrollments e JOIN classrooms c ON c.id = e.classroom_id
              WHERE e.user_id = u.id AND c.created_by = $3 AND NOT c.is_archived
@@ -180,10 +178,7 @@ pub(crate) async fn correct_student_number(
             .execute(&mut *tx)
             .await
     {
-        if error
-            .as_database_error()
-            .is_some_and(|e| e.is_unique_violation())
-        {
+        if is_unique_violation(&error, None) {
             return Err(ApiError::conflict(
                 "student_number_in_use",
                 "學號已被其他帳號使用",
@@ -191,50 +186,18 @@ pub(crate) async fn correct_student_number(
         }
         return Err(error.into());
     }
-    audit(
-        &mut *tx,
-        cu.user.id,
-        "student_number_corrected",
-        &id.to_string(),
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::StudentNumberCorrected,
+            &id.to_string(),
+        ),
     )
     .await?;
     crate::student_notifications::record_student_number_correction(&mut tx, id).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-pub(crate) async fn audit(
-    conn: impl sqlx::PgExecutor<'_>,
-    actor: Uuid,
-    action: &str,
-    target: &str,
-    reason: Option<&str>,
-) -> Result<(), sqlx::Error> {
-    audit_counted(conn, actor, action, target, reason, None).await
-}
-
-pub(crate) async fn audit_counted(
-    conn: impl sqlx::PgExecutor<'_>,
-    actor: Uuid,
-    action: &str,
-    target: &str,
-    reason: Option<&str>,
-    item_count: Option<i64>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO audit_logs (actor_id, action, target_email, reason, item_count) VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(actor)
-    .bind(action)
-    .bind(target)
-    .bind(reason)
-    .bind(item_count.map(|n| n as i32))
-    .execute(conn)
-    .await?;
-    // 結構化稽核日誌：只記操作者 UUID、固定動作代碼與數量，絕不記 target（可能含電子郵件）或 reason（S-02.2）
-    tracing::info!(actor_id = %actor, action, item_count, "audit event recorded");
-    Ok(())
 }
 
 pub(crate) fn confirmation<T>(
@@ -260,7 +223,7 @@ pub(crate) struct DeleteSpec {
     pub lock: &'static str,
     pub count_conversations: &'static str,
     pub delete: &'static str,
-    pub action: &'static str,
+    pub action: AuditAction,
 }
 
 pub(crate) async fn delete_with_audit(
@@ -284,13 +247,11 @@ pub(crate) async fn delete_with_audit(
         .fetch_one(&mut *tx)
         .await?;
     sqlx::query(spec.delete).bind(id).execute(&mut *tx).await?;
-    audit_counted(
-        &mut *tx,
-        actor,
-        spec.action,
-        target,
-        clean_reason(reason).as_deref(),
-        Some(conversations),
+    audit::record(
+        &mut tx,
+        AuditEntry::new(actor, spec.action, target)
+            .reason(clean_reason(reason).as_deref())
+            .item_count(conversations),
     )
     .await?;
     tx.commit().await?;
@@ -333,11 +294,12 @@ pub(crate) async fn set_status(
     let reason = clean_reason(body.reason);
     let mut tx = state.pool.begin().await?;
     // 以相同順序鎖住管理者，避免並行操作把最後兩位管理者同時停用。
-    sqlx::query("SELECT id FROM users WHERE is_admin ORDER BY id FOR UPDATE")
+    // 用 NO KEY：其他交易鎖住目標帳號後，寫稽核時外鍵要對管理者取 KEY SHARE。
+    sqlx::query("SELECT id FROM users WHERE is_admin ORDER BY id FOR NO KEY UPDATE")
         .fetch_all(&mut *tx)
         .await?;
-    let target: Option<(String, bool, bool)> = sqlx::query_as(
-        "SELECT email, is_admin, disabled_at IS NOT NULL FROM users WHERE id = $1 FOR UPDATE",
+    let target: Option<(Option<String>, bool, bool)> = sqlx::query_as(
+        "SELECT email, is_admin, disabled_at IS NOT NULL FROM users WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -370,19 +332,24 @@ pub(crate) async fn set_status(
             .execute(&mut *tx)
             .await?;
     }
-    audit(
-        &mut *tx,
-        cu.user.id,
-        if body.disabled {
-            "account_disabled"
-        } else {
-            "account_enabled"
-        },
-        &email,
-        reason.as_deref(),
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            if body.disabled {
+                AuditAction::AccountDisabled
+            } else {
+                AuditAction::AccountEnabled
+            },
+            email.as_deref().unwrap_or(&id.to_string()),
+        )
+        .reason(reason.as_deref()),
     )
     .await?;
     tx.commit().await?;
+    if body.disabled {
+        state.api_limiter.forget_user(id, None);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -412,12 +379,13 @@ pub(crate) async fn delete_student(
 ) -> Result<StatusCode, ApiError> {
     let id = Uuid::parse_str(&email).ok();
     let normalized_email = if id.is_none() {
-        Some(email_or_400(&email)?)
+        Some(normalize_email(&email).ok_or(ApiError::invalid_email())?)
     } else {
         None
     };
     let mut tx = state.pool.begin().await?;
     let account: Option<(Uuid, Option<String>, Option<String>, bool)> = sqlx::query_as(
+        // pattern-ok(user-row-lock): 接著會刪除帳號
         "SELECT id, email, student_id, is_admin FROM users WHERE id = $1 OR email = $2 FOR UPDATE",
     )
     .bind(id)
@@ -456,14 +424,16 @@ pub(crate) async fn delete_student(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
-    audit(
-        &mut *tx,
-        cu.user.id,
-        "student_deleted",
-        email.as_deref().unwrap_or(&user_id.to_string()),
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::StudentDeleted,
+            email.as_deref().unwrap_or(&user_id.to_string()),
+        ),
     )
     .await?;
     tx.commit().await?;
+    state.api_limiter.forget_user(user_id, None);
     Ok(StatusCode::NO_CONTENT)
 }

@@ -1,16 +1,21 @@
+import { mockStudentAccounts } from '@/test/e2e-student-accounts'
+import { ACCOUNTS_SCENARIO } from '@/test/e2e-student-accounts-data'
 import { DISTRIBUTION_SCENARIO } from '@/test/e2e-classroom-distribution-data'
 import { mockClassroomDistribution } from '@/test/e2e-classroom-distribution'
 import { mockClassroomActivities } from '@/test/e2e-classroom-activities'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { setupWorker } from 'msw/browser'
-import { E2E_ACCOUNTS, E2E_PASSWORD, E2E_SESSION_KEY, type E2eRole } from '@/test/e2e-accounts'
+import { E2E_ACCOUNT_BLOCK_KEY, E2E_ACCOUNTS, E2E_EMAIL_WITHOUT_DISPLAY_NAME_KEY, E2E_PASSWORD, E2E_SESSION_KEY, E2E_TEMP_PASSWORD_KEY, type E2eAccountBlock, type E2eRole } from '@/test/e2e-accounts'
 import { mockClassrooms } from '@/test/e2e-classrooms'
 import { mockClassroomRoster } from '@/test/e2e-classroom-roster'
 import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
+import { mockTopicBank } from '@/test/e2e-topic-bank'
+import { TOPIC_BANK_SCENARIO } from '@/test/e2e-topic-bank-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
-import { makeConversation, makeDetail } from '@/features/chat/test-data'
-import type { Available, Classroom, Me, Roles } from '@/lib/types'
+import { recommendationReady } from '@/test/recommendations-data'
+import { makeConversation, makeDetail, makeRadar } from '@/features/chat/test-data'
+import type { Available, ClassroomListItem, Me, Roles, StudentActivity, TopicProgress } from '@/lib/types'
 
 const ROLES: Record<E2eRole, Roles> = {
   student: { student: true, teacher: false, admin: false },
@@ -25,18 +30,28 @@ function currentRole(): E2eRole | null {
   return v === 'student' || v === 'teacher' || v === 'admin' ? v : null
 }
 
+const NO_ROLES: Roles = { student: false, teacher: false, admin: false }
+
+const accountBlock = () => localStorage.getItem(E2E_ACCOUNT_BLOCK_KEY) as E2eAccountBlock | null
+
 function me(role: E2eRole): Me {
-  const previewLocale = /^\/conversations\/dialogue-(en|es)$/.exec(location.pathname)?.[1]
+  const pending = accountBlock() === 'pending'
+  const emailWithoutDisplayName = sessionStorage.getItem(E2E_EMAIL_WITHOUT_DISPLAY_NAME_KEY)
+  const previewLocale = role === 'teacher' && (location.pathname === '/teacher/summaries' ||
+    (location.pathname.startsWith('/teacher/classrooms/') && (location.pathname.includes('/conversations/') ||
+      sessionStorage.getItem(TRANSCRIPT_SCENARIO)?.startsWith('summaries'))))
+    ? sessionStorage.getItem('e2e-transcript-locale')
+    : /^\/conversations\/(?:dialogue|explore)-(en|es)$/.exec(location.pathname)?.[1]
   return {
     id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
-    email: E2E_ACCOUNTS[role],
-    display_name: NAMES[role],
+    email: emailWithoutDisplayName ?? E2E_ACCOUNTS[role],
+    display_name: emailWithoutDisplayName === null ? NAMES[role] : null,
     language: previewLocale === 'en' || previewLocale === 'es' ? previewLocale : 'zh-TW',
     is_admin: role === 'admin',
-    must_change_password: false,
+    must_change_password: localStorage.getItem(E2E_TEMP_PASSWORD_KEY) !== null,
     can_change_password: true,
-    roles: ROLES[role],
-    classrooms: role === 'student' ? [{ id: 'room-a', name: '合成 A 班', is_archived: false }] : [],
+    roles: pending ? NO_ROLES : ROLES[role],
+    classrooms: role === 'student' && !pending ? [{ id: 'room-a', name: '合成 A 班', is_archived: false }] : [],
   }
 }
 
@@ -57,11 +72,11 @@ function consumeFailOnce(pathname: string) {
 
 const CREATED = '2026-09-01T00:00:00Z'
 
-const CLASSROOMS: Classroom[] = [
-  { id: 'room-a', name: '合成 A 班', year_label: '115', description: '週二上午', is_archived: false, created_at: CREATED, updated_at: CREATED },
+const CLASSROOMS: ClassroomListItem[] = [
+  { id: 'room-a', name: '合成 A 班', year_label: '115', description: '週二上午', is_archived: false, created_at: CREATED, updated_at: CREATED, ai_model_missing: false, student_count: 32, active_activity_count: 1, next_closes_at: null },
 ]
 
-const CATALOG: Available = {
+const CATALOG: Available & { activities: [StudentActivity & { topics: [TopicProgress, TopicProgress] }] } = {
   activities: [
     {
       id: 'act-1',
@@ -90,8 +105,10 @@ const CATALOG: Available = {
       description: '從《理想國》第一卷色拉敘馬霍斯的論點出發，探討正義的本質。',
       guiding_questions: ['如果統治者制定對自己有利的法律，服從這些法律就是正義嗎？', '強者有沒有可能看錯自己的真正利益？'],
       is_active: true,
+      book_count: 0,
+      practice_count: 0,
     },
-    { id: 'topic-virtue', title: '美德可以教嗎？', description: '美諾篇的老問題：美德能不能像算術一樣被教會。', is_active: true },
+    { id: 'topic-virtue', title: '美德可以教嗎？', description: '美諾篇的老問題：美德能不能像算術一樣被教會。', is_active: true, book_count: 0, practice_count: 0 },
   ],
 }
 
@@ -108,15 +125,26 @@ const S02_CONVERSATION = { id: 'e2e-classroom-conversation', activity_id: 'next-
 
 const e2eHandlers = [
   http.get('/api/me', () => {
+    const block = accountBlock()
+    if (block === 'maintenance') return apiError(503, 'maintenance')
     const role = currentRole()
-    return role ? HttpResponse.json(me(role)) : apiError(401, 'unauthorized')
+    if (!role) return apiError(401, 'unauthorized')
+    if (block === 'disabled') return apiError(403, 'account_disabled')
+    return consumeFailOnce('/api/me') ?? HttpResponse.json(me(role))
+  }),
+  http.get('/api/announcements', () => {
+    const maintenance = accountBlock() === 'maintenance'
+    return HttpResponse.json({
+      maintenance,
+      announcements: maintenance ? [{ id: 'e2e-downtime', kind: 'downtime', text: '合成公告：預計上午 10 點恢復。' }] : [],
+    })
   }),
   // 個人檔案就地編輯顯示名稱：回傳改名後的帳號，不寫回（重新整理後恢復原名）。
   http.patch('/api/me', async ({ request }) => {
     const role = currentRole()
     if (!role) return apiError(401, 'unauthorized')
-    const body = (await request.json()) as { display_name?: string | null }
-    return HttpResponse.json({ ...me(role), display_name: body.display_name ?? me(role).display_name })
+    const body = (await request.json()) as { display_name?: string | null; language?: Me['language'] }
+    return HttpResponse.json({ ...me(role), display_name: body.display_name ?? me(role).display_name, language: body.language ?? me(role).language })
   }),
   http.post('/api/auth/login', async ({ request }) => {
     const body = (await request.json()) as { account?: string; password?: string }
@@ -125,7 +153,16 @@ const e2eHandlers = [
     localStorage.setItem(E2E_SESSION_KEY, role)
     return HttpResponse.json({ must_change_password: false })
   }),
+  http.post('/api/auth/change-password', async ({ request }) => {
+    const body = (await request.json()) as { current_password: string; new_password: string }
+    if (body.current_password !== (localStorage.getItem(E2E_TEMP_PASSWORD_KEY) ?? E2E_PASSWORD)) return apiError(400, 'invalid_current_password')
+    if (body.new_password === body.current_password) return apiError(400, 'password_unchanged')
+    localStorage.removeItem(E2E_TEMP_PASSWORD_KEY)
+    return new HttpResponse(null, { status: 204 })
+  }),
   http.post('/api/auth/logout', () => {
+    const failure = consumeFailOnce('/api/auth/logout')
+    if (failure) return failure
     localStorage.removeItem(E2E_SESSION_KEY)
     return new HttpResponse(null, { status: 204 })
   }),
@@ -203,7 +240,7 @@ const e2eHandlers = [
   http.get('/api/tasks', () => HttpResponse.json([])),
   http.get('/api/conversations', () => {
     const items = sessionStorage.getItem(S02_SCENARIO) === 'list' && location.pathname.startsWith('/classrooms/')
-      ? [makeConversation({ id: 'e2e-conv-1', activity_id: 'act-1', topic_id: 'topic-justice', stage: 2 })] : []
+      ? [makeConversation({ id: 'e2e-conv-1', activity_id: 'act-1', topic_id: 'topic-justice' })] : []
     if (items.length && sessionStorage.getItem(S02_STARTED)) items.unshift(makeConversation(S02_CONVERSATION))
     return HttpResponse.json({ items, next_cursor: null })
   }),
@@ -230,7 +267,6 @@ const e2eHandlers = [
       description: '',
       language: 'zh-TW',
       status: 'active',
-      stage: 1,
       turn_count: 1,
       converge_ready: false,
       created_at: CREATED,
@@ -266,7 +302,10 @@ const e2eHandlers = [
   http.get('/api/classrooms', () => HttpResponse.json(CLASSROOMS)),
   http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [E2E_ACCOUNTS.teacher] })),
   http.get('/api/dashboard/class', () =>
-    HttpResponse.json({ masked: true, students_total: 1, students_participating: 0, completed: 0, activities: [] }),
+    HttpResponse.json({
+      students_total: 1, students_participating: 0, activities: [],
+      ...(currentRole() === 'admin' ? { masked: true } : { masked: false, completed: 0 }),
+    }),
   ),
   http.get('/api/topics', () => HttpResponse.json(CATALOG.topics)),
   http.get('/api/topics/:id', ({ params }) =>
@@ -292,7 +331,6 @@ const e2eHandlers = [
           conversation_id: 'e2e-conv-1',
           title: '正義是強者的利益嗎？',
           title_pending: false,
-          stage: 3,
           turn_count: 6,
           claim: '正義不只是強者的利益，而應顧及城邦全體的福祉。',
           stance: '反對色拉敘馬霍斯',
@@ -584,13 +622,17 @@ const e2eHandlers = [
 const scenarioModules = import.meta.glob<Record<string, unknown>>('./*-handlers.ts', { eager: true })
 const scenarioHandlers = Object.keys(scenarioModules)
   .sort()
-  .flatMap((path) => Object.entries(scenarioModules[path]))
+  .flatMap((path) => Object.entries(scenarioModules[path] ?? {}))
   .filter(([name, value]) => name.endsWith('Handlers') && Array.isArray(value))
   .flatMap(([, value]) => value as RequestHandler[])
 
 export const worker = setupWorker(...scenarioHandlers, ...e2eHandlers, ...defaultHandlers)
 
 export function startWorker() {
+  const accountsScenario = sessionStorage.getItem(ACCOUNTS_SCENARIO)
+  if (accountsScenario) mockStudentAccounts(worker, accountsScenario)
+  const topicBankScenario = sessionStorage.getItem(TOPIC_BANK_SCENARIO)
+  if (topicBankScenario) mockTopicBank(worker, topicBankScenario)
   const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)
   if (transcriptScenario) mockTranscript(worker, transcriptScenario, currentRole() === 'admin')
   const distributionScenario = sessionStorage.getItem(DISTRIBUTION_SCENARIO)
@@ -598,20 +640,71 @@ export function startWorker() {
   const activitiesScenario = sessionStorage.getItem('e2e-activities-scenario')
   if (activitiesScenario) mockClassroomActivities(worker, activitiesScenario)
   const classroomScenario = sessionStorage.getItem('e2e-classrooms-scenario')
-  if (classroomScenario === 'management' || classroomScenario === 'error-then-empty') {
+  if (classroomScenario === 'management' || classroomScenario === 'long-text' || classroomScenario === 'error-then-empty') {
     mockClassrooms(worker, classroomScenario)
   }
   const rosterScenario = sessionStorage.getItem('e2e-classroom-roster-scenario')
   if (rosterScenario === 'roster' || rosterScenario === 'error-then-empty') {
-    mockClassroomRoster(worker, rosterScenario)
+    mockClassroomRoster(worker, rosterScenario, currentRole() === 'admin')
   }
   const summaryScenario = sessionStorage.getItem('e2e-summary-scenario')
   if (summaryScenario) {
+    const books = sessionStorage.getItem('e2e-recommendations')
+    if (books) {
+      const path = '/api/conversations/e2e-summary-conv/recommendations'
+      const book = recommendationReady.recommendations[0]!
+      const edition = { ...book.editions[0]!, isbn: null, external_sources: [] }
+      const ready = {
+        ...recommendationReady,
+        recommendations: [
+          { ...book, editions: [edition] },
+          {
+            ...book, teacher_recommended: true, source: 'teacher_list',
+            editions: [{ ...edition, title: '合成書目：公平的界線', authors: null, source_url: null }],
+            reason: '從另一種觀點思考規則如何影響每個人的選擇。',
+            question: '如果不知道自己的位置，你會選擇怎樣的規則？',
+          },
+        ],
+      }
+      const empty = { ...recommendationReady, recommendations: [] }
+      let requested = false
+      let readFailed = false
+      let retried = false
+      worker.use(
+        http.get('/api/conversations/e2e-summary-conv/radar', () => HttpResponse.json(makeRadar())),
+        http.get(path, () => {
+          if (books === 'on-demand' && !requested) {
+            return HttpResponse.json({
+              ...empty, status: 'not_started',
+              teacher_reference_list: [{ work_id: '00000000-0000-4000-8000-000000000001', source: 'teacher_list', editions: [edition] }],
+            })
+          }
+          if (books === 'error' && !readFailed) {
+            readFailed = true
+            return apiError(500, 'internal')
+          }
+          if (books === 'loading') return HttpResponse.json({ ...empty, status: 'pending' })
+          if (books === 'empty') return HttpResponse.json({ ...empty, status: 'no_results' })
+          if (books === 'retry' && !retried) {
+            return HttpResponse.json({ ...empty, status: 'failed', error_code: 'recommendation_ai_failed', can_retry: true })
+          }
+          return HttpResponse.json(ready)
+        }),
+        http.post(path, () => {
+          requested = true
+          return HttpResponse.json({ ...empty, status: 'pending' }, { status: 202 })
+        }),
+        http.post(`${path}/retry`, () => {
+          retried = true
+          return HttpResponse.json(ready)
+        }),
+      )
+    }
     worker.use(
       http.get('/api/conversations/e2e-summary-conv', () =>
         HttpResponse.json({
           id: 'e2e-summary-conv',
-          conversation_number: 3,
+          conversation_number: summaryScenario.startsWith('number-') ? Number(summaryScenario.slice(7)) : 3,
           activity_id: 'act-1',
           activity_title: '什麼是正義？',
           topic_id: 'topic-justice',
@@ -619,7 +712,6 @@ export function startWorker() {
           description: '',
           language: 'zh-TW',
           status: 'ended',
-          stage: 3,
           turn_count: 6,
           converge_ready: true,
           created_at: CREATED,

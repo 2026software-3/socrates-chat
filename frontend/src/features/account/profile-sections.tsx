@@ -1,30 +1,17 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useContext, useState, type FormEvent, type ReactNode } from 'react'
 import { Check, KeyRound, Mail, Pencil, ShieldCheck, User, X, type LucideIcon } from 'lucide-react'
+import { Avatar } from '@/components/vedute/avatar'
 import { Button } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
+import { StudentAvatarContext } from '@/components/vedute/shell/shell-context'
 import type { ToastNotification } from '@/components/vedute/toast'
 import { usePasswordChange } from '@/features/dashboard/use-password-change'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { charCount, LIMITS } from '@/lib/limits'
 import type { Me, Roles } from '@/lib/types'
 
-const DISPLAY_NAME_MAX = 30
-
-/** 與後端一樣以 Unicode 字元計（emoji 算 1），去頭尾空白後再算。 */
-const nameLength = (value: string) => Array.from(value.trim()).length
-
 export type ShowToast = (kind: ToastNotification['kind'], message: string) => void
-
-export function Avatar({ name, className }: { name: string | null; className: string }) {
-  return (
-    <div
-      aria-hidden="true"
-      className={`flex shrink-0 items-center justify-center rounded-full border border-ink bg-paper-deep font-serif font-bold text-ink ${className}`}
-    >
-      {name ? [...name][0].toUpperCase() : '?'}
-    </div>
-  )
-}
 
 export function ProfileCard({
   me,
@@ -42,6 +29,7 @@ export function ProfileCard({
   extraRows?: ReactNode
 }) {
   const t = useT()
+  const { outfit } = useContext(StudentAvatarContext)
   const name = me.display_name?.trim() || null
   const roles = roleOrder
     .filter((r) => me.roles[r])
@@ -54,7 +42,7 @@ export function ProfileCard({
       className="flex gap-7 rounded-sm border border-ink-faint bg-paper p-4 md:p-7"
     >
       <div className="hidden w-30 shrink-0 flex-col items-center lg:flex">
-        <Avatar name={name} className="size-24 text-4xl" />
+        <Avatar name={name} outfit={outfit} className="size-24 font-serif text-4xl font-bold" />
       </div>
       <div className="min-w-0 flex-1 divide-y divide-ink-faint">
         <DisplayNameRow name={name} update={update} showToast={showToast} />
@@ -99,17 +87,18 @@ function DisplayNameRow({
   showToast: ShowToast
 }) {
   const t = useT()
+  const { outfit } = useContext(StudentAvatarContext)
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState('')
   const [touched, setTouched] = useState(false)
   const [saving, setSaving] = useState(false)
-  const length = nameLength(value)
+  const length = charCount(value)
   const error = !touched
     ? undefined
     : length === 0
       ? t('account.profile.nameRequired')
-      : length > DISPLAY_NAME_MAX
-        ? t('profile.tooLong', { max: DISPLAY_NAME_MAX })
+      : length > LIMITS.personName
+        ? t('profile.tooLong', { max: LIMITS.personName })
         : undefined
 
   function startEditing() {
@@ -121,7 +110,7 @@ function DisplayNameRow({
   async function save(e: FormEvent) {
     e.preventDefault()
     setTouched(true)
-    if (length === 0 || length > DISPLAY_NAME_MAX || saving) return
+    if (length === 0 || length > LIMITS.personName || saving) return
     setSaving(true)
     try {
       const updated = await api.patch<Me>('/api/me', { display_name: value.trim() })
@@ -135,7 +124,7 @@ function DisplayNameRow({
     }
   }
 
-  const mobileAvatar = <Avatar name={name} className="size-14 text-2xl lg:hidden" />
+  const mobileAvatar = <Avatar name={name} outfit={outfit} className="size-14 font-serif text-2xl font-bold lg:hidden" />
 
   if (!editing) {
     return (

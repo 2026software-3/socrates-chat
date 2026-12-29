@@ -530,11 +530,8 @@ async fn classroom_requests_can_switch_scope_with_the_same_session(pool: PgPool)
             .await;
             assert_eq!(dashboard["students_total"], 1);
             assert_eq!(dashboard["masked"], masked);
-            if masked {
-                assert_eq!(dashboard["activities"], json!([]));
-            } else {
-                assert_eq!(titles(&dashboard["activities"]), [title]);
-            }
+            assert_eq!(dashboard["students_participating"], 1);
+            assert_eq!(titles(&dashboard["activities"]), [title]);
         }
     }
 }
@@ -742,6 +739,10 @@ async fn class_dashboard_is_scoped_to_own_classrooms_and_excludes_personal_pract
     )
     .await;
     assert_eq!(only_a["completed"], 1);
+    assert_eq!(
+        only_a["activities"][0]["topics"][0]["students_participating"],
+        1
+    );
     assert_eq!(only_a["students_total"], 1);
     assert_eq!(only_a["activities"].as_array().unwrap().len(), 1);
 
@@ -768,7 +769,8 @@ async fn class_dashboard_is_scoped_to_own_classrooms_and_excludes_personal_pract
     .await;
     assert_eq!(admin["masked"], true);
     assert_eq!(admin["students_total"], 1);
-    assert_eq!(admin["completed"], 0);
+    assert_eq!(admin["students_participating"], 1);
+    assert_eq!(titles(&admin["activities"]), ["B 班活動"]);
 }
 
 #[sqlx::test]

@@ -27,7 +27,7 @@ export const useCopyToClipboard = ({
     [],
   );
 
-  const copyToClipboard = (value: string) => {
+  const copyToClipboard = (value: string, onCopied?: () => void) => {
     if (!value || typeof navigator === "undefined" || !navigator.clipboard) {
       return;
     }
@@ -41,6 +41,7 @@ export const useCopyToClipboard = ({
           clearTimeout(copiedTimerRef.current);
         }
         setIsCopied(true);
+        onCopied?.();
         copiedTimerRef.current = setTimeout(() => {
           copiedTimerRef.current = undefined;
           setIsCopied(false);

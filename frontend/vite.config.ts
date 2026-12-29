@@ -7,7 +7,7 @@ import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 
 /**
- * 直接讀 node_modules 裡的檔案，版本永遠與 msw 套件一致，也不必放進 public/（正式建置不會帶到）。
+ * 直接讀 node_modules 裡的檔案，版本永遠與 msw 套件一致。
  */
 function mswServiceWorker(): Plugin {
   const file = createRequire(import.meta.url).resolve('msw/mockServiceWorker.js')
@@ -23,8 +23,28 @@ function mswServiceWorker(): Plugin {
   }
 }
 
+// Inspect the actual production chunks, including lazy imports with hashed filenames.
+function excludeDesignPages(): Plugin {
+  return {
+    name: 'assert-no-design-pages',
+    apply: 'build',
+    generateBundle(_, bundle) {
+      for (const output of Object.values(bundle)) {
+        if (output.type !== 'chunk') continue
+        if (output.code.includes('/__design') || output.moduleIds.some((id) => id.includes('/src/design/'))) {
+          this.error(`Development design page included in ${output.fileName}`)
+        }
+      }
+    },
+  }
+}
+
 const PURE_NODE_TESTS = [
   'scripts/design-lint.test.ts',
+  'scripts/frontend-boundaries.test.ts',
+  'scripts/frontend-corrected.test.ts',
+  'src/components/vedute/companion/model.test.ts',
+  'src/components/vedute/entry/scene.test.ts',
   'src/components/vedute/scales.test.ts',
   'src/features/admin/metrics-model.test.ts',
   'src/features/admin/trace-model.test.ts',
@@ -48,7 +68,7 @@ const PURE_NODE_TESTS = [
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss(), mode === 'e2e' && mswServiceWorker()],
+  plugins: [react(), tailwindcss(), excludeDesignPages(), mode === 'e2e' && mswServiceWorker()],
   resolve: {
     alias: { '@': path.resolve(import.meta.dirname, './src') },
   },

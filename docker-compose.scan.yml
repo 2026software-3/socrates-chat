@@ -44,6 +44,11 @@ services:
       COOKIE_SECURE: ${SCAN_COOKIE_SECURE:-false}
       # 涵蓋 Compose bridge／edge 網段，使代理轉送的 X-Forwarded-For 生效（S-01.4）
       TRUSTED_PROXIES: 172.16.0.0/12
+      # 掃描器以單一帳號密集送出請求，沿用預設額度會大多得到 429，測不到端點
+      API_RATE_IP_BURST: 1000000
+      API_RATE_IP_PER_SECOND: 100000
+      API_RATE_USER_BURST: 1000000
+      API_RATE_USER_PER_SECOND: 100000
       # 將 /internal/cascade/* 隔離在 3001，對外 3000／3080 端點固定回 404（S-19）
       INTERNAL_LISTEN_ADDR: 0.0.0.0:3001
       DEMO_MODE: ${SCAN_DEMO_MODE:-false}
@@ -71,7 +76,7 @@ services:
     networks:
       default: {}
       edge:
-        ipv4_address: 172.29.251.10
+        ipv4_address: &app_ip 172.29.251.10
 
   # 一次性：下載語音引擎要讀的兩個 ONNX 模型（固定版本、SHA256 驗證；腳本與 staging 共用）。
   voice-models:
@@ -85,7 +90,6 @@ services:
       - voice_models_scan:/models
       - ./docker/staging/fetch-voice-models.sh:/fetch-voice-models.sh:ro
 
-  # 刻意不 depends_on app：app 尚未就緒或重啟時代理仍維持存活並回停機頁（S-16）。
   proxy:
     image: vicanso/pingap:0.16.2
     command: ["pingap", "-c", "/opt/pingap/pingap.toml"]
@@ -102,7 +106,10 @@ services:
       - "127.0.0.1:${SCAN_PROXY_PORT:-3080}:80"
     networks:
       - edge
-    # 映像沒有 wget／curl，用 bash 內建的 TCP 連線打 /proxy-health
+    # 固定位址直接寫進 /etc/hosts（S-16）。
+    extra_hosts:
+      app: *app_ip
+    # 用 bash 內建的 TCP 連線打 /proxy-health
     healthcheck:
       test:
         - "CMD"

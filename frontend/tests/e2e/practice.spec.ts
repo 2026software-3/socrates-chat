@@ -7,11 +7,17 @@ test('opens the old link, searches, reads guiding questions and starts a practic
   await expect(page).toHaveURL(/\/practice$/)
   await expect(page.getByRole('heading', { name: '個人練習', level: 1 })).toBeVisible()
   await expect(page.getByRole('button', { name: '注意' })).toBeVisible()
+  const topics = page.getByRole('list', { name: '個人練習' })
+  const courage = topics.getByRole('listitem').filter({ hasText: '勇氣是一種知識嗎？' })
+  await expect(courage.getByText('題目書單 2 本')).toBeVisible()
+  await expect(courage.getByText('練習過 1 場')).toBeVisible()
+  await expect(topics.getByText(/題目書單|練習過/)).toHaveCount(2)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
   await page.evaluate(() => document.fonts.ready)
-  const offsets = await page.locator('[data-vedute-directory-row]').evaluateAll((rows) => rows.map((row) => {
+  // 章印和標題＋資訊那一塊垂直置中，三種寬度都一樣
+  const offsets = await topics.locator('[data-vedute-directory-row]').evaluateAll((rows) => rows.map((row) => {
     const center = (node: Element) => { const { y, height } = node.getBoundingClientRect(); return y + height / 2 }
-    return Math.abs(center(row.firstElementChild!) - center(row.querySelector('h2')!.parentElement!))
+    return Math.abs(center(row.firstElementChild!) - center(row.children[1]!.firstElementChild!))
   }))
   expect(offsets).toHaveLength(3)
   for (const offset of offsets) expect(offset).toBeLessThanOrEqual(1)
@@ -24,7 +30,7 @@ test('opens the old link, searches, reads guiding questions and starts a practic
       ? page.getByRole('button', { name: '開啟導覽' })
       : page.getByRole('navigation', { name: '主要區域' }).getByRole('button', { name: /廣場/ })
     await opener.click()
-    const overlay = page.getByRole('dialog', { name: tablet ? '主導覽' : /Pianta del Foro/i })
+    const overlay = page.getByRole('dialog', { name: tablet ? '主導覽' : '廣場平面圖' })
     await expect(overlay.getByRole('link', { name: /個人練習/ })).toHaveAttribute('aria-current', 'page')
     await expectNoA11yViolations(page)
     await expectScreenshot(page, tablet ? 'practice-drawer.png' : 'practice-plan.png', { fullPage: false })

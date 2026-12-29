@@ -1,14 +1,14 @@
 import { http, HttpResponse } from 'msw'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
-import type { Topic } from '@/lib/types'
+import type { StudentCatalogTopic } from '@/lib/types'
 
 const scenarioKey = 'socrates:e2e-practice'
 const topicKey = 'socrates:e2e-practice-topic'
-const topics: Topic[] = [
-  { id: 'practice-courage', title: '勇氣是一種知識嗎？', guiding_questions: ['勇氣能透過學習取得嗎？'] },
+const topics: StudentCatalogTopic[] = [
+  { id: 'practice-courage', title: '勇氣是一種知識嗎？', guiding_questions: ['勇氣能透過學習取得嗎？'], book_count: 2, practice_count: 1 },
   { id: 'practice-choice', title: '自由意志與選擇責任：當身邊的人做出相同選擇時，我們如何判斷自己是否真正能自由決定？', title_pending: true },
   { id: 'practice-fairness', title: '公平需要每個人得到相同的結果嗎？' },
-].map((topic) => ({ ...topic, description: '', is_active: true, pending_questions: [] }))
+].map((topic) => ({ description: '', is_active: true, title_pending: false, pending_questions: [], book_count: 0, practice_count: 0, ...topic }))
 const practiceId = 'e2e-practice-conversation'
 
 export const practiceHandlers = [

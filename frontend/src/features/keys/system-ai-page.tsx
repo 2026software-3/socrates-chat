@@ -1,4 +1,6 @@
-import { ArrowDown, ArrowUp, FlaskConical, Plus, RefreshCw, Trash2, X } from 'lucide-react'
+import { searchService, useKeyTest } from './search-services'
+import { SearchKeySection } from './search-key-section'
+import { FlaskConical, RefreshCw, Trash2 } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { nativeSelectClass } from '@/components/native-select-class'
 import { ErrorBlock, LoadingBlock, Page } from '@/components/page'
@@ -17,7 +19,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ModelFields, whereLabel } from '@/features/keys/ai-settings-page'
+import { FallbackFields, ModelFields, whereLabel } from '@/features/keys/ai-settings-page'
+import { OffTopicModelForm } from '@/features/keys/off-topic-model-form'
 import { StatusBadge } from '@/features/keys/keys-page'
 import { UsagePanel } from '@/features/keys/usage-panel'
 import { errorText, useI18n, useT } from '@/i18n'
@@ -27,8 +30,6 @@ import type { ModelRef, SystemAiKey, SystemAiOverview } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
 const BASE = '/api/admin/system-ai'
-const MAX_FALLBACKS = 3
-const EMPTY: ModelRef = { provider: '', model: '' }
 
 export function SystemAiPage() {
   const t = useT()
@@ -51,7 +52,6 @@ export function SystemAiPage() {
   const settingModel = model ?? overview?.setting?.model ?? ''
   const settingProvider = provider || overview?.setting?.provider || ''
   const fallbacks: ModelRef[] = editedFallbacks ?? overview?.setting?.fallbacks.map((f) => ({ provider: f.provider, model: f.model })) ?? []
-  const updateFallbacks = (change: (list: ModelRef[]) => ModelRef[]) => setEditedFallbacks(change(fallbacks))
   const fallbacksFilled = fallbacks.every((f) => f.provider && f.model.trim())
   const errorWhere = isApiError(error) ? whereLabel(t, error.target) : undefined
 
@@ -97,6 +97,53 @@ export function SystemAiPage() {
 
   const signalOf = useAbortOnUnmount()
 
+  const aiKeys = (overview?.keys ?? []).filter((key) => !searchService(key.provider))
+  const renderKey = (k: SystemAiKey) => (
+    <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-medium">{k.provider_name}</span>
+        <code className="text-muted-foreground text-sm">{k.mask}</code>
+        <StatusBadge status={k.status} />
+        <span className="text-muted-foreground text-xs">
+          {searchService(k.provider) ? t('keys.search.usage', { requests: nf.format(k.requests_30d) }) : t('systemAi.usage', { requests: nf.format(k.requests_30d), input: nf.format(k.input_tokens_30d), output: nf.format(k.output_tokens_30d) })}
+        </span>
+        {results[k.id] ? <span className="text-xs">{results[k.id]}</span> : null}
+      </div>
+      <div className="flex gap-1">
+        <Button type="button" variant="ghost" size="icon" aria-label={t('keys.test.label', { provider: k.provider_name, mask: k.mask })} onClick={() => requestTest(k)}>
+          <FlaskConical aria-hidden />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={t('keys.replace.label', { provider: k.provider_name, mask: k.mask })}
+          onClick={() => {
+            setError(undefined)
+            setReplaceSecret('')
+            setToReplace(k)
+          }}
+        >
+          <RefreshCw aria-hidden />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={t('keys.delete.label', { provider: k.provider_name, mask: k.mask })}
+          onClick={() => {
+            setError(undefined)
+            setToDelete(k)
+          }}
+        >
+          <Trash2 aria-hidden />
+        </Button>
+      </div>
+    </li>
+  )
+
+  const { requestTest, confirmation } = useKeyTest(onTest)
+
   async function onTest(k: SystemAiKey) {
     const signal = signalOf()
     setResults((r) => ({ ...r, [k.id]: '…' }))
@@ -111,7 +158,7 @@ export function SystemAiPage() {
   }
 
   return (
-    <Page title={t('systemAi.title')} description={t('systemAi.intro')}>
+    <Page title={t('systemAi.title')} hint={t('systemAi.intro')}>
       <div aria-live="polite" className="space-y-2">
         {notice ? (
           <p role="status" className="text-sm text-green-700 dark:text-green-400">
@@ -145,6 +192,7 @@ export function SystemAiPage() {
           <Tabs defaultValue="model" className="gap-4">
             <TabsList variant="line" aria-label={t('systemAi.tabs')}>
               <TabsTrigger value="model">{t('systemAi.tab.model')}</TabsTrigger>
+              <TabsTrigger value="off-topic">{t('systemAi.tab.offTopic')}</TabsTrigger>
               <TabsTrigger value="keys">{t('systemAi.tab.keys')}</TabsTrigger>
               <TabsTrigger value="usage">{t('systemAi.tab.usage')}</TabsTrigger>
             </TabsList>
@@ -163,77 +211,16 @@ export function SystemAiPage() {
                     if (patch.model !== undefined) setModel(patch.model)
                   }}
                 />
-                <section className="space-y-3" aria-label={t('aiSettings.fallbacks')}>
-                  <div>
-                    <h3 className="text-base font-medium">{t('aiSettings.fallbacks')}</h3>
-                    <p className="text-muted-foreground text-xs">{t('systemAi.fallbackHelp')}</p>
-                  </div>
-                  {fallbacks.map((f, i) => (
-                    <div key={i} className="space-y-2 rounded-md border p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="text-sm font-medium">{t('aiSettings.fallbackN', { n: i + 1 })}</h4>
-                        <div className="flex gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t('aiSettings.moveUp', { n: i + 1 })}
-                            disabled={busy !== undefined || i === 0}
-                            onClick={() =>
-                              updateFallbacks((list) => {
-                                const next = [...list]
-                                ;[next[i - 1], next[i]] = [next[i], next[i - 1]]
-                                return next
-                              })
-                            }
-                          >
-                            <ArrowUp aria-hidden />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t('aiSettings.moveDown', { n: i + 1 })}
-                            disabled={busy !== undefined || i === fallbacks.length - 1}
-                            onClick={() =>
-                              updateFallbacks((list) => {
-                                const next = [...list]
-                                ;[next[i], next[i + 1]] = [next[i + 1], next[i]]
-                                return next
-                              })
-                            }
-                          >
-                            <ArrowDown aria-hidden />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t('aiSettings.removeFallback', { n: i + 1 })}
-                            disabled={busy !== undefined}
-                            onClick={() => updateFallbacks((list) => list.filter((_, j) => j !== i))}
-                          >
-                            <X aria-hidden />
-                          </Button>
-                        </div>
-                      </div>
-                      <ModelFields
-                        listPath={`${BASE}/models`}
-                        idPrefix={`sys-fallback-${i + 1}`}
-                        value={f}
-                        providers={overview.providers}
-                        disabled={busy !== undefined}
-                        onChange={(patch) => updateFallbacks((list) => list.map((m, j) => (j === i ? { ...m, ...patch } : m)))}
-                      />
-                    </div>
-                  ))}
-                  {fallbacks.length < MAX_FALLBACKS ? (
-                    <Button type="button" variant="outline" size="sm" disabled={busy !== undefined} onClick={() => updateFallbacks((list) => [...list, EMPTY])}>
-                      <Plus aria-hidden />
-                      {t('aiSettings.addFallback')}
-                    </Button>
-                  ) : null}
-                </section>
+                <FallbackFields
+                  listPath={`${BASE}/models`}
+                  help={t('systemAi.fallbackHelp')}
+                  idPrefix="sys-fallback"
+                  level={3}
+                  value={fallbacks}
+                  providers={overview.providers}
+                  disabled={busy !== undefined}
+                  onChange={setEditedFallbacks}
+                />
                 <div className="flex flex-wrap gap-2">
                   <Button type="submit" disabled={busy !== undefined || !settingProvider || !settingModel.trim() || !fallbacksFilled}>
                     {busy === 'model' ? t('systemAi.model.saving') : t('systemAi.model.save')}
@@ -247,59 +234,29 @@ export function SystemAiPage() {
                 <p className="text-muted-foreground text-xs">{t('systemAi.model.note')}</p>
               </form>
             </TabsContent>
+            <TabsContent value="off-topic" className="space-y-4">
+              <OffTopicModelForm
+                overview={overview}
+                listPath={`${BASE}/models`}
+                busy={busy !== undefined}
+                saving={busy === 'off-topic'}
+                onSave={(value, saved) => void run('off-topic', () => api.put(`${BASE}/off-topic-model`, value), t('systemAi.offTopic.saved'), saved)}
+                onClear={(cleared) => void run('off-topic-clear', () => api.delete(`${BASE}/off-topic-model`), t('systemAi.offTopic.cleared'), cleared)}
+              />
+            </TabsContent>
             <TabsContent value="keys" className="space-y-6">
               <section className="space-y-2">
-                <h2 className="text-base font-medium">{t('systemAi.keys.title')}</h2>
-                {overview.keys.length === 0 ? (
+                <h2 className="type-h2">{t('systemAi.keys.ai')}</h2>
+                {aiKeys.length === 0 ? (
                   <p className="text-muted-foreground text-sm">{t('systemAi.keys.empty')}</p>
                 ) : (
                   <ul aria-label={t('systemAi.keys.title')} className="divide-y rounded-md border">
-                    {overview.keys.map((k) => (
-                      <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                          <span className="font-medium">{k.provider_name}</span>
-                          <code className="text-muted-foreground text-sm">{k.mask}</code>
-                          <StatusBadge status={k.status} />
-                          <span className="text-muted-foreground text-xs">
-                            {t('systemAi.usage', { requests: nf.format(k.requests_30d), input: nf.format(k.input_tokens_30d), output: nf.format(k.output_tokens_30d) })}
-                          </span>
-                          {results[k.id] ? <span className="text-xs">{results[k.id]}</span> : null}
-                        </div>
-                        <div className="flex gap-1">
-                          <Button variant="ghost" size="icon" aria-label={t('keys.test.label', { provider: k.provider_name, mask: k.mask })} onClick={() => void onTest(k)}>
-                            <FlaskConical aria-hidden />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={t('keys.replace.label', { provider: k.provider_name, mask: k.mask })}
-                            onClick={() => {
-                              setError(undefined)
-                              setReplaceSecret('')
-                              setToReplace(k)
-                            }}
-                          >
-                            <RefreshCw aria-hidden />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={t('keys.delete.label', { provider: k.provider_name, mask: k.mask })}
-                            onClick={() => {
-                              setError(undefined)
-                              setToDelete(k)
-                            }}
-                          >
-                            <Trash2 aria-hidden />
-                          </Button>
-                        </div>
-                      </li>
-                    ))}
+                    {aiKeys.map(renderKey)}
                   </ul>
                 )}
               </section>
               <form onSubmit={onAdd} className="space-y-3" aria-label={t('keys.add.title')}>
-                <h2 className="text-base font-medium">{t('keys.add.title')}</h2>
+                <h3 className="type-h3">{t('keys.add.title')}</h3>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="sys-add-provider">{t('keys.add.provider')}</Label>
@@ -321,6 +278,7 @@ export function SystemAiPage() {
                   {busy === 'add' ? t('keys.add.submitting') : t('keys.add.submit')}
                 </Button>
               </form>
+              <SearchKeySection system items={overview.keys} renderKey={renderKey} reload={data.reload} />
             </TabsContent>
             <TabsContent value="usage" className="space-y-4">
               <section className="space-y-2" aria-label={t('systemAi.usage.title')}>
@@ -367,7 +325,7 @@ export function SystemAiPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('keys.delete.title')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('systemAi.delete.body')}</AlertDialogDescription>
+            <AlertDialogDescription>{t(toDelete && searchService(toDelete.provider) ? 'keys.search.delete' : 'systemAi.delete.body')}</AlertDialogDescription>
           </AlertDialogHeader>
           {error && toDelete ? (
             <Alert variant="destructive" role="alert">
@@ -377,6 +335,7 @@ export function SystemAiPage() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy !== undefined}>{t('common.cancel')}</AlertDialogCancel>
             <Button
+              type="button"
               variant="destructive"
               disabled={busy !== undefined}
               onClick={() => toDelete && void run('delete', () => api.delete(`${BASE}/keys/${encodeURIComponent(toDelete.id)}`), t('systemAi.deleted'), () => setToDelete(undefined))}
@@ -386,6 +345,7 @@ export function SystemAiPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {confirmation}
     </Page>
   )
 }

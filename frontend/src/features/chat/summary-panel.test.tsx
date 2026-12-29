@@ -26,6 +26,7 @@ function renderPanel(
   return renderApp(
     <SummaryPanel
       conversationId="c1"
+      conversationNumber={14}
       topicTitle="合成題目：電車難題"
       turnCount={4}
       classroomName="合成 A 班"
@@ -37,6 +38,78 @@ function renderPanel(
 }
 
 describe('SummaryPanel: Vedute layout and states', () => {
+  const path = { starting_point: '一開始相信規則', key_question: '規則能否例外？', claim: '需要衡量後果' }
+
+  it.each([
+    ['zh-TW', '你的思考軌跡', '帶走一個問題'],
+    ['en', 'Your thinking journey', 'A question to take with you'],
+    ['es', 'Tu recorrido de pensamiento', 'Una pregunta para llevarte'],
+  ] as const)('localizes labels but preserves the original questions in %s', async (lang, journey, heading) => {
+    mockSummaryEndpoint(makeSummary({ ...path, take_away_question: '誰負責？' }))
+    renderPanel({}, lang)
+    const steps = await screen.findByRole('list', { name: journey })
+    expect(within(steps).getByText(path.key_question)).toBeVisible()
+    expect(screen.getByRole('heading', { name: heading })).toBeVisible()
+    expect(screen.getByText('誰負責？')).toBeVisible()
+  })
+
+  it('keeps a standalone question without the empty summary notice or incomplete path', async () => {
+    mockSummaryEndpoint(makeSummary({ ...path, claim: null, stance: null, reasons: null, take_away_question: '誰負責？' }))
+    renderPanel()
+    expect(await screen.findByText('誰負責？')).toBeVisible()
+    expect(screen.queryByText('你的思考軌跡')).toBeNull()
+    expect(screen.queryByText('目前沒有摘要內容。')).toBeNull()
+  })
+
+  it.each([null, '  '])('omits a missing question (%s) independently', async take_away_question => {
+    mockSummaryEndpoint(makeSummary({ ...path, take_away_question }))
+    renderPanel()
+    await screen.findByRole('list', { name: '你的思考軌跡' })
+    expect(screen.queryByText('帶走一個問題')).toBeNull()
+  })
+
+
+  it('shows the claim only as the last step when the path is complete', async () => {
+    mockSummaryEndpoint(makeSummary(path))
+    renderPanel()
+    const steps = await screen.findByRole('list', { name: '你的思考軌跡' })
+    expect(within(steps).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      '起點一開始相信規則', '蘇格拉底追問規則能否例外？', '目前需要衡量後果',
+    ])
+    expect(screen.getAllByText(path.claim)).toHaveLength(1)
+    expect(screen.queryByText('你的最終主張')).toBeNull()
+  })
+
+  it('puts the question to take away after the stance and reasons', async () => {
+    mockSummaryEndpoint(makeSummary({ ...path, stance: '合成立場', reasons: '合成理由', take_away_question: '誰負責？' }))
+    renderPanel()
+    const reasons = await screen.findByText('合成理由')
+    const question = screen.getByRole('heading', { name: '帶走一個問題' })
+    expect(reasons.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it.each(['starting_point', 'key_question', 'claim'])('hides the whole path without %s', async field => {
+    mockSummaryEndpoint(makeSummary({ ...path, [field]: field === 'key_question' ? '   ' : null }))
+    renderPanel()
+    await screen.findByText('這份總結由 AI 產生，不是成績或正誤評判。')
+    expect(screen.queryByText('你的思考軌跡')).toBeNull()
+    expect(screen.queryAllByText('你的最終主張')).toHaveLength(field === 'claim' ? 0 : 1)
+    expect(screen.queryByText(path.starting_point)).toBeNull()
+    expect(screen.queryByText(path.key_question)).toBeNull()
+  })
+
+  it.each([
+    ['2026-03-05T09:00:00Z', /結束$/, /^完成於/],
+    [null, /^完成於/, /結束$/],
+  ])('shows only one date when ended_at is %s', async (endedAt, shown, hidden) => {
+    mockSummaryEndpoint(makeSummary({ completed_at: '2026-03-05T09:01:00Z' }))
+    renderPanel({ endedAt })
+
+    const region = await screen.findByRole('region', { name: 'AI 學習總結' })
+    expect(await within(region).findByText((text) => /\d/.test(text) && shown.test(text))).toBeInTheDocument()
+    expect(within(region).queryByText((text) => /\d/.test(text) && hidden.test(text))).not.toBeInTheDocument()
+  })
+
   it('renders Vedute engraving header, claim block, icon rows, Caeruleum AI note, and primary back link', async () => {
     mockSummaryEndpoint(
       makeSummary({
@@ -49,10 +122,11 @@ describe('SummaryPanel: Vedute layout and states', () => {
 
     const region = await screen.findByRole('region', { name: 'AI 學習總結' })
     await within(region).findByText('你的最終主張')
-    // 「回到我的對話」移到整頁最後，由 ConversationView 放置
+    // 返回動作由 ConversationView 的操作區提供。
     expect(within(region).queryByRole('link', { name: '回到我的對話' })).not.toBeInTheDocument()
 
-    expect(within(region).queryByText('TAV.')).not.toBeInTheDocument()
+    expect(within(region).getByText('ΠΙΝ.')).toBeInTheDocument()
+    expect(within(region).getByText('14')).toBeInTheDocument()
     expect(within(region).getByText('合成題目：電車難題')).toBeInTheDocument()
     expect(within(region).getByText('合成 A 班')).toBeInTheDocument()
     expect(within(region).getByText('回合：4')).toBeInTheDocument()
@@ -67,9 +141,8 @@ describe('SummaryPanel: Vedute layout and states', () => {
     expect(within(region).getByText(/1\. 拯救五人生命大於一人/)).toBeInTheDocument()
 
     // 龐貝藍 AI 說明列
-    const noteRow = within(region).getByText('這份總結由 AI 產生，你無法編輯。').closest('[data-vedute-ai-note]')
+    const noteRow = within(region).getByText('這份總結由 AI 產生，不是成績或正誤評判。').closest('[data-vedute-ai-note]')
     expect(noteRow).not.toBeNull()
-    expect(within(region).getByText('它整理立場脈絡，不是成績或正誤評判。')).toBeInTheDocument()
   })
 
   it('uses Vedute SkeletonRegion and Skeleton blocks while summary is pending (no spinner)', async () => {
@@ -98,6 +171,8 @@ describe('SummaryPanel: Vedute layout and states', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveClass('vedute-alert')
     expect(alert).toHaveAttribute('data-kind', 'error')
+    expect(screen.queryByText('你的思考軌跡')).toBeNull()
+    expect(screen.queryByText('帶走一個問題')).toBeNull()
 
     const retryBtn = within(alert).getByRole('button', { name: '重新產生總結' })
     expect(retryBtn).toHaveAttribute('data-vedute-variant', 'quiet')
@@ -133,23 +208,34 @@ describe('SummaryPanel: Vedute layout and states', () => {
     renderPanel()
 
     const region = await screen.findByRole('region', { name: 'AI 學習總結' })
-    await within(region).findByText('這份總結由 AI 產生，你無法編輯。')
+    await within(region).findByText('這份總結由 AI 產生，不是成績或正誤評判。')
     expect(region.querySelector('[data-vedute-claim]')).toBeNull()
     expect(region.querySelectorAll('[data-vedute-icon-box]')).toHaveLength(0)
-    expect(within(region).getByText('這份總結由 AI 產生，你無法編輯。')).toBeInTheDocument()
+    expect(within(region).getByText('目前沒有摘要內容。')).toBeVisible()
+    expect(within(region).getByText('這份總結由 AI 產生，不是成績或正誤評判。')).toBeInTheDocument()
+  })
+
+  it('keeps partial content and omits blank fields without reporting an empty summary', async () => {
+    mockSummaryEndpoint(makeSummary({ claim: '  ', stance: null, reasons: '仍有理由' }))
+    renderPanel()
+    const region = await screen.findByRole('region', { name: 'AI 學習總結' })
+    expect(await within(region).findByText('仍有理由')).toBeVisible()
+    expect(region.querySelector('[data-vedute-claim]')).toBeNull()
+    expect(region.querySelectorAll('[data-vedute-icon-box]')).toHaveLength(1)
+    expect(within(region).queryByText('目前沒有摘要內容。')).toBeNull()
   })
 
   it('renders translated labels in English and Spanish (S-12.1)', async () => {
     mockSummaryEndpoint(makeSummary({ claim: 'Final synthetic claim' }))
     const enView = renderPanel({}, 'en')
     expect(await screen.findByRole('region', { name: 'AI learning summary' })).toBeInTheDocument()
-    expect(await screen.findByText('It organizes your reasoning without grading or judging right or wrong.')).toBeInTheDocument()
+    expect(await screen.findByText('This summary was written by the AI. It is not a grade or a judgment of right or wrong.')).toBeInTheDocument()
     expect(screen.getByText('Your final claim')).toBeInTheDocument()
     enView.unmount()
 
     renderPanel({}, 'es')
     expect(await screen.findByRole('region', { name: 'Resumen de aprendizaje de la IA' })).toBeInTheDocument()
-    expect(await screen.findByText('Organiza tu postura y argumentos; no es una calificación ni un juicio de acierto o error.')).toBeInTheDocument()
+    expect(await screen.findByText('Este resumen lo escribió la IA. No es una calificación ni un juicio de acierto o error.')).toBeInTheDocument()
     expect(screen.getByText('Tu afirmación final')).toBeInTheDocument()
   })
 })

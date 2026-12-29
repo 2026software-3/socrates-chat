@@ -16,7 +16,7 @@ const NO_CLASS: &str = "{\"stance\":\"還在想\",\"reasons\":\"不確定\",\"tu
 
 async fn settle_grouping(pool: &PgPool, conv: &str) {
     let id: uuid::Uuid = conv.parse().unwrap();
-    for _ in 0..100 {
+    for _ in 0..400 {
         let (done,): (bool,) = sqlx::query_as(
             "SELECT s.claim IS NULL OR s.claim_group_id IS NOT NULL OR c.activity_id IS NULL
              FROM summaries s JOIN conversations c ON c.id = s.conversation_id
@@ -56,6 +56,17 @@ async fn finished_conversation(app: &Router, cookie: &str, source: Value, pool: 
     settled_summary(app, cookie, &conv).await;
     settle_grouping(pool, &conv).await;
     conv
+}
+
+async fn add_teacher(app: &Router, admin: &str, sub: &str, email: &str) -> String {
+    let body = Some(json!({"email": email}));
+    let res = send(
+        app,
+        json_req("POST", "/api/admin/teachers", Some(admin), body),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    login_as(app, sub, email).await
 }
 
 async fn create_topic(app: &Router, cookie: &str, title: &str) -> String {
@@ -270,29 +281,177 @@ async fn class_distribution_is_per_activity_and_ignores_practice(pool: PgPool) {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(activities[1]["topics"][0]["ungrouped"], 0);
+    let missing = &activities[1]["topics"][0];
+    assert_eq!(missing["students_participating"], 1);
+    assert_eq!(
+        missing["students_without_position"], 0,
+        "模型漏填主張不代表未表態"
+    );
+    assert_eq!(missing["ungrouped"], 0);
     assert_eq!(ai.request_count(), 6);
 }
 
 #[sqlx::test]
-async fn class_distribution_is_teacher_only_and_hidden_from_admins(pool: PgPool) {
-    let Seeded { app, a, .. } = seeded(pool).await;
-    for (cookie, status) in [
-        (Some(a.student.as_str()), StatusCode::FORBIDDEN),
-        (Some(a.outsider.as_str()), StatusCode::FORBIDDEN),
-        (None, StatusCode::UNAUTHORIZED),
+async fn topic_counts_use_ready_claims_independently_of_group_assignment(pool: PgPool) {
+    let Seeded { app, a, act1, .. } = seeded(pool.clone()).await;
+    let student3 = add_student(&app, &a, "third", "third@example.com").await;
+    let student4 = add_student(&app, &a, "fourth", "fourth@example.com").await;
+    let student5 = add_student(&app, &a, "fifth", "fifth@example.com").await;
+    // 模擬分組尚未完成，以及總結未就緒的狀態。
+    for (cookie, status, claim) in [
+        (&student3, "ready", "「NO CLEAR POSITION.」"),
+        (&student4, "ready", "Sin postura clara"),
+        (&student5, "pending", "未明確表態"),
     ] {
-        assert_eq!(
-            send(&app, get("/api/dashboard/class", cookie))
-                .await
-                .status(),
-            status
-        );
+        let id = start_from_activity(&app, cookie, &act1)
+            .await
+            .parse::<uuid::Uuid>()
+            .unwrap();
+        sqlx::query("UPDATE conversations SET status = 'ended', ended_at = now() WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO summaries (conversation_id, status, stance, reasons, claim, completed_at)
+             VALUES ($1, $2, '測試立場', '測試理由', $3, CASE WHEN $2 = 'ready' THEN now() END)",
+        )
+        .bind(id)
+        .bind(status)
+        .bind(claim)
+        .execute(&pool)
+        .await
+        .unwrap();
     }
-    let d = json_body(send(&app, get("/api/dashboard/class", Some(&a.admin))).await).await;
-    assert_eq!(d["masked"], true);
-    assert_eq!(d["completed"], 0);
-    assert!(d["activities"].as_array().unwrap().is_empty());
+    sqlx::query("UPDATE summaries SET claim_group_id = NULL WHERE claim = '不拉桿'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let d = json_body(send(&app, get("/api/dashboard/class", Some(&a.teacher))).await).await;
+    let topic = &d["activities"][0]["topics"][0];
+    assert_eq!(topic["completed"], 4);
+    assert_eq!(topic["students_participating"], 4);
+    assert_eq!(topic["students_without_position"], 2);
+    assert_eq!(topic["ungrouped"], 1);
+    assert_eq!(topic["claims"].as_array().unwrap().len(), 1);
+    assert!(!d.to_string().contains("@example.com"));
+}
+
+/// 管理者的回應：主張一律遮蔽，只給參與人數。整份比對，多出任何欄位都會失敗。
+fn participation(students: (i64, i64), activities: Value) -> Value {
+    json!({
+        "masked": true,
+        "students_total": students.0,
+        "students_participating": students.1,
+        "activities": activities,
+    })
+}
+
+async fn classroom_dashboard(app: &Router, cookie: &str, classroom: &str) -> Value {
+    let path = format!("/api/dashboard/class?classroom_id={classroom}");
+    let res = send(app, get(&path, Some(cookie))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    json_body(res).await
+}
+
+#[sqlx::test]
+async fn admins_see_participation_counts_without_claims_or_students(pool: PgPool) {
+    let Seeded {
+        app, a, act1, act2, ..
+    } = seeded(pool).await;
+    let teacher = classroom_dashboard(&app, &a.teacher, &a.classroom).await;
+    let topic = |activity: usize| teacher["activities"][activity]["topics"][0]["topic_id"].clone();
+    // 同一位學生參與兩個活動，總數只計一次；個人練習的題目不列入
+    let expected = participation(
+        (2, 2),
+        json!([
+            {"activity_id": act1, "title": "電車難題", "topics": [
+                {"topic_id": topic(0), "title": "電車難題", "students_participating": 2},
+            ]},
+            {"activity_id": act2, "title": "說謊可以嗎", "topics": [
+                {"topic_id": topic(1), "title": "說謊可以嗎", "students_participating": 1},
+            ]},
+        ]),
+    );
+    let admin = classroom_dashboard(&app, &a.admin, &a.classroom).await;
+    assert_eq!(admin, expected);
+    let all = json_body(send(&app, get("/api/dashboard/class", Some(&a.admin))).await).await;
+    assert_eq!(all, expected, "不帶教室時涵蓋全部教室");
+
+    let shown_to_teacher = teacher.to_string();
+    let body = admin.to_string();
+    let secrets = ["不拉桿", "拉桿", "救五人", "不能殺人"];
+    for (i, secret) in secrets.iter().enumerate() {
+        assert!(shown_to_teacher.contains(secret), "secrets[{i}] missing");
+        assert!(!body.contains(secret), "secrets[{i}] was sent to an admin");
+    }
+    assert!(!body.contains("自由意志") && !body.contains("@example.com"));
+}
+
+#[sqlx::test]
+async fn admin_participation_is_empty_without_activities_and_zero_without_participants(
+    pool: PgPool,
+) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let admin = classroom_dashboard(&app, &a.admin, &a.classroom).await;
+    assert_eq!(admin, participation((1, 0), json!([])));
+
+    let act = published_activity_with_topic(&app, &a, "電車難題").await;
+    // 對話已開始但沒有總結，不算參與
+    start_from_activity(&app, &a.student, &act).await;
+    let admin = classroom_dashboard(&app, &a.admin, &a.classroom).await;
+    let topic = admin["activities"][0]["topics"][0]["topic_id"].clone();
+    assert!(topic.is_string());
+    assert_eq!(
+        admin,
+        participation(
+            (1, 0),
+            json!([{"activity_id": act, "title": "電車難題", "topics": [
+                {"topic_id": topic, "title": "電車難題", "students_participating": 0},
+            ]}])
+        )
+    );
+}
+
+#[sqlx::test]
+async fn admin_participation_keeps_students_removed_from_the_roster(pool: PgPool) {
+    let Seeded { app, a, .. } = seeded(pool).await;
+    let path = format!(
+        "/api/classrooms/{}/roster/student2@example.com",
+        a.classroom
+    );
+    let res = send(&app, json_req("DELETE", &path, Some(&a.teacher), None)).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    let teacher = classroom_dashboard(&app, &a.teacher, &a.classroom).await;
+    let admin = classroom_dashboard(&app, &a.admin, &a.classroom).await;
+    assert_eq!(admin["students_total"], 1);
+    for d in [&teacher, &admin] {
+        assert_eq!(d["students_participating"], 2, "範圍與教師端相同");
+        assert_eq!(d["activities"][0]["topics"][0]["students_participating"], 2);
+    }
+}
+
+#[sqlx::test]
+async fn class_dashboard_is_closed_to_students_outsiders_and_other_teachers(pool: PgPool) {
+    let Seeded { app, a, .. } = seeded(pool).await;
+    let other = add_teacher(&app, &a.admin, "sub-t2", "teacher2@example.com").await;
+    let scoped = format!("/api/dashboard/class?classroom_id={}", a.classroom);
+    for path in ["/api/dashboard/class", scoped.as_str()] {
+        for (cookie, status) in [
+            (Some(a.student.as_str()), StatusCode::FORBIDDEN),
+            (Some(a.outsider.as_str()), StatusCode::FORBIDDEN),
+            (None, StatusCode::UNAUTHORIZED),
+        ] {
+            assert_eq!(send(&app, get(path, cookie)).await.status(), status);
+        }
+    }
+    assert_eq!(
+        send(&app, get(&scoped, Some(&other))).await.status(),
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[sqlx::test]
@@ -345,6 +504,12 @@ async fn personal_dashboard_counts_only_my_own_conversations(pool: PgPool) {
     assert_eq!(d["total_turns"], 3);
     assert_eq!(d["completed"], 3);
     assert!(d.get("radar").is_none() && d.get("frameworks").is_none());
+    let recent = d["recent"].as_array().unwrap();
+    assert_eq!(recent.len(), 3);
+    assert!(
+        recent.iter().all(|row| row.get("stage").is_none()),
+        "{recent:?}"
+    );
     let recent = d["recent"].as_array().unwrap();
     assert_eq!(recent.len(), 3);
     assert!(recent[0]["title"].is_string());

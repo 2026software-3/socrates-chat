@@ -3,17 +3,25 @@ import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
+import { PointsBalance } from '@/components/vedute/points-balance'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { TaskCard, TaskCardSkeleton, TaskProgress } from '@/components/vedute/task-card'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { openScreens } from '@/lib/open-screens'
 import { useFetch } from '@/lib/use-fetch'
-import { AchievementsPreview, PointsHistoryPreview } from './task-previews'
+import { Achievements } from './achievements'
+import { ClaimEffect } from './claim-effect'
+import { planClaimFlight, type ClaimFlight } from './claim-flight'
+import { PointsHistory } from './points-history'
+import { taskIcon } from './task-icon'
+import { taskNameKey } from './task-name'
 
-export type Task = { id: string; period: 'daily' | 'weekly'; goal: number; reward: number }
+type TaskCondition = 'conversations' | 'practices' | 'active_days' | 'topics' | 'daily_task_claims'
+export type Task = { id: string; period: 'daily' | 'weekly'; condition: TaskCondition; goal: number; reward: number }
 type TaskView = Task & { period_start: string; progress: number; claimed: boolean }
 
 const periods = ['daily', 'weekly'] as const
@@ -30,7 +38,9 @@ function TasksSkeleton({ label }: { label: string }) {
             <Skeleton className="h-7 w-24" />
             <Skeleton className="h-2 w-3/4 max-w-md" />
           </div>
-          <div className={taskList}><TaskCardSkeleton /></div>
+          <div className={taskGrid}>
+            {Array.from({ length: period === 'daily' ? 3 : 5 }, (_, index) => <TaskCardSkeleton key={index} />)}
+          </div>
         </div>
       ))}
     </SkeletonRegion>
@@ -43,17 +53,18 @@ function TasksPanel({ className, children }: { className: string; children: Reac
     : <div className={className}>{children}</div>
 }
 
-function TaskGroup({ period, tasks, busy, claimDisabled, onClaim }: {
+function TaskGroup({ period, tasks, busy, claimDisabled, stampedId, celebrate, onClaim }: {
   period: Task['period']
   tasks: TaskView[]
   busy: string | undefined
   claimDisabled: boolean
-  onClaim: (task: TaskView) => void
+  stampedId: string | undefined
+  celebrate: boolean
+  onClaim: (task: TaskView, button: HTMLButtonElement) => void
 }) {
   const { t, lang } = useI18n()
   const titleId = useId()
   const title = t(period === 'daily' ? 'tasks.dailyGroup' : 'tasks.weeklyGroup')
-  const taskName = t(period === 'daily' ? 'tasks.daily' : 'tasks.weekly')
   const numbers = new Intl.NumberFormat(lang)
   // One or two tasks would leave most of the five-column grid empty.
   const asRows = tasks.length < 3
@@ -70,17 +81,20 @@ function TaskGroup({ period, tasks, busy, claimDisabled, onClaim }: {
         </div>
       </div>
       <div className={asRows ? taskList : taskGrid}>
-        {tasks.map((task) => (
+        {tasks.map((task, index) => (
           <TaskCard key={task.id}
             row={asRows}
-            title={taskName}
-            progress={t('tasks.progress', { current: numbers.format(task.progress), goal: numbers.format(task.goal) })}
+            icon={taskIcon(task.id)}
+            title={t(taskNameKey(task))}
+            progress={t(`tasks.progress.${task.condition}`, { current: numbers.format(Math.min(task.progress, task.goal)), goal: numbers.format(task.goal) })}
             reward={t('tasks.reward', { points: numbers.format(task.reward) })}
             state={task.claimed ? 'claimed' : task.progress < task.goal ? 'incomplete' : 'ready'}
             statusLabel={t(task.claimed ? 'tasks.claimed' : 'tasks.incomplete')}
             actionLabel={t(busy === task.id ? 'tasks.claiming' : 'tasks.claim')}
             disabled={claimDisabled}
-            onClaim={() => onClaim(task)}
+            stamped={stampedId === task.id}
+            celebrateStep={celebrate ? index : undefined}
+            onClaim={(button) => onClaim(task, button)}
           />
         ))}
       </div>
@@ -95,22 +109,29 @@ export function TasksPage() {
   const [busy, setBusy] = useState<string>()
   const [activeTab, setActiveTab] = useState('tasks')
   const [notification, setNotification] = useState<ToastNotification | null>(null)
+  const [effect, setEffect] = useState<{ id: number; taskId: string; celebrate: boolean; flight: ClaimFlight }>()
+  const still = useMediaQuery('(prefers-reduced-motion: reduce)')
   const inFlight = useRef(false)
   const nextNotificationId = useRef(0)
   const claimDisabled = busy !== undefined || loading || error !== undefined
   const numbers = new Intl.NumberFormat(lang)
   const title = t('shell.area.student.tasks')
 
-  async function claim(task: TaskView) {
+  async function claim(task: TaskView, button: HTMLButtonElement) {
     if (inFlight.current || claimDisabled || task.claimed || task.progress < task.goal) return
     inFlight.current = true
     setBusy(task.id)
     try {
       const claimed = await api.post<TaskView>(`/api/tasks/${encodeURIComponent(task.id)}/claim`, { period_start: task.period_start })
+      const daily = data?.filter((other) => other.period === 'daily') ?? []
+      const dayDone = task.period === 'daily' && daily.length > 1
+        && daily.every((other) => other.claimed || other.id === task.id)
+      const id = ++nextNotificationId.current
+      if (!still && button.isConnected) setEffect({ id, taskId: task.id, celebrate: dayDone, flight: planClaimFlight(button) })
       setNotification({
-        id: ++nextNotificationId.current,
+        id,
         kind: 'success',
-        message: t('tasks.claimSuccess', { points: numbers.format(claimed.reward) }),
+        message: t(dayDone ? 'tasks.claimAllDaily' : 'tasks.claimSuccess', { points: numbers.format(claimed.reward) }),
       })
     } catch (err) {
       const message = errorText(t, err)
@@ -131,7 +152,7 @@ export function TasksPage() {
 
   return (
     <>
-      <PageHeader title={title} description={t('tasks.description')} />
+      <PageHeader title={title} />
       <Tabs value={activeTab} onValueChange={setActiveTab} className="max-w-5xl gap-5 md:-mx-1 lg:-mx-2 lg:-mt-3 lg:gap-3">
         <div className="flex flex-wrap items-center justify-between gap-x-3">
           {hasTabs && (
@@ -148,7 +169,7 @@ export function TasksPage() {
           ) : null}
           {activeTab === 'tasks' && balance?.data && !balance.error && (
             <p className="type-body-strong text-ochra md:hidden" aria-live="polite">
-              {t('tasks.balance', { points: numbers.format(balance.data.balance) })}
+              <PointsBalance value={balance.data.balance} format={(points) => t('tasks.balance', { points: numbers.format(points) })} />
             </p>
           )}
         </div>
@@ -174,13 +195,15 @@ export function TasksPage() {
             const tasks = data?.filter((task) => task.period === period) ?? []
             return tasks.length > 0 && (
               <TaskGroup key={period} period={period} tasks={tasks} busy={busy} claimDisabled={claimDisabled}
-                onClaim={(task) => void claim(task)} />
+                stampedId={effect?.taskId} celebrate={period === 'daily' && effect?.celebrate === true}
+                onClaim={(task, button) => void claim(task, button)} />
             )
           })}
         </TasksPanel>
-        {openScreens.achievements && <TabsContent value="achievements"><AchievementsPreview /></TabsContent>}
-        {openScreens.pointsHistory && <TabsContent value="history"><PointsHistoryPreview balance={balance} /></TabsContent>}
+        {openScreens.achievements && <TabsContent value="achievements"><Achievements /></TabsContent>}
+        {openScreens.pointsHistory && <TabsContent value="history"><PointsHistory balance={balance} /></TabsContent>}
       </Tabs>
+      {effect && <ClaimEffect key={effect.id} flight={effect.flight} celebrate={effect.celebrate} onDone={() => setEffect(undefined)} />}
       <Toast notification={notification} dismissLabel={t('tasks.dismissToast')} onDismiss={(id) => {
         setNotification((current) => current?.id === id ? null : current)
       }} />

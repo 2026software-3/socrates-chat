@@ -68,7 +68,7 @@ test('opens the roster with the keyboard and fits long student data at every wid
     panel.getByRole('button', { name: '載入更多' }), importButton,
   ]) await expect44(target)
   // Figma E03：搜尋說明寫在 placeholder，沒有另外的搜尋鈕
-  await expect(panel.getByRole('searchbox')).toHaveAttribute('placeholder', '搜尋姓名或電子郵件')
+  await expect(panel.getByRole('searchbox')).toHaveAttribute('placeholder', '搜尋姓名、學號或電子郵件')
   await expect(panel.getByRole('button', { name: '搜尋' })).toHaveCount(0)
 
   for (const text of [name, link.locator('..')]) {
@@ -123,7 +123,7 @@ test('opens the existing roster URL, searches and paginates in the same classroo
   const roster = page.getByRole('tab', { name: '學生名單', selected: true })
   await expect(roster).toBeVisible()
   const panel = page.getByRole('tabpanel', { name: '學生名單' })
-  const search = panel.getByRole('searchbox', { name: '搜尋電子郵件或姓名' })
+  const search = panel.getByRole('searchbox', { name: '搜尋姓名、學號或電子郵件' })
   await expect(panel.getByRole('link', { name: LONG_NAME })).toBeVisible()
   await expect(panel.getByRole('link', { name: '合成第二頁學生' })).toHaveCount(0)
   await search.fill('合成')
@@ -215,4 +215,35 @@ test('a student cannot open the staff roster or send a roster request', async ({
   await expect(page.getByRole('heading', { name: '你沒有權限執行這個操作。' })).toBeVisible()
   await expect(page.getByRole('tab', { name: '學生名單' })).toHaveCount(0)
   expect(requests).toEqual([])
+})
+
+// #794：學生帳號頁的檔案選擇改成自訂按鈕，按鈕與未選檔提示跟著介面語言，不再顯示瀏覽器語言
+test('labels the roster file picker in the interface language and shows the chosen file', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, '/teacher/roster')
+  await expect(page.getByText(LONG_EMAIL).first()).toBeVisible({ timeout: 15_000 })
+  // 學生帳號頁的匯入在「新增學生」彈出視窗裡（Figma E04）
+  await page.getByRole('button', { name: '新增學生' }).click()
+  const browse = page.getByRole('dialog').getByRole('button', { name: '瀏覽檔案' })
+  await expect(browse).toHaveAccessibleDescription('未選擇檔案')
+  await expect44(browse)
+  await expectNoOverflow(page)
+  await expectNoA11yViolations(page)
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('banner').getByRole('button', { name: /合成教師/ }).click()
+  await page.getByLabel('語言').selectOption('en')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Add students' }).click()
+  const english = page.getByRole('dialog').getByRole('button', { name: 'Browse files' })
+  await expect(english).toHaveAccessibleDescription('No file selected')
+
+  const chooser = page.waitForEvent('filechooser')
+  await english.click()
+  await (await chooser).setFiles({ name: 'section-b.csv', mimeType: 'text/csv', buffer: Buffer.from('合成甲,12345678D\n') })
+  await expect(english).toHaveAccessibleDescription('section-b.csv')
+  await expect(page.getByLabel('Roster (name,student ID)')).toHaveValue('合成甲,12345678D\n')
+  await english.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'teacher-roster-file-picker.png', { fullPage: false })
 })

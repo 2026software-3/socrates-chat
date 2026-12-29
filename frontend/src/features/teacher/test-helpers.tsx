@@ -29,6 +29,9 @@ export const classroom = (id: string, name: string): Classroom => ({
   is_archived: false,
   updated_at: '2026-01-01T00:00:00Z',
   ai_model_missing: false,
+  student_count: 0,
+  active_activity_count: 0,
+  next_closes_at: null,
 })
 
 export function mockClassrooms(list: Classroom[] = [classroom(ROOM_A, '2026 春季班'), classroom(ROOM_B, '2026 秋季班')]) {

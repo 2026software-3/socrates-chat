@@ -1,0 +1,3 @@
+GET /api/auth/google/callback?code=c&state=s
+oauth_state=s; session=x
+en;q=0,*

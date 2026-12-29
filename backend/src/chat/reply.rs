@@ -1,44 +1,50 @@
 //! 同一場對話同時間只允許一條回覆串流：開始前在資料庫原子 claim（`generating_since`），
 //! 結束時釋放；服務異常中斷造成的殘留 claim 會在逾時上限後視為過期。
 
-use std::{
-    collections::HashMap,
-    convert::Infallible,
-    panic::AssertUnwindSafe,
-    sync::{Arc, Mutex},
-};
+mod live;
+mod persistence;
+mod stream;
+
+use std::panic::AssertUnwindSafe;
 
 use axum::{
     Router,
     extract::{Path, State},
-    response::sse::{Event, KeepAlive, KeepAliveStream, Sse},
+    response::sse::Event,
     routing::get,
 };
-use futures_util::{FutureExt, StreamExt, stream::BoxStream};
-use serde::Serialize;
+use futures_util::FutureExt;
 use serde_json::json;
-use tokio::{
-    sync::{Notify, mpsc},
-    time::{Instant, timeout_at},
-};
-use tokio_stream::wrappers::UnboundedReceiverStream;
+use tokio::{sync::mpsc, time::Instant};
 use uuid::Uuid;
 
 use crate::{
     AppState,
-    ai::json_reply::ReplySplitter,
     ai::{
-        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, PromptContext, TurnMeta,
-        build_system_prompt, closing_instruction, continuation_instruction,
-        continuation_instruction_structured, language_instruction, language_retry_instruction,
-        rules_version,
+        AiRequest, ChatRole, ChatTurn, PromptContext, TurnMeta, build_system_prompt,
+        closing_instruction, json_reply::Subject, language_instruction,
     },
     auth::RequireStudent,
-    chat::{Conversation, Message, heard_only, load_messages},
+    chat::{Conversation, Message, load_ai_history},
     error::ApiError,
-    mutex::lock,
+    exploration_store::repair::{
+        self,
+        control::{self, Decision},
+        guidance,
+    },
     observability::diagnostics::{self, AiActivity, Failure},
 };
+
+pub(crate) use live::Abandoned;
+pub use live::{EventStream, LiveReplies, event, single_event};
+#[doc(hidden)]
+pub use live::{LiveReply, ReplyText};
+pub use persistence::claim_generation;
+pub(crate) use persistence::{current_suggest_end, release_generation, save_heard};
+
+use live::event_stream;
+use persistence::{GenerationClaim, dimension_context, save_off_topic_reply, save_reply};
+use stream::{Guard, attempt};
 
 const CLASSROOM_UNAVAILABLE: &str = "classroom_ai_unavailable";
 
@@ -46,170 +52,15 @@ pub fn routes() -> Router<AppState> {
     Router::new().route("/api/conversations/{id}/stream", get(stream))
 }
 
-type EventTx = mpsc::UnboundedSender<Event>;
-
-pub(crate) enum ReplyText {
-    Delta(String),
-    Failed(Option<&'static str>),
-}
-
-/// 鎖的順序一律先這裡再 `Live`。
-#[derive(Default)]
-pub struct LiveReplies(Mutex<HashMap<Uuid, Arc<Mutex<Live>>>>);
-
-struct Live {
-    text: String,
-    watchers: Vec<EventTx>,
-    tap: Option<mpsc::UnboundedSender<ReplyText>>,
-    heard: Option<usize>,
-    sealed: bool,
-    failure: Option<&'static str>,
-}
-
-pub(crate) struct LiveReply {
-    id: Uuid,
-    live: Arc<Mutex<Live>>,
-}
-
-impl LiveReply {
-    fn delta(&self, text: &str) {
-        let mut live = lock(&self.live);
-        live.text.push_str(text);
-        if let Some(tap) = &live.tap {
-            let _ = tap.send(ReplyText::Delta(text.to_string()));
-        }
-        let ev = delta_event(text);
-        live.watchers.retain(|w| w.send(ev.clone()).is_ok());
-    }
-
-    fn is_voice(&self) -> bool {
-        lock(&self.live).tap.is_some()
-    }
-
-    fn fail_with(&self, code: &'static str) {
-        lock(&self.live).failure = Some(code);
-    }
-
-    fn seal(&self) -> Option<usize> {
-        let mut live = lock(&self.live);
-        live.sealed = true;
-        live.heard.take()
-    }
-}
-
-impl LiveReplies {
-    pub(crate) fn active_count(&self) -> usize {
-        lock(&self.0).len()
-    }
-
-    /// 這場對話的回覆是否正在產生（可以接上）。
-    pub fn is_live(&self, id: Uuid) -> bool {
-        lock(&self.0).contains_key(&id)
-    }
-
-    fn start(
-        &self,
-        id: Uuid,
-        watcher: EventTx,
-        tap: Option<mpsc::UnboundedSender<ReplyText>>,
-    ) -> LiveReply {
-        let live = Arc::new(Mutex::new(Live {
-            text: String::new(),
-            watchers: vec![watcher],
-            tap,
-            heard: None,
-            sealed: false,
-            failure: None,
-        }));
-        lock(&self.0).insert(id, live.clone());
-        LiveReply { id, live }
-    }
-
-    fn finish(&self, reply: LiveReply, last: Event, failed: bool) {
-        let mut replies = lock(&self.0);
-        if replies
-            .get(&reply.id)
-            .is_some_and(|l| Arc::ptr_eq(l, &reply.live))
-        {
-            replies.remove(&reply.id);
-        }
-        let mut live = lock(&reply.live);
-        if let Some(tap) = live.tap.take()
-            && failed
-        {
-            let _ = tap.send(ReplyText::Failed(live.failure));
-        }
-        for w in live.watchers.drain(..) {
-            let _ = w.send(last.clone());
+async fn load_history_or_release(state: &AppState, id: Uuid) -> Result<Vec<Message>, ApiError> {
+    match load_ai_history(state, id).await {
+        Ok(messages) => Ok(messages),
+        Err(e) => {
+            release_generation(state, id).await;
+            Err(e)
         }
     }
-
-    pub(crate) fn cut(&self, id: Uuid, chars: usize) -> bool {
-        let replies = lock(&self.0);
-        let Some(live) = replies.get(&id) else {
-            return false;
-        };
-        let mut live = lock(live);
-        if live.sealed {
-            return false;
-        }
-        live.heard = Some(chars);
-        true
-    }
-
-    fn join(&self, id: Uuid) -> Option<mpsc::UnboundedReceiver<Event>> {
-        let replies = lock(&self.0);
-        let mut live = lock(replies.get(&id)?);
-        let (tx, rx) = mpsc::unbounded_channel();
-        if !live.text.is_empty() {
-            let _ = tx.send(delta_event(&live.text));
-        }
-        live.watchers.push(tx);
-        Some(rx)
-    }
 }
-
-/// 嘗試取得這場對話的「正在產生回覆」權利；已有進行中的回覆時回傳 `false`。
-pub async fn claim_generation(state: &AppState, id: Uuid) -> Result<bool, sqlx::Error> {
-    let r = sqlx::query(concat!(
-        "UPDATE conversations SET generating_since = now()
-         WHERE id = $1 AND status = 'active' AND ",
-        generation_unclaimed!(),
-    ))
-    .bind(id)
-    .bind(state.config.generation_stale_secs())
-    .execute(&state.pool)
-    .await?;
-    Ok(r.rows_affected() > 0)
-}
-
-pub(crate) async fn release_generation(state: &AppState, id: Uuid) {
-    if let Err(e) = sqlx::query("UPDATE conversations SET generating_since = NULL WHERE id = $1")
-        .bind(id)
-        .execute(&state.pool)
-        .await
-    {
-        tracing::error!(class = %crate::error::db_error_class(&e), "failed to release generation claim");
-    }
-}
-
-pub(crate) async fn save_heard(state: &AppState, id: Uuid, chars: usize) {
-    if let Err(e) = sqlx::query(
-        "UPDATE messages SET heard_chars = $2
-         WHERE role = 'ai' AND id = (
-             SELECT id FROM messages WHERE conversation_id = $1 ORDER BY seq DESC LIMIT 1
-         )",
-    )
-    .bind(id)
-    .bind(i32::try_from(chars).unwrap_or(i32::MAX))
-    .execute(&state.pool)
-    .await
-    {
-        tracing::error!(class = %crate::error::db_error_class(&e), "failed to save what was heard");
-    }
-}
-
-pub type EventStream = Sse<KeepAliveStream<BoxStream<'static, Result<Event, Infallible>>>>;
 
 /// 重試：學生訊息已保存但還沒有 AI 回覆時，再開一次串流。
 #[utoipa::path(
@@ -241,13 +92,7 @@ pub(crate) async fn stream(
             return Err(ApiError::reply_in_progress());
         }
     }
-    let messages = match load_messages(&state, id).await {
-        Ok(m) => m,
-        Err(e) => {
-            release_generation(&state, id).await;
-            return Err(e);
-        }
-    };
+    let messages = load_history_or_release(&state, id).await?;
     if messages.last().is_none_or(|m| m.role != "student") {
         release_generation(&state, id).await;
         return Err(ApiError::conflict("nothing_to_reply", "沒有待回覆的訊息"));
@@ -272,24 +117,17 @@ pub async fn begin_stream(
     conversation: Conversation,
     first: Event,
 ) -> Result<EventStream, ApiError> {
-    match load_messages(&state, conversation.id).await {
-        Ok(messages) => Ok(spawn_stream(
-            state,
-            user,
-            conversation,
-            messages,
-            Some(first),
-            None,
-            None,
-        )),
-        Err(e) => {
-            release_generation(&state, conversation.id).await;
-            Err(e)
-        }
-    }
+    let messages = load_history_or_release(&state, conversation.id).await?;
+    Ok(spawn_stream(
+        state,
+        user,
+        conversation,
+        messages,
+        Some(first),
+        None,
+        None,
+    ))
 }
-
-pub(crate) type Abandoned = Arc<Notify>;
 
 pub(crate) async fn begin_text_stream(
     state: AppState,
@@ -297,13 +135,7 @@ pub(crate) async fn begin_text_stream(
     conversation: Conversation,
     first: Event,
 ) -> Result<(mpsc::UnboundedReceiver<ReplyText>, Abandoned), ApiError> {
-    let messages = match load_messages(&state, conversation.id).await {
-        Ok(messages) => messages,
-        Err(e) => {
-            release_generation(&state, conversation.id).await;
-            return Err(e);
-        }
-    };
+    let messages = load_history_or_release(&state, conversation.id).await?;
     let (tap, text) = mpsc::unbounded_channel();
     let abandoned = Abandoned::default();
     drop(spawn_stream(
@@ -316,12 +148,6 @@ pub(crate) async fn begin_text_stream(
         Some(abandoned.clone()),
     ));
     Ok((text, abandoned))
-}
-
-/// 只送出一個事件就結束的串流（例如達回合上限、沒有 AI 回覆時）。
-pub fn single_event(first: Event) -> EventStream {
-    Sse::new(futures_util::stream::once(async move { Ok(first) }).boxed())
-        .keep_alive(KeepAlive::default())
 }
 
 fn spawn_stream(
@@ -365,7 +191,7 @@ fn spawn_stream(
                             released = done.released;
                             done.event
                         }
-                        // 沒有得到回覆：不扣額度，AI 當機時的重試不該把學生鎖在外面
+                        // 沒有得到回覆：不扣額度
                         Some(Ok(Err(error))) => {
                             state.refund_ai(user, slot);
                             error
@@ -397,28 +223,271 @@ fn spawn_stream(
     event_stream(rx)
 }
 
-fn event_stream(rx: mpsc::UnboundedReceiver<Event>) -> EventStream {
-    Sse::new(UnboundedReceiverStream::new(rx).map(Ok).boxed()).keep_alive(KeepAlive::default())
-}
-
-pub fn event(name: &str, data: serde_json::Value) -> Event {
-    Event::default().event(name).data(data.to_string())
-}
-
-fn delta_event(text: &str) -> Event {
-    #[derive(Serialize)]
-    struct Delta<'a> {
-        text: &'a str,
-    }
-    Event::default()
-        .event("delta")
-        .json_data(Delta { text })
-        .expect("a string always serializes")
-}
-
 struct Done {
     event: Event,
     released: bool,
+}
+
+/// 上一則 AI 回覆或學生這一則是另一種語言時，模型容易跟著切換語言。
+fn is_risky_language(
+    conv: &Conversation,
+    messages: &[Message],
+    settings: crate::ai::lang_check::GuardSettings,
+) -> bool {
+    let foreign = |m: &Message| {
+        crate::ai::lang_check::foreign_share(&conv.language, &m.content)
+            .exceeds(settings.max_foreign_share)
+    };
+    messages
+        .last()
+        .filter(|m| m.role == "student")
+        .is_some_and(foreign)
+        || messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "ai")
+            .is_some_and(foreign)
+}
+
+fn compute_vague_note(conv: &Conversation, local: bool, messages: &[Message]) -> Option<String> {
+    if !conv.dimension_rules || local {
+        return None;
+    }
+    let student = messages.last().filter(|m| m.role == "student")?;
+    // 第 1 回合沒有上一則 AI 訊息，含糊或附和的回答仍要附提醒（只是沒有上一個問題可以引）
+    let previous = messages
+        .iter()
+        .rev()
+        .find(|m| m.role == "ai")
+        .map_or("", |m| m.content.as_str());
+    crate::chat::dimension_dialogue::vague_reply_note(&conv.language, &student.content, previous)
+}
+
+struct RequestInputs<'a> {
+    state: &'a AppState,
+    conv: &'a Conversation,
+    history: &'a [ChatTurn],
+    /// 先前的回覆裡已經有總結或收尾
+    summed_up: bool,
+    note_tag: &'a str,
+    dimension_context: Option<&'a (serde_json::Value, Vec<String>, Vec<String>)>,
+    exploration: Option<&'a crate::exploration_store::Context>,
+    repair_mode: &'a repair::Mode,
+    vague_note: Option<&'a str>,
+    local: bool,
+    risky: bool,
+}
+
+fn turn_hints(
+    state: &AppState,
+    context: &crate::exploration_store::Context,
+    summed_up: bool,
+) -> guidance::Hints {
+    guidance::hints(
+        &state.config.exploration_parameters,
+        &context.registry,
+        summed_up,
+    )
+}
+
+/// 這回合由伺服器請模型收尾。帳本還沒更新完（Delayed）時不收尾。
+fn closes_now(repair_mode: &repair::Mode, hints: guidance::Hints) -> bool {
+    hints == guidance::Hints::Close && matches!(repair_mode, repair::Mode::Current)
+}
+
+/// 收尾是伺服器決定的，模型常因此把學生標成要結束；照收的話，學生這回合的回答會整筆不記。
+fn answers_while_closing(meta: &mut TurnMeta) {
+    if let Some(engagement) = meta
+        .exploration
+        .as_mut()
+        .and_then(|e| e.get_mut("engagement"))
+        && engagement == "end"
+    {
+        *engagement = json!("answer");
+    }
+}
+
+/// 補上的問句最多幾個字；再長就不像一句問句，寧可不補。
+const LEFT_OUT_QUESTION_CHARS: usize = 120;
+
+/// 模型在 `next_question` 寫了問題，回覆裡卻沒有任何問題：學生看不到，帳本也會因為對不上而整回合重記，
+/// 連學生的回答都弄丟（2026-12-29 實測）。伺服器把那句接在回覆後面。學生要結束時不接。
+fn left_out_question(meta: &TurnMeta, text: &str, guard: Guard<'_>) -> Option<String> {
+    let exploration = meta.exploration.as_ref()?;
+    let question = exploration["next_question"]["text"].as_str()?.trim();
+    let asked = text.contains(['?', '？']);
+    if text.trim().is_empty()
+        || asked
+        || repair::asks_without_a_mark(text)
+        || exploration["engagement"] == "end"
+        || !question.ends_with(['?', '？'])
+        || question.chars().count() > LEFT_OUT_QUESTION_CHARS
+    {
+        return None;
+    }
+    // 回覆會過語言檢驗，這一句也要
+    let mut monitor = crate::ai::lang_check::Monitor::new(guard.language, guard.settings);
+    let rejected = monitor.push(question).rejected.is_some() || monitor.finish().rejected.is_some();
+    (!rejected).then(|| question.to_owned())
+}
+
+/// 這回合的狀態後面再接已問過的問題、第一次回答的提醒與題目，離模型寫回覆的地方最近。
+fn with_reminders(
+    inputs: &RequestInputs<'_>,
+    context: &crate::exploration_store::Context,
+    hints: guidance::Hints,
+    turn_state: &str,
+) -> String {
+    let conv = inputs.conv;
+    // AI 還沒回覆過：學生這一則是在回答開場白
+    let first_answer = !conv.guiding_questions.is_empty()
+        && !inputs.history.iter().any(|m| m.role == ChatRole::Assistant);
+    let managed = !matches!(inputs.repair_mode, repair::Mode::Original);
+    let closing = closes_now(inputs.repair_mode, hints);
+    let asked = (managed && !closing)
+        .then(|| crate::exploration_socratic::asked_before(answered(inputs.history)))
+        .flatten();
+    let turn_state = if let Some(asked) = asked {
+        format!("{turn_state}\n\n{asked}")
+    } else if first_answer {
+        let reminder = crate::exploration_socratic::first_answer_reminder(&context.prompts);
+        format!("{turn_state}\n\n{reminder}")
+    } else {
+        turn_state.to_owned()
+    };
+    if !managed {
+        return turn_state;
+    }
+    // 收尾的回覆不再開新的話題
+    let concept = (inputs.state.config.exploration_concepts && !closing)
+        .then(|| crate::concepts::named_in(&context.student_text))
+        .flatten();
+    let turn_state = match concept {
+        Some(concept) => format!(
+            "{turn_state}\n\n{}",
+            crate::exploration_socratic::concept_note(&context.prompts, concept)
+        ),
+        None => turn_state,
+    };
+    let opening = crate::chat::opening::pick(conv.id, &conv.guiding_questions);
+    let topic = crate::exploration_socratic::topic_reminder(&conv.title, opening, closing);
+    let check = (!closing)
+        .then(|| {
+            crate::exploration_socratic::last_check(answered(inputs.history), &context.student_text)
+        })
+        .flatten();
+    match check {
+        Some(check) => format!("{turn_state}\n\n{topic}\n\n{check}"),
+        None => format!("{turn_state}\n\n{topic}"),
+    }
+}
+
+fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiRequest {
+    let conv = inputs.conv;
+    let turn_note = inputs
+        .dimension_context
+        .map(|(dimensions, covered, asked)| {
+            [
+                Some(crate::chat::dimension_dialogue::turn_state(
+                    conv, covered, asked,
+                )),
+                crate::chat::dimension_dialogue::turn_note_for(
+                    &conv.language,
+                    dimensions,
+                    covered,
+                    conv.converge_ready,
+                    structured,
+                ),
+                inputs.vague_note.map(str::to_owned),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<String>>()
+            .join("\n")
+        });
+    let mut req = AiRequest {
+        system: if let Some((dimensions, _, _)) = inputs.dimension_context {
+            crate::chat::dimension_dialogue::prompt_for(
+                conv,
+                dimensions,
+                inputs.note_tag,
+                structured,
+            )
+        } else {
+            build_system_prompt(&PromptContext {
+                title: &conv.title,
+                guiding_questions: &conv.guiding_questions,
+                stage: conv.stage,
+                turn: conv.turn_count,
+                wrap_up_turn: inputs.state.config.wrap_up_turn,
+                language: &conv.language,
+            })
+        },
+        messages: inputs.history.to_vec(),
+    };
+    // 歷史裡一長串追問會蓋過系統提示，所以收尾指令也放在模型最後讀到的地方；只在請求裡，不寫進紀錄
+    if !inputs.local
+        && !conv.dimension_rules
+        && conv.turn_count >= inputs.state.config.wrap_up_turn as i32
+        && let Some(last) = req.messages.last_mut()
+    {
+        last.content.push_str("\n\n");
+        last.content.push_str(closing_instruction(&conv.language));
+    }
+    if let Some(note) = &turn_note
+        && let Some(last) = req.messages.last_mut()
+    {
+        last.content.push_str("\n\n");
+        last.content
+            .push_str(&crate::chat::dimension_dialogue::wrap_note(
+                inputs.note_tag,
+                note,
+            ));
+    }
+    if inputs.risky
+        && !inputs.local
+        && let Some(last) = req.messages.last_mut()
+    {
+        last.content.push_str("\n\n");
+        last.content.push_str(language_instruction(&conv.language));
+    }
+    if let Some(context) = inputs.exploration {
+        if inputs.local {
+            let mut parts =
+                crate::exploration_store::local_prompt_parts(context, &conv.title, &conv.language);
+            let hints = turn_hints(inputs.state, context, inputs.summed_up);
+            inputs
+                .repair_mode
+                .adjust(&mut parts, context, &conv.title, &conv.language, hints);
+            req.system = parts.system;
+            if let Some(guard) = crate::exploration_store::loop_guard(context) {
+                req.system.push_str(&guard);
+            }
+            if let Some(aspect) = crate::exploration_store::aspect_guard(context) {
+                req.system.push_str(&aspect);
+            }
+            if let Some(closing) = crate::exploration_store::closing_guard(context) {
+                req.system.push_str(&closing);
+            }
+            // v2 以前的提示建立的對話照原文字
+            if crate::exploration_store::has_turn_state(context)
+                && let Some(note) = crate::chat::opening::note(conv.id, &conv.guiding_questions)
+            {
+                req.system.push_str(&note);
+            }
+            if structured {
+                req.system = crate::exploration_store::structured_transport(&req.system);
+            }
+            if let Some(turn_state) = &parts.turn_state {
+                let turn_state = with_reminders(inputs, context, hints, turn_state);
+                crate::exploration_store::attach_turn_state(&mut req, &turn_state, inputs.note_tag);
+            }
+        } else {
+            req.system
+                .push_str(&crate::exploration_store::prompt(context, &conv.language));
+        }
+    }
+    req
 }
 
 async fn generate(
@@ -428,20 +497,67 @@ async fn generate(
     messages: Vec<Message>,
     reply: &LiveReply,
 ) -> Result<Done, Event> {
-    let dimension_context = if conv.dimension_rules {
-        Some(
-            dimension_context(&state.pool, conv.id)
-                .await
-                .map_err(|_| event("error", json!({"code":"internal"})))?,
-        )
-    } else {
-        None
-    };
-    let activity = AiActivity::new("chat_reply", Some(user), conv.classroom_id).statuses(200, 200);
-    let route = match state
-        .ai_for_conversation(conv.classroom_id, Some(conv.id))
+    let exploration = crate::exploration_store::context(&state.pool, conv.id)
         .await
-    {
+        .map_err(|_| event("error", json!({"code":"internal"})))?;
+    let local = exploration
+        .as_ref()
+        .is_some_and(|c| c.registry.local_autonomy);
+    let repair_mode = repair::mode(&state.pool, conv.id, exploration.as_ref())
+        .await
+        .map_err(|_| event("error", json!({"code":"internal"})))?;
+    if local && !state.config.exploration_dynamic_available() {
+        return Err(event("error", json!({"code":"local_experiment_disabled"})));
+    }
+    let decision = if matches!(repair_mode, repair::Mode::Original) {
+        Decision::Continue
+    } else {
+        control::decide(
+            messages
+                .iter()
+                .map(|m| (m.role.as_str(), m.content.as_str())),
+        )
+    };
+    if let Some(text) = decision.reply(&conv.language) {
+        let meta = TurnMeta {
+            exploration: None,
+            question_type: Some("wrap_up".into()),
+            advance: false,
+            reason: None,
+            dimensions: Default::default(),
+            subject: Subject::default(),
+        };
+        // No model call, even if scoring or the repair worker is unavailable.
+        return persist_generated(
+            state,
+            conv,
+            reply,
+            text,
+            &meta,
+            false,
+            exploration.as_ref(),
+            decision,
+            true,
+        )
+        .await;
+    }
+    if crate::off_topic::blocks_reply(state, user, conv, &messages).await {
+        let student = messages.last().map(|m| m.id);
+        let text = crate::off_topic::warning(&conv.language);
+        return reply_off_topic(state, conv, student, text, reply).await;
+    }
+    let activity = AiActivity::new("chat_reply", Some(user), conv.classroom_id).statuses(200, 200);
+    let dim_fut = async {
+        if conv.dimension_rules && !local {
+            dimension_context(&state.pool, conv.id).await.map(Some)
+        } else {
+            Ok(None)
+        }
+    };
+    let route_fut = state.ai_for_conversation(conv.classroom_id, Some(conv.id));
+    let (dim_res, route_res) = tokio::join!(dim_fut, route_fut);
+    let dimension_context = dim_res.map_err(|_| event("error", json!({"code":"internal"})))?;
+    let route = match route_res {
         Ok(route) => route,
         Err(error) => {
             activity.record_unreached(state, &error);
@@ -449,38 +565,29 @@ async fn generate(
             return Err(event("error", json!({"code": CLASSROOM_UNAVAILABLE})));
         }
     };
-    // 維度對話且供應商能用 JSON schema 強制格式時，回覆是一個 JSON 物件，不靠提示詞要求模型寫分隔標記
-    // （staging 實測約四分之一的回覆漏寫，那一回合就記不到題型與提問維度）。其餘情況沿用分隔標記格式。
-    let mut structured = conv.dimension_rules && route.ai.supports_structured_chat();
-    // 下面組請求時會移走 `messages`，所以先算：上一則 AI 回覆或學生這一則是另一種語言時，模型容易跟著回覆
+    // 維度對話且供應商能用 JSON schema 強制格式時，回覆是一個 JSON 物件。其餘情況沿用分隔標記格式。
+    // 動態維度對話也一樣：回覆是 `reply` 排第一的 JSON 物件，邊收邊顯示。
+    let mut structured = route.ai.supports_structured_chat()
+        && if exploration.is_some() {
+            local
+        } else {
+            conv.dimension_rules
+        };
+    // 下面組請求時會移走 `messages`，所以先算語言風險與敷衍提醒
     let settings = state.config.language_guard;
-    let foreign = |m: &Message| {
-        crate::ai::lang_check::foreign_share(&conv.language, &m.content)
-            .exceeds(settings.max_foreign_share)
-    };
-    let risky = messages
-        .last()
-        .filter(|m| m.role == "student")
-        .is_some_and(foreign)
-        || messages
+    let risky = is_risky_language(conv, &messages, settings);
+    let vague_note = compute_vague_note(conv, local, &messages);
+    let student_message = messages.last().map(|m| m.id);
+    let previous_reply = messages.iter().rev().find(|m| m.role == "ai");
+    let after_care = previous_reply.is_some_and(|m| crate::care::is_care(&m.content));
+    let helpline_shown = previous_reply.is_some_and(|m| crate::care::names_helpline(&m.content));
+    let summed_up = crate::exploration_socratic::closed_before(
+        messages
             .iter()
-            .rev()
-            .find(|m| m.role == "ai")
-            .is_some_and(foreign);
-    let vague_note = conv.dimension_rules.then_some(()).and_then(|()| {
-        let student = messages.last().filter(|m| m.role == "student")?;
-        // 第 1 回合沒有上一則 AI 訊息，含糊或附和的回答仍要附提醒（只是沒有上一個問題可以引）
-        let previous = messages
-            .iter()
-            .rev()
-            .find(|m| m.role == "ai")
-            .map_or("", |m| m.content.as_str());
-        crate::chat::dimension_dialogue::vague_reply_note(
-            &conv.language,
-            &student.content,
-            previous,
-        )
-    });
+            .filter(|m| m.role == "ai" && !crate::care::is_care(&m.content))
+            .map(|m| (m.content.as_str(), m.question_type.as_deref())),
+        control::button_label(&conv.language),
+    );
     let history: Vec<ChatTurn> = messages
         .into_iter()
         .map(|m| ChatTurn {
@@ -488,80 +595,29 @@ async fn generate(
             content: m.content,
         })
         .collect();
-    // 供應商拒絕 schema 時要能退回分隔標記格式，所以請求依格式各組一次
-    let build_request = |structured: bool| -> AiRequest {
-        let turn_note = dimension_context
-            .as_ref()
-            .and_then(|(dimensions, covered, _)| {
-                let reminders: Vec<String> = [
-                    crate::chat::dimension_dialogue::turn_note_for(
-                        &conv.language,
-                        dimensions,
-                        covered,
-                        conv.converge_ready,
-                        structured,
-                    ),
-                    vague_note.clone(),
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
-                (!reminders.is_empty()).then(|| {
-                    (
-                        crate::chat::dimension_dialogue::new_note_tag(),
-                        reminders.join("\n"),
-                    )
-                })
-            });
-        let mut req = AiRequest {
-            system: if let Some((dimensions, covered, asked)) = &dimension_context {
-                crate::chat::dimension_dialogue::prompt_for(
-                    conv,
-                    dimensions,
-                    covered,
-                    asked,
-                    turn_note.as_ref().map(|(tag, _)| tag.as_str()),
-                    structured,
-                )
-            } else {
-                build_system_prompt(&PromptContext {
-                    title: &conv.title,
-                    guiding_questions: &conv.guiding_questions,
-                    stage: conv.stage,
-                    turn: conv.turn_count,
-                    wrap_up_turn: state.config.wrap_up_turn,
-                    language: &conv.language,
-                })
-            },
-            messages: history.clone(),
-        };
-        // 歷史裡一長串追問會蓋過系統提示，所以收尾指令也放在模型最後讀到的地方；只在請求裡，不寫進紀錄
-        if !conv.dimension_rules
-            && conv.turn_count >= state.config.wrap_up_turn as i32
-            && let Some(last) = req.messages.last_mut()
-        {
-            last.content.push_str("\n\n");
-            last.content.push_str(closing_instruction(&conv.language));
-        }
-        if let Some((tag, reminder)) = &turn_note
-            && let Some(last) = req.messages.last_mut()
-        {
-            last.content.push_str("\n\n");
-            last.content
-                .push_str(&crate::chat::dimension_dialogue::wrap_note(tag, reminder));
-        }
-        if risky && let Some(last) = req.messages.last_mut() {
-            last.content.push_str("\n\n");
-            last.content.push_str(language_instruction(&conv.language));
-        }
-        req
+    // 同一場對話每回合用同一個標籤：系統提示不變，供應商才能快取提示與歷史
+    let note_tag = crate::chat::dimension_dialogue::note_tag(conv.id, &history);
+    let request_inputs = RequestInputs {
+        state,
+        conv,
+        history: &history,
+        summed_up,
+        note_tag: &note_tag,
+        dimension_context: dimension_context.as_ref(),
+        exploration: exploration.as_ref(),
+        repair_mode: &repair_mode,
+        vague_note: vague_note.as_deref(),
+        local,
+        risky,
     };
-    let mut req = build_request(structured);
+    // 供應商拒絕 schema 時要能退回分隔標記格式，所以請求依格式各組一次
+    let mut req = build_reply_request(&request_inputs, structured);
     let guard = Guard {
         language: &conv.language,
         settings,
     };
 
+    let mut measurements = Vec::new();
     let mut outcome = None;
     let mut classroom_unavailable = false;
     let mut retry = 0;
@@ -570,15 +626,30 @@ async fn generate(
         let (result, trace) = crate::observability::telemetry::in_component_span(
             "ai",
             "chat_reply",
-            diagnostics::traced(attempt(
-                route.ai.as_ref(),
-                state,
-                reply,
-                &req,
-                guard,
-                conv.dimension_rules,
-                structured,
-            )),
+            diagnostics::traced_usage(
+                async {
+                    let use_guard = exploration.is_none() || structured;
+                    let schema = structured.then(|| {
+                        if local {
+                            repair_mode.reply_schema(exploration.as_ref())
+                        } else {
+                            crate::chat::dimension_dialogue::reply_schema()
+                        }
+                    });
+                    attempt(
+                        route.ai.as_ref(),
+                        state,
+                        reply,
+                        &req,
+                        use_guard.then_some(guard),
+                        use_guard && conv.dimension_rules && !local,
+                        schema,
+                        after_care,
+                    )
+                    .await
+                },
+                local,
+            ),
         )
         .await;
         activity.record(
@@ -589,6 +660,15 @@ async fn generate(
             result.as_ref().err().map(|(error, _)| error),
             &trace,
         );
+        if local {
+            measurements.push(crate::exploration_debug::measurement(
+                "chat_reply",
+                retry,
+                started.elapsed().as_secs_f64() * 1000.0,
+                &trace,
+                result.is_ok(),
+            ));
+        }
         match result {
             Ok(r) => {
                 outcome = Some(r);
@@ -599,20 +679,30 @@ async fn generate(
                 break;
             }
             // 供應商（或這個模型）不接受或不照 JSON schema：還沒送出任何內容，改用分隔標記格式再試，不算一次重試
-            Err((error, false)) if structured && schema_rejected(&error) => {
+            Err((error, false)) if structured && error.rejects_schema() => {
                 tracing::warn!(
                     http_status = ?error.http_status,
                     schema_ignored = error.is_schema_ignored(),
                     "provider rejected the structured reply schema; falling back to the delimited format"
                 );
                 structured = false;
-                req = build_request(false);
+                req = build_reply_request(&request_inputs, false);
             }
             Err((_, true)) => break,
             Err(_) => retry += 1,
         }
     }
-    let Some((text, meta)) = outcome else {
+    if local && let Some(context) = &exploration {
+        crate::exploration_debug::record_calls(
+            state,
+            conv.id,
+            context.student_id,
+            "chat_reply",
+            &measurements,
+        )
+        .await;
+    }
+    let Some((mut text, mut meta)) = outcome else {
         if classroom_unavailable {
             reply.fail_with(CLASSROOM_UNAVAILABLE);
             return Err(event("error", json!({"code": CLASSROOM_UNAVAILABLE})));
@@ -620,25 +710,124 @@ async fn generate(
         return Err(event("error", json!({"code": "ai_unavailable"})));
     };
 
+    // 沒有回覆文字，表示判斷一到就停下、改由程式回固定的話
+    if meta.subject == Subject::UnclearSafety && text.is_empty() {
+        return persist_generated(
+            state,
+            conv,
+            reply,
+            crate::care::ask(&conv.language),
+            &meta,
+            false,
+            exploration.as_ref(),
+            decision,
+            true,
+        )
+        .await;
+    }
+    let closing = exploration
+        .as_ref()
+        .filter(|_| local)
+        .is_some_and(|c| closes_now(&repair_mode, turn_hints(state, c, summed_up)));
+    if !closing
+        && !matches!(repair_mode, repair::Mode::Original)
+        && meta.subject == Subject::Discussion
+        && let Some(question) = left_out_question(&meta, &text, guard)
+    {
+        tracing::info!(conversation_id = %conv.id, "added the question the reply left out");
+        let question = format!("\n\n{question}");
+        reply.delta(&question);
+        text.push_str(&question);
+    }
+    if closing {
+        answers_while_closing(&mut meta);
+        if !meta.subject.is_care()
+            && let Some(line) = control::how_to_end(&conv.language, &text)
+        {
+            let line = format!("\n\n{line}");
+            reply.delta(&line);
+            text.push_str(&line);
+        }
+    }
+    // 求助電話不能只靠模型記得寫
+    if meta.subject == Subject::OwnSafety && !helpline_shown && !crate::care::names_helpline(&text)
+    {
+        let line = format!("\n\n{}", crate::care::helpline(&conv.language));
+        reply.delta(&line);
+        text.push_str(&line);
+    }
+    if meta.subject == Subject::OffTopic && text.is_empty() {
+        let last_question = crate::exploration_socratic::last_question(ai_replies(&history))
+            .or_else(|| crate::chat::opening::pick(conv.id, &conv.guiding_questions));
+        let text = crate::off_topic::back_to(&conv.language, last_question);
+        return reply_off_topic(state, conv, student_message, &text, reply).await;
+    }
+
+    persist_generated(
+        state,
+        conv,
+        reply,
+        &text,
+        &meta,
+        structured,
+        exploration.as_ref(),
+        decision,
+        false,
+    )
+    .await
+}
+
+// Deterministic control replies are saved before display, just like the fixed
+// off-topic warning. Ordinary model output has already streamed.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "保存回覆需要這一回合的完整資料，兩個呼叫端都在本檔"
+)]
+async fn persist_generated(
+    state: &AppState,
+    conv: &Conversation,
+    reply: &LiveReply,
+    text: &str,
+    meta: &TurnMeta,
+    structured: bool,
+    exploration: Option<&crate::exploration_store::Context>,
+    decision: Decision,
+    show_after_save: bool,
+) -> Result<Done, Event> {
     let claim = if reply.is_voice() {
         GenerationClaim::ReleaseAfterHeardSaved
     } else {
         GenerationClaim::ReleaseWithReply
     };
-    match save_reply(state, conv, &text, &meta, claim, structured).await {
-        Ok(Some(saved)) => Ok(Done {
-            event: event(
-                "done",
-                json!({
-                    "message_id": saved.message_id,
-                    "question_type": meta.question_type,
-                    "stage": saved.stage,
-                    "suggest_end": saved.suggest_end,
-                    "ended": saved.ended,
-                }),
-            ),
-            released: saved.released,
-        }),
+    match save_reply(
+        state,
+        conv,
+        text,
+        meta,
+        claim,
+        structured,
+        exploration,
+        decision,
+    )
+    .await
+    {
+        Ok(Some(saved)) => {
+            if show_after_save {
+                reply.delta(text);
+            }
+            Ok(Done {
+                event: event(
+                    "done",
+                    json!({
+                        "message_id": saved.message_id,
+                        "question_type": saved.question_type,
+                        "suggest_end": saved.suggest_end,
+                        "ended": saved.ended,
+                    }),
+                ),
+                released: saved.released,
+            })
+        }
         Ok(None) => Err(event("error", json!({"code": "conflict"}))),
         Err(e) => {
             tracing::error!(class = %crate::error::db_error_class(&e), "failed to save AI reply");
@@ -647,476 +836,56 @@ async fn generate(
     }
 }
 
-#[derive(Clone, Copy)]
-struct Guard<'a> {
-    language: &'a str,
-    settings: crate::ai::lang_check::GuardSettings,
+/// 討論用的每則 AI 回覆，和學生緊接著的回答。
+fn answered(history: &[ChatTurn]) -> impl Iterator<Item = (&str, &str)> {
+    history
+        .windows(2)
+        .filter(|pair| pair[0].role == ChatRole::Assistant && pair[1].role != ChatRole::Assistant)
+        .map(|pair| (pair[0].content.as_str(), pair[1].content.as_str()))
+        .filter(|(reply, _)| !crate::care::is_care(reply))
 }
 
-/// 供應商不接受 JSON schema：請求本身被拒絕，或收下了卻沒照格式回。
-/// 其他 4xx 是金鑰、額度或限流，不是格式問題。
-fn schema_rejected(error: &AiError) -> bool {
-    matches!(error.http_status, Some(400 | 422)) || error.is_schema_ignored()
+/// 討論用的 AI 回覆；關心學生安危的那幾則不是題目，不拿來重問，也不算總結過。
+fn ai_replies(history: &[ChatTurn]) -> impl DoubleEndedIterator<Item = &str> {
+    history
+        .iter()
+        .filter(|m| m.role == ChatRole::Assistant)
+        .map(|m| m.content.as_str())
+        .filter(|text| !crate::care::is_care(text))
 }
 
-fn continuation_request(
-    req: &AiRequest,
-    sent: &str,
-    language: &str,
-    structured: bool,
-) -> AiRequest {
-    let mut next = req.clone();
-    if sent.trim().is_empty() {
-        if let Some(last) = next.messages.last_mut() {
-            last.content.push_str("\n\n");
-            last.content.push_str(language_retry_instruction(language));
-        }
-    } else {
-        next.messages.push(ChatTurn {
-            role: ChatRole::Assistant,
-            content: sent.to_string(),
-        });
-        next.messages.push(ChatTurn {
-            role: ChatRole::User,
-            content: if structured {
-                continuation_instruction_structured(language)
-            } else {
-                continuation_instruction(language)
-            }
-            .to_string(),
-        });
-    }
-    next
-}
-
-fn emit(reply: &LiveReply, sent: &mut String, emitted: &mut bool, piece: &str) {
-    if !piece.is_empty() {
-        *emitted = true;
-        sent.push_str(piece);
-        reply.delta(piece);
-    }
-}
-
-/// 一次 AI 呼叫。失敗時回傳「是否已經送出內容給學生」，決定能不能自動重試。
-/// 語言檢驗攔下時從已送出的地方接續；接續共用同一個完整回覆期限，不會延長一則回覆的總時間。
-async fn attempt(
-    ai: &dyn AiProvider,
-    state: &AppState,
-    reply: &LiveReply,
-    req: &AiRequest,
-    guard: Guard<'_>,
-    scrub: bool,
-    structured: bool,
-) -> Result<(String, TurnMeta), (AiError, bool)> {
-    let start = Instant::now();
-    let total_deadline = start + state.config.ai_total_timeout;
-    let mut monitor = crate::ai::lang_check::Monitor::new(guard.language, guard.settings);
-    let mut request = req.clone();
-    let mut sent = String::new();
-    let mut emitted = false;
-    let mut continuations = 0u32;
-    loop {
-        let first_token_deadline =
-            (Instant::now() + state.config.ai_first_token_timeout).min(total_deadline);
-        let opened = timeout_at(first_token_deadline, async {
-            if structured {
-                ai.stream_chat_structured(
-                    request.clone(),
-                    crate::chat::dimension_dialogue::reply_schema(),
-                )
-                .await
-            } else {
-                ai.stream_chat(request.clone()).await
-            }
-        })
-        .await;
-        let mut stream = match opened {
-            Ok(Ok(s)) => s,
-            Ok(Err(error)) => return Err((error, emitted)),
-            Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
-        };
-        let mut got_chunk = false;
-        let mut got_text = false;
-        let mut splitter = ReplySplitter::new(structured);
-        // 維度規則的對話：拿掉給學生看的文字裡的內部代號與「（關鍵詞：…）」標註（只在這裡，存檔與串流一致）
-        let mut filter = scrub.then(crate::chat::dimension_dialogue::ReplyFilter::default);
-        let mut rejected = None;
-        loop {
-            let limit = if got_chunk {
-                total_deadline
-            } else {
-                first_token_deadline
-            };
-            match timeout_at(limit, stream.next()).await {
-                Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
-                Ok(Some(Err(error))) => return Err((error, emitted)),
-                Ok(None) => break,
-                Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
-                Ok(Some(Ok(AiChunk::Text(chunk)))) => {
-                    got_chunk = true;
-                    got_text |= !chunk.is_empty();
-                    let mut out = splitter.push(&chunk);
-                    if let Some(filter) = filter.as_mut() {
-                        out = filter.push(&out);
-                    }
-                    if out.is_empty() {
-                        continue;
-                    }
-                    let pushed = monitor.push(&out);
-                    emit(reply, &mut sent, &mut emitted, &pushed.passed);
-                    if pushed.rejected.is_some() {
-                        rejected = pushed.rejected;
-                        break;
-                    }
-                }
-            }
-        }
-        if rejected.is_none() {
-            let delimited = splitter.has_meta();
-            let (mut rest, meta_raw) = splitter.finish();
-            if let Some(mut filter) = filter {
-                rest = filter.push(&rest);
-                rest.push_str(&filter.finish());
-            }
-            let pushed = monitor.push(&rest);
-            emit(reply, &mut sent, &mut emitted, &pushed.passed);
-            let tail = match pushed.rejected {
-                Some(r) => Err(r),
-                None => {
-                    let last = monitor.finish();
-                    last.rejected.map_or(Ok(last.passed), Err)
-                }
-            };
-            match tail {
-                Ok(tail) => {
-                    emit(reply, &mut sent, &mut emitted, &tail);
-                    if monitor.gave_up() {
-                        tracing::warn!(
-                            language = guard.language,
-                            continuations,
-                            "AI reply kept switching language; passed through after the retry limit"
-                        );
-                    }
-                    if sent.trim().is_empty() {
-                        // 結構化模式下收到了文字卻解不出回覆：供應商沒照 schema 回，不是模型沒產出
-                        let error = if structured && got_text {
-                            AiError::schema_ignored()
-                        } else {
-                            AiError::invalid_output()
-                        };
-                        return Err((error, emitted));
-                    }
-                    let text = sent.trim().to_string();
-                    let meta =
-                        crate::ai::parse_turn_meta(delimited, &meta_raw, text.chars().count());
-                    return Ok((text, meta));
-                }
-                Err(r) => rejected = Some(r),
-            }
-        }
-        // 丟掉串流就會關閉上游連線，不再等它或花 token
-        drop(stream);
-        let Some(r) = rejected else {
-            unreachable!("only the language monitor rejects a reply");
-        };
-        continuations += 1;
-        tracing::warn!(
-            language = guard.language,
-            foreign_share = r.share.ratio(),
-            continuation = continuations,
-            sent_chars = sent.chars().count(),
-            "AI reply switched language; continuing from what was sent"
-        );
-        request = continuation_request(req, &sent, guard.language, structured);
-        monitor.begin_continuation(&sent);
-    }
-}
-
-struct Saved {
-    message_id: Uuid,
-    stage: i16,
-    suggest_end: bool,
-    ended: bool,
-    released: bool,
-}
-
-/// 何時請學生考慮按「結束討論」：
-/// - 對話已達 AI 可以收尾的條件（收斂；維度對話還要六維都覆蓋），只是模型這回合還沒收尾；
-/// - 或 AI 已經道別（標 `wrap_up`、不以問號結尾），對話卻因條件未達而沒有結束，例如學生要求提早結束。
-///   學生隨時可主動結束（S-03.3），這時不給結束按鈕，畫面就卡在 AI 道別之後（staging 2026-12-08 敷衍 C）。
-///
-/// 維度對話只看收斂時，第 3、4 回合就跳出提示，AI 卻還要再問十回合的維度（同日認真組）。
-pub(crate) fn suggest_end(
-    converge_ready: bool,
-    coverage_ready: bool,
-    last_ai: Option<(&str, Option<&str>)>,
-) -> bool {
-    let farewell = last_ai.is_some_and(|(text, question_type)| {
-        question_type == Some("wrap_up") && !ends_with_question(text)
-    });
-    (converge_ready && coverage_ready) || farewell
-}
-
-/// 題目維度、已覆蓋維度、上一則 AI 回覆問過的維度，以及這場對話裡 AI 問過的所有維度。AI 回覆一律算問過，
-/// 不看語音聽了多少：前端文字已完整顯示，學生看得到問題，被打斷不該讓他的回答作廢（否則覆蓋永遠補不上，AI 會反覆重問）。
-/// 覆蓋看「問過的所有維度」：維度問過、學生當下談別的、幾回合後才回答，仍是一輪追問與回應（S-03.3）；
-/// 只看上一則時，學生晚一步的回答不算，AI 會一直繞回同一個問題（staging 2026-12-08 認真 B 第 6、7、12 回合）。
-const DIMENSION_STATE_SQL: &str = "SELECT t.dimensions, c.covered_dimensions,
-        COALESCE((SELECT question_dimensions FROM messages
-                  WHERE conversation_id=c.id AND role='ai' ORDER BY seq DESC LIMIT 1), '{}'),
-        COALESCE((SELECT array_agg(DISTINCT d) FROM messages m, unnest(m.question_dimensions) d
-                  WHERE m.conversation_id=c.id AND m.role='ai'), '{}')
-     FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1";
-
-type DimensionState = (
-    Option<serde_json::Value>,
-    Vec<String>,
-    Vec<String>,
-    Vec<String>,
-);
-
-async fn dimension_context(
-    pool: &sqlx::PgPool,
-    id: Uuid,
-) -> Result<(serde_json::Value, Vec<String>, Vec<String>), sqlx::Error> {
-    let (dimensions, covered, asked, _): DimensionState = sqlx::query_as(DIMENSION_STATE_SQL)
-        .bind(id)
-        .fetch_one(pool)
-        .await?;
-    Ok((
-        dimensions.unwrap_or(serde_json::Value::Null),
-        covered,
-        asked,
-    ))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum GenerationClaim {
-    ReleaseWithReply,
-    ReleaseAfterHeardSaved,
-}
-
-async fn dimension_coverage(
-    tx: &mut sqlx::PgConnection,
-    conv: &Conversation,
-    meta: &TurnMeta,
-) -> Result<(Vec<String>, bool), sqlx::Error> {
-    if !conv.dimension_rules {
-        return Ok((Vec::new(), true));
-    }
-    // Same row lock as stage/closing, so a retry or concurrent request cannot overwrite progress.
-    let (dimensions, previous, _, ever_asked): DimensionState = sqlx::query_as(DIMENSION_STATE_SQL)
-        .bind(conv.id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let covered = meta.dimensions.covered(&previous, &ever_asked);
-    let complete = coverage_complete(dimensions.as_ref(), &covered);
-    Ok((covered, complete))
-}
-
-/// 題目沒有維度時免除覆蓋要求（S-03.3）。
-fn coverage_complete(dimensions: Option<&serde_json::Value>, covered: &[String]) -> bool {
-    dimensions.is_none()
-        || crate::chat::dimension_dialogue::IDS
-            .iter()
-            .all(|id| covered.iter().any(|c| c == id))
-}
-
-/// 對話目前是否該顯示「可以結束了」：給重新載入的詳情用，判斷與 SSE `done` 的 `suggest_end` 相同。
-pub(crate) async fn current_suggest_end(
-    pool: &sqlx::PgPool,
-    conv: &Conversation,
-    last: Option<&Message>,
-) -> Result<bool, sqlx::Error> {
-    let coverage_ready = if conv.dimension_rules {
-        let (dimensions, covered, _, _): DimensionState = sqlx::query_as(DIMENSION_STATE_SQL)
-            .bind(conv.id)
-            .fetch_one(pool)
-            .await?;
-        coverage_complete(dimensions.as_ref(), &covered)
-    } else {
-        true
-    };
-    let last_ai = last
-        .filter(|m| m.role == "ai")
-        .map(|m| (m.content.as_str(), m.question_type.as_deref()));
-    Ok(suggest_end(conv.converge_ready, coverage_ready, last_ai))
-}
-
-/// 回覆是否以問號結尾（全形或半形；結尾可再跟引號、括號與空白）。
-pub(crate) fn ends_with_question(text: &str) -> bool {
-    text.trim_end_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '"' | '\'' | '」' | '』' | ')' | '）' | '”' | '’')
-    })
-    .ends_with(['?', '？'])
-}
-
-async fn save_reply(
+/// 判定離題：回固定提示，不顯示也不使用教學 LLM 的回覆。先存再顯示，存不成就不讓學生看到。
+async fn reply_off_topic(
     state: &AppState,
     conv: &Conversation,
+    student: Option<Uuid>,
     text: &str,
-    meta: &TurnMeta,
-    claim: GenerationClaim,
-    structured: bool,
-) -> Result<Option<Saved>, sqlx::Error> {
-    let mut tx = state.pool.begin().await?;
-    let (status, stage, ready): (String, i16, bool) = sqlx::query_as(
-        "SELECT status, stage, converge_ready FROM conversations WHERE id = $1 FOR UPDATE",
-    )
-    .bind(conv.id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if status != "active" {
-        return Ok(None);
-    }
-    let new_stage = if meta.advance && stage < 3 {
-        stage + 1
-    } else {
-        stage
+    reply: &LiveReply,
+) -> Result<Done, Event> {
+    let release = !reply.is_voice();
+    let message_id = match save_off_topic_reply(state, conv.id, student, text, release).await {
+        Ok(Some(id)) => id,
+        Ok(None) => return Err(event("error", json!({"code": "conflict"}))),
+        Err(e) => {
+            tracing::error!(class = %crate::error::db_error_class(&e), "failed to save off-topic reply");
+            return Err(event("error", json!({"code": "internal"})));
+        }
     };
-    let converge_ready = ready || (stage == 3 && meta.advance);
-    let (covered, coverage_ready) = dimension_coverage(&mut tx, conv, meta).await?;
-    // 收尾是結束語，不是問句：模型把仍以問號結尾的訊息標成 `wrap_up` 時不結束對話（staging d05d6e43）。
-    let closing = meta.question_type.as_deref() == Some("wrap_up")
-        && !ends_with_question(text)
-        && coverage_ready
-        && (converge_ready
-            || (!conv.dimension_rules && conv.turn_count >= state.config.wrap_up_turn as i32));
-    let release = claim == GenerationClaim::ReleaseWithReply && !closing;
-    // 對話列已在上面鎖住，這個語句的快照在拿到鎖之後，與另開語句檢查相同。
-    let saved: Option<(Uuid,)> = sqlx::query_as(concat!(
-        "WITH m AS (
-             INSERT INTO messages (conversation_id, role, content, rules_version, question_type,
-                                   advance_reason, question_dimensions)
-             SELECT $1, 'ai', $2, $3, $4, $5, $9
-             WHERE (SELECT role FROM messages WHERE conversation_id = $1 AND ",
-        heard_only!(),
-        "       ORDER BY seq DESC LIMIT 1) = 'student'
-             RETURNING id
-         ), c AS (
-             UPDATE conversations SET stage = $6, converge_ready = $7,
-                    covered_dimensions = CASE WHEN dimension_rules THEN $10 ELSE covered_dimensions END,
-                    generating_since = CASE WHEN $8 THEN NULL ELSE generating_since END
-             WHERE id = $1 AND EXISTS (SELECT 1 FROM m)
-         )
-         SELECT id FROM m",
-    ))
-    .bind(conv.id)
-    .bind(text)
-    .bind(if conv.dimension_rules { crate::chat::dimension_dialogue::version(structured) } else { rules_version(&conv.language) })
-    .bind(&meta.question_type)
-    .bind(&meta.reason)
-    .bind(new_stage)
-    .bind(converge_ready)
-    .bind(release)
-    .bind(meta.dimensions.question())
-    .bind(covered)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((message_id,)) = saved else {
-        return Ok(None);
-    };
-    let writable = match conv.classroom_id {
-        Some(room) if closing => crate::classrooms::ensure_writable(&mut *tx, room)
-            .await
-            .is_ok(),
-        _ => true,
-    };
-    let ended = if closing && writable {
-        sqlx::query("UPDATE conversations SET generating_since = NULL WHERE id = $1")
-            .bind(conv.id)
-            .execute(&mut *tx)
-            .await?;
-        crate::summary::end_conversation(&mut tx, conv.id, state.config.generation_stale_secs())
-            .await?
-    } else {
-        false
-    };
-    tx.commit().await?;
-    if ended {
-        crate::summary::spawn_generation(state.clone(), conv.id, 1);
-    }
-    Ok(Some(Saved {
-        message_id,
-        stage: new_stage,
-        suggest_end: suggest_end(
-            converge_ready,
-            coverage_ready,
-            Some((text, meta.question_type.as_deref())),
+    reply.delta(text);
+    // 提示不改變收斂狀態：之前已可以結束的對話，結束按鈕要留著
+    let suggest_end = current_suggest_end(&state.pool, conv, None)
+        .await
+        .unwrap_or(false);
+    Ok(Done {
+        event: event(
+            "done",
+            json!({
+                "message_id": message_id,
+                "question_type": null,
+                "suggest_end": suggest_end,
+                "ended": false,
+            }),
         ),
-        ended,
         released: release,
-    }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio::sync::mpsc::error::TryRecvError;
-
-    #[test]
-    fn a_reply_ending_in_a_question_mark_is_not_a_closing() {
-        for question in [
-            "你還有什麼想補充的嗎？",
-            "Anything to add?",
-            "你覺得呢？\n",
-            "你怎麼看「這個立場」？」",
-            "（你同意嗎？）",
-            "She asked: \"really?\"",
-        ] {
-            assert!(ends_with_question(question), "{question}");
-        }
-        for closing in [
-            "謝謝你的思考，討論到此結束。",
-            "Thank you; we are done.",
-            "你問「為什麼？」，我們整理了答案，到此結束。",
-            "",
-        ] {
-            assert!(!ends_with_question(closing), "{closing}");
-        }
-    }
-
-    #[test]
-    fn the_end_suggestion_waits_for_coverage_and_follows_a_farewell() {
-        let question = Some(("那如果只是潤飾呢？", Some("perspective")));
-        // 收斂但六維還沒問完：AI 還要繼續問，不催學生結束
-        assert!(!suggest_end(true, false, question));
-        assert!(suggest_end(true, true, question));
-        assert!(!suggest_end(false, true, question));
-        // AI 已道別但條件未達、對話沒結束：要給學生結束按鈕
-        let farewell = Some(("是的，對話就先到這裡，謝謝你。", Some("wrap_up")));
-        assert!(suggest_end(false, false, farewell));
-        // 標 wrap_up 卻仍在提問，不算道別
-        assert!(!suggest_end(
-            false,
-            false,
-            Some(("你還有什麼想補充的嗎？", Some("wrap_up")))
-        ));
-        assert!(!suggest_end(false, false, None));
-    }
-
-    #[test]
-    fn a_replaced_reply_finishes_only_itself() {
-        let replies = LiveReplies::default();
-        let id = Uuid::new_v4();
-        let (old_tx, mut old_rx) = mpsc::unbounded_channel();
-        let (new_tx, mut new_rx) = mpsc::unbounded_channel();
-        let old = replies.start(id, old_tx, None);
-        let new = replies.start(id, new_tx, None);
-
-        replies.finish(old, event("error", json!({"code": "ai_unavailable"})), true);
-        assert!(old_rx.try_recv().is_ok());
-        assert_eq!(old_rx.try_recv().unwrap_err(), TryRecvError::Disconnected);
-        assert!(replies.is_live(id));
-        assert_eq!(new_rx.try_recv().unwrap_err(), TryRecvError::Empty);
-
-        new.delta("嗨");
-        assert!(new_rx.try_recv().is_ok());
-        let mut joined = replies.join(id).expect("the new reply is still joinable");
-        assert!(joined.try_recv().is_ok());
-        replies.finish(new, event("done", json!({})), false);
-        assert!(!replies.is_live(id));
-        assert!(new_rx.try_recv().is_ok());
-        assert!(joined.try_recv().is_ok());
-    }
+    })
 }

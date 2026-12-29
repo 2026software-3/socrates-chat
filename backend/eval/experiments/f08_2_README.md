@@ -18,7 +18,7 @@ Given 固定情境達到收斂條件，When AI 回應，Then 適時收斂，而�
 | 項目 | 位置／目前版本 |
 | --- | --- |
 | 受測提示詞 | `backend/src/ai.rs` 的 `build_system_prompt` |
-| 提示詞版本 | `rules_version("zh-TW")`，目前為 `v1.24/zh-TW`；runner 直接呼叫 `rules_version`，結果記錄的就是產品當下使用的版本，不是另外抄一份 |
+| 提示詞版本 | `rules_version("zh-TW")`，目前為 `v1.25/zh-TW`（v1.25 只改總結提示，收斂相關的對話提示與 v1.24 相同）；runner 直接呼叫 `rules_version`，結果記錄的就是產品當下使用的版本，不是另外抄一份 |
 | 評估 runner | `backend/examples/try_f08.rs` |
 | 評估程式版本 | `EVALUATOR_VERSION`：`f08-eval-v2`（v2 起每題記錄回覆字數與句數） |
 | 評審提示與準則 | runner 的 `JUDGE_PROMPT`（只有繁體中文版） |

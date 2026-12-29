@@ -123,8 +123,8 @@ async fn switching_language_mid_conversation_uses_that_languages_prompt(pool: Pg
     assert_eq!(
         versions,
         [
-            Some("v1.24/zh-TW".to_string()),
-            Some("v1.24/en".to_string())
+            Some("v1.25/zh-TW".to_string()),
+            Some("v1.25/en".to_string())
         ]
     );
 }
@@ -196,7 +196,7 @@ async fn omitted_language_keeps_the_current_one(pool: PgPool) {
     say(&s, "Because five is more than one.", None).await;
     let (current, versions) = languages(&pool, &s.conv).await;
     assert_eq!(current, "en");
-    assert!(versions.iter().all(|v| v.as_deref() == Some("v1.24/en")));
+    assert!(versions.iter().all(|v| v.as_deref() == Some("v1.25/en")));
 }
 
 #[sqlx::test]
@@ -254,8 +254,8 @@ async fn switching_language_while_a_reply_is_generating_only_affects_the_next_tu
     assert_eq!(
         versions,
         [
-            Some("v1.24/zh-TW".to_string()),
-            Some("v1.24/en".to_string())
+            Some("v1.25/zh-TW".to_string()),
+            Some("v1.25/en".to_string())
         ]
     );
 }
@@ -587,12 +587,10 @@ async fn the_foreign_share_threshold_is_configurable(pool: PgPool) {
     assert_eq!(s.ai.request_count(), 2);
 }
 
-const TREE: &str = r#"{"topic_id":"TREE","title":"Pull the lever","nodes":[{"id":"TREE-C0","kind":"claim","label":"Pull the lever","source_round":1,"evidence":"我認為應該拉桿。","parent":null,"relation":null,"origin":"user"}]}"#;
+const TREE: &str = r#"{"topic_id":"TREE","title":"Accionar la palanca","nodes":[{"id":"TREE-C0","kind":"claim","label":"Accionar la palanca","source_round":1,"evidence":"我認為應該拉桿。","parent":null,"relation":null,"origin":"user"}],"views":[{"status":"current","root_id":"TREE-C0"}],"transitions":[]}"#;
 
 #[sqlx::test]
-async fn the_argument_tree_of_a_mixed_language_conversation_uses_the_final_language_without_translating(
-    pool: PgPool,
-) {
+async fn the_argument_tree_uses_account_language_and_keeps_mixed_language_quotes(pool: PgPool) {
     let s = setup(
         pool.clone(),
         vec![
@@ -605,6 +603,10 @@ async fn the_argument_tree_of_a_mixed_language_conversation_uses_the_final_langu
     .await;
     say(&s, "我認為應該拉桿。", None).await;
     say(&s, "Because five is more than one.", Some("en")).await;
+    sqlx::query("UPDATE users SET language = 'es' WHERE email = 'student@example.com'")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE conversations SET status = 'ended', ended_at = now() WHERE id = $1")
         .bind(s.conv.parse::<uuid::Uuid>().unwrap())
         .execute(&pool)
@@ -615,7 +617,7 @@ async fn the_argument_tree_of_a_mixed_language_conversation_uses_the_final_langu
     let res = send(&s.app, json_req("POST", &path, Some(&s.a.student), None)).await;
     assert_eq!(res.status(), StatusCode::ACCEPTED);
     let mut tree = Value::Null;
-    for _ in 0..100 {
+    for _ in 0..1000 {
         tree = json_body(send(&s.app, get(&path, Some(&s.a.student))).await).await;
         if tree["status"] != "pending" {
             break;
@@ -626,7 +628,14 @@ async fn the_argument_tree_of_a_mixed_language_conversation_uses_the_final_langu
 
     let reqs = s.ai.requests.lock().unwrap();
     let request = reqs.last().unwrap();
-    assert!(request.system.contains("對話語言 en"));
+    assert_eq!(
+        tree["prompt_version"],
+        "main-argument-tree-policy-shift-v3/es"
+    );
+    assert_eq!(
+        request.system,
+        socrates_chat_backend::summary::main_argument_tree::prompt_for("es")
+    );
     let input = &request.messages[0].content;
     assert!(input.contains("我認為應該拉桿。"));
     assert!(input.contains("Because five is more than one."));

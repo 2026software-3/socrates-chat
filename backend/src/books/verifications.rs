@@ -3,7 +3,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, types::Json};
 use std::time::Duration;
 
-use crate::books::sources::{RecommendationEdition, isbn13};
+use crate::books::{
+    collapse_lower,
+    sources::{RecommendationEdition, isbn13},
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct VerifiedName {
@@ -11,7 +14,6 @@ pub struct VerifiedName {
     pub author: String,
     pub isbn: Option<String>,
     pub source_url: Option<String>,
-    pub quote: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -50,22 +52,14 @@ pub struct Identity {
     pub editions: Vec<RecommendationEdition>,
 }
 
-fn normalized(value: &str) -> String {
-    value
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-}
-
 pub async fn find(pool: &PgPool, key: &Key<'_>) -> Result<Option<Identity>, sqlx::Error> {
     sqlx::query_as(
         "SELECT name, editions FROM book_verifications
          WHERE title_key=$1 AND author_key=$2 AND language=$3 AND rules_version=$4
            AND web_verified=$5 AND status='confirmed' AND expires_at > clock_timestamp()",
     )
-    .bind(normalized(key.title))
-    .bind(normalized(key.author))
+    .bind(collapse_lower(key.title))
+    .bind(collapse_lower(key.author))
     .bind(key.language)
     .bind(key.rules_version)
     .bind(key.web_verified)
@@ -88,6 +82,13 @@ pub(crate) fn spawn_cleanup(pool: PgPool) {
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             interval.tick().await;
+            if let Err(error) =
+                sqlx::query("DELETE FROM google_book_cache WHERE expires_at <= clock_timestamp()")
+                    .execute(&pool)
+                    .await
+            {
+                tracing::warn!(class=%crate::error::db_error_class(&error),"Google book cache cleanup failed");
+            }
             if let Err(error) = purge_expired(&pool).await {
                 tracing::warn!(class = %crate::error::db_error_class(&error), "shared book verification cleanup failed");
             }
@@ -95,14 +96,7 @@ pub(crate) fn spawn_cleanup(pool: PgPool) {
     });
 }
 
-pub async fn record(
-    pool: &PgPool,
-    key: &Key<'_>,
-    status: Status,
-    name: Option<&VerifiedName>,
-    editions: &[RecommendationEdition],
-    ttl: Duration,
-) -> Result<(), sqlx::Error> {
+pub(crate) fn edition_keys(editions: &[RecommendationEdition]) -> Vec<String> {
     let mut identities = std::collections::BTreeSet::new();
     for edition in editions {
         if let Some(isbn) = edition.book.isbn.as_deref().and_then(isbn13) {
@@ -114,6 +108,17 @@ pub async fn record(
             ));
         }
     }
+    identities.into_iter().collect()
+}
+
+pub async fn record(
+    pool: &PgPool,
+    key: &Key<'_>,
+    status: Status,
+    name: Option<&VerifiedName>,
+    editions: &[RecommendationEdition],
+    ttl: Duration,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO book_verifications
            (proposal_title,proposal_author,title_key,author_key,language,rules_version,web_verified,status,name,editions,expires_at,identities)
@@ -134,8 +139,8 @@ pub async fn record(
     )
     .bind(key.title)
     .bind(key.author)
-    .bind(normalized(key.title))
-    .bind(normalized(key.author))
+    .bind(collapse_lower(key.title))
+    .bind(collapse_lower(key.author))
     .bind(key.language)
     .bind(key.rules_version)
     .bind(key.web_verified)
@@ -143,7 +148,7 @@ pub async fn record(
     .bind(name.map(Json))
     .bind(Json(editions))
     .bind(ttl.as_secs_f64())
-    .bind(identities.into_iter().collect::<Vec<_>>())
+    .bind(edition_keys(editions))
     .execute(pool)
     .await?;
     Ok(())

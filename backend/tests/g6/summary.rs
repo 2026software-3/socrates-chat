@@ -99,7 +99,7 @@ async fn spanish_conversation_uses_spanish_summary_prompt_transcript_and_version
         settled_summary(&app, &a.student, &conv).await["status"],
         "ready"
     );
-    for _ in 0..100 {
+    for _ in 0..400 {
         if ai.request_count() >= 2 {
             break;
         }
@@ -128,7 +128,7 @@ async fn spanish_conversation_uses_spanish_summary_prompt_transcript_and_version
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(version, "v1.24/es");
+    assert_eq!(version, "v1.25/es");
 }
 
 #[sqlx::test]
@@ -435,10 +435,16 @@ async fn teacher_translates_a_summary_into_their_account_language_without_conver
     .await;
     assert_eq!(updated.status(), StatusCode::OK);
 
+    // 沒有啟用背景補譯時，沒有工作會完成這份翻譯，不能顯示等待中。
     let list = all_items(&app, "/api/summaries", &a.teacher).await;
-    assert_eq!(list[0]["translation_pending"], true);
+    assert_eq!(list[0]["translation_pending"], false);
     assert!(list[0]["translation"].is_null());
     assert_eq!(list[0]["stance"], "會拉桿");
+    let mut config = test_config();
+    config.summary_translation_retry_secs = std::num::NonZeroU32::new(60);
+    let with_worker = test_app_with_config(pool.clone(), FakeAi::with(vec![]), config);
+    let list = all_items(&with_worker, "/api/summaries", &a.teacher).await;
+    assert_eq!(list[0]["translation_pending"], true);
 
     let (status, body) = post_translation(&app, Some(&a.teacher), &conv).await;
     assert_eq!(status, StatusCode::OK);
@@ -456,6 +462,17 @@ async fn teacher_translates_a_summary_into_their_account_language_without_conver
     assert_eq!(list[0]["translation"]["stance"], "Would pull the lever");
     assert_eq!(list[0]["translation_pending"], false);
     assert_eq!(list[0]["stance"], "會拉桿");
+
+    // 教師按需補譯也會填入學生共用的譯文，完成時間供全域進度通知使用。
+    let completed: bool = sqlx::query_scalar(
+        "SELECT completed_at IS NOT NULL FROM summary_translations
+         WHERE conversation_id = $1 AND language = 'en'",
+    )
+    .bind(uuid::Uuid::parse_str(&conv).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(completed);
 
     let admin = all_items(&app, "/api/summaries", &a.admin).await;
     assert!(admin[0]["translation"].is_null());
@@ -1107,4 +1124,56 @@ async fn a_second_translation_request_while_running_joins_the_same_job(pool: PgP
     assert!(jobs.iter().any(|j| j["kind"] == "summary_translation_view"
         && j["status"] == "pending"
         && j["scope"]["conversation_id"] == conv.as_str()));
+}
+
+/// 管理者調整成就時的回溯與總結完成同時進行，兩邊都要成功，不能互相等待到死結。
+#[sqlx::test]
+async fn completing_a_summary_during_an_achievement_backfill_does_not_deadlock(pool: PgPool) {
+    use socrates_chat_backend::achievements::{backfill, record_completed_conversation};
+    use uuid::Uuid;
+
+    let app = test_app_with_ai(pool.clone(), FakeAi::with(vec![Reply(vec![GOOD])]));
+    let a = seed_actors(&app).await;
+    let conv = start_conversation(&app, &a).await;
+    seed_student_message(&pool, &conv, "合成訊息").await;
+    // 回溯依使用者 ID 逐一鎖定，最小的 ID 會排在這位學生之前。
+    let first = Uuid::from_u128(1);
+    sqlx::query("INSERT INTO users (id, email) VALUES ($1, 'first@example.com')")
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let student: Uuid =
+        sqlx::query_scalar("SELECT id FROM users WHERE email = 'student@example.com'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    for user in [first, student] {
+        record_completed_conversation(&pool, user, Uuid::new_v4(), chrono::Utc::now())
+            .await
+            .unwrap();
+    }
+
+    // 讓回溯停在第一位學生，此時它已鎖住成就目錄。
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(first)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let running = tokio::spawn({
+        let pool = pool.clone();
+        async move { backfill(&pool, "first_dialogue").await }
+    });
+    wait_until_blocked_on_lock(&pool).await;
+    assert_eq!(end(&app, &a.student, &conv).await.0, StatusCode::ACCEPTED);
+    wait_until_connections_blocked_on_lock(&pool, 2).await;
+    hold.rollback().await.unwrap();
+
+    running.await.unwrap().unwrap();
+    wait_until_background_idle().await;
+    assert_eq!(
+        settled_summary(&app, &a.student, &conv).await["status"],
+        "ready"
+    );
 }
