@@ -43,9 +43,8 @@ const SHARED_PREFIXES: [&str; 7] = [
     "/api/topics/",
 ];
 
-const NOT_CRAWLED: [&str; 4] = [
+const NOT_CRAWLED: [&str; 3] = [
     "/api/auth/google/callback",
-    "/api/auth/google/link",
     "/api/conversations/{id}/stream",
     "/api/conversations/{id}/voice",
 ];

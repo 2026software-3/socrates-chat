@@ -787,11 +787,13 @@
 學生的電子郵件只由學生自己填，而且必須由 Google 證明是本人的信箱，不能直接輸入。
 
 - **位置**：`/account` 帳號頁的「個人設定」有「Google 帳號」區塊（2026-11-12 起 `/dashboard` 併入 `/account`，見 S-18；原本在 `/dashboard`）。
-- **流程**：已登入的學生按「連結 Google 帳號」→ `GET /api/auth/google/link` → Google 授權 → 既有的回呼。連結流程的 state 記下發起的學生（`oauth_login_states.link_user_id`），回呼時必須仍帶著同一位學生的 session，否則導回 `/account?link_error=invalid_state`；state 單次使用、10 分鐘有效。Google 回傳信箱已驗證才寫入該學生的 `email` 與 `google_sub`；成功導回 `/account?link=ok`，失敗導回 `/account?link_error=<code>`（`email_in_use`、`email_not_verified`、`access_denied`、`invalid_state`、`link_failed`）。
+- **流程**：已登入的學生按「連結 Google 帳號」→ 輸入目前密碼 → `POST /api/auth/google/link`（`current_password`）回傳 Google 授權頁網址 → Google 授權 → 既有的回呼。連結流程的 state 記下發起的 session（`oauth_login_states.link_session_id`），回呼時必須仍是同一個有效的 session，否則導回 `/account?link_error=invalid_state`；state 單次使用、10 分鐘有效。Google 回傳信箱已驗證才寫入該學生的 `email` 與 `google_sub`；成功導回 `/account?link=ok`，失敗導回 `/account?link_error=<code>`（`email_in_use`、`email_not_verified`、`access_denied`、`invalid_state`、`link_failed`）。
 - **衝突一律拒絕**：信箱或 Google 帳號已屬於另一個帳號、信箱在教師名單或 `ADMIN_EMAILS` 內時，回 `email_in_use`，不透露是哪一種，也不自動合併。否則之後用 Google 登入會讓學號帳號多出教師或管理者權限，或接管別人的帳號。
-- **可以修改與清除**：再連結一次就取代原本的信箱與 Google 帳號（舊的 Google 帳號之後登入只會得到一個新的未開通帳號）；`DELETE /api/me/google-link` 清除信箱與 Google 帳號，學號與密碼照舊可登入（畫面要求再按一次確認）。教師、管理者與沒有學號的帳號不能使用這兩個端點（403）。
+- **可以修改與清除**：再連結一次就取代原本的信箱與 Google 帳號（舊的 Google 帳號之後登入只會得到一個新的未開通帳號）；`DELETE /api/me/google-link`（`current_password`）清除信箱與 Google 帳號，學號與密碼照舊可登入。教師、管理者與沒有學號的帳號不能使用這兩個端點（403）。
+- **登入方式改變要重新確認**：連結、改連結與取消連結都要輸入目前密碼，錯誤次數與更改密碼（S-18）共用；忘記密碼請管理者重設。成功後保留目前的登入，該帳號其他 session 失效。
+- **管理者復原**：重設密碼時可以選擇一併取消連結（`unlink_google`，預設不選），清除信箱與 Google 帳號，只能用在有學號的帳號；沒有選擇時既有連結照舊。
 - **稽核**：記錄 `link_google`、`unlink_google`，對象是帳號 ID，不記信箱。
-- **授權測試證據**：`backend/tests/google_link.rs`——未登入與教師／管理者、信箱未驗證、信箱屬於他人／教師／管理者、Google 帳號已綁在別處、回呼的 session 不符或沒有 session、state 重複使用、改連結、取消連結。
+- **授權測試證據**：`backend/tests/g2/google_link.rs`——未登入與教師／管理者、目前密碼錯誤與鎖定、其他 session 失效、管理者重設時保留或取消連結、信箱未驗證、信箱屬於他人／教師／管理者、Google 帳號已綁在別處、回呼的 session 不符或沒有 session、state 重複使用、改連結、取消連結。
 
 ## S-18 個人設定更改密碼（已決定，2026-11，#532；教師與管理者的入口 2026-11-12 修正，#533；同日 `/dashboard` 併入 `/account`，#538）
 

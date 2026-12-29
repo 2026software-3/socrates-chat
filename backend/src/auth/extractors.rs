@@ -1,6 +1,7 @@
 use axum::{extract::FromRequestParts, http::request::Parts};
 use chrono::Utc;
 use serde::Serialize;
+use uuid::Uuid;
 
 use super::{
     ACCOUNT_DISABLED, session_token_hash,
@@ -33,6 +34,7 @@ impl Roles {
 #[derive(Clone)]
 pub struct CurrentUser {
     pub user: store::User,
+    pub session_id: Uuid,
     pub roles: Roles,
     pub must_change_password: bool,
 }
@@ -101,6 +103,7 @@ impl FromRequestParts<AppState> for AnyCurrentUser {
         };
         Ok(AnyCurrentUser(CurrentUser {
             user,
+            session_id: session.id,
             roles,
             must_change_password: session.must_change_password,
         }))

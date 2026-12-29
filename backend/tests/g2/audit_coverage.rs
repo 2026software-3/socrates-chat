@@ -31,6 +31,7 @@ const DECISIONS: &[(&str, &str, Decision)] = &[
         Audited(&[A::ChangePassword]),
     ),
     ("PATCH", "/api/me", Exempt(OWN)),
+    ("POST", "/api/auth/google/link", Exempt(OWN)),
     ("DELETE", "/api/me/google-link", Audited(&[A::UnlinkGoogle])),
     ("POST", "/api/admin/admins", Audited(&[A::AdminAdded])),
     ("POST", "/api/admin/teachers", Audited(&[A::TeacherAdded])),
@@ -42,7 +43,7 @@ const DECISIONS: &[(&str, &str, Decision)] = &[
     (
         "POST",
         "/api/admin/users/reset-password",
-        Audited(&[A::PasswordReset]),
+        Audited(&[A::PasswordReset, A::UnlinkGoogle]),
     ),
     (
         "PUT",

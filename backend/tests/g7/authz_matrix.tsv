@@ -72,7 +72,7 @@ PATCH /api/admin/voice-service-nodes/{id}	-	-	-	yes
 GET /api/ai-jobs/active	yes	yes	yes	yes
 GET /api/ai-jobs/{id}	yes	yes	yes	yes
 POST /api/auth/change-password	yes	yes	yes	yes
-GET /api/auth/google/link	-	yes	-	-
+POST /api/auth/google/link	-	yes	-	-
 GET /api/book-works	-	-	yes	yes
 DELETE /api/book-works/{id}	-	-	-	yes
 PATCH /api/book-works/{id}	-	-	yes	yes

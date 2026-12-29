@@ -9,9 +9,14 @@ pub struct LoginState {
     pub state: String,
     pub nonce: String,
     pub pkce_verifier: String,
-    /// 連結 Google 帳號的流程帶著發起者；一般登入為 `None`。
-    pub link_user_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(FromRow)]
+struct LinkState {
+    link_session_id: Option<Uuid>,
+    #[sqlx(flatten)]
+    login: LoginState,
 }
 
 pub async fn save_login_state(
@@ -20,39 +25,43 @@ pub async fn save_login_state(
     nonce: &str,
     pkce_verifier: &str,
 ) -> Result<(), sqlx::Error> {
-    save_state(pool, state, nonce, pkce_verifier, None).await
+    delete_abandoned(pool).await?;
+    sqlx::query("INSERT INTO oauth_login_states (state, nonce, pkce_verifier) VALUES ($1, $2, $3)")
+        .bind(state)
+        .bind(nonce)
+        .bind(pkce_verifier)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
-/// 已登入學生開始連結 Google 帳號：state 記下發起者，回呼時才能確認是同一個人。
+async fn delete_abandoned(pool: &PgPool) -> Result<(), sqlx::Error> {
+    // 避免資料表無限成長
+    sqlx::query("DELETE FROM oauth_login_states WHERE created_at < now() - interval '10 minutes'")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// 已登入學生開始連結 Google 帳號：state 記下發起者與當時的 session，回呼時才能確認是同一次登入。
 pub async fn save_link_state(
     pool: &PgPool,
     state: &str,
     nonce: &str,
     pkce_verifier: &str,
     user_id: Uuid,
+    session_id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    save_state(pool, state, nonce, pkce_verifier, Some(user_id)).await
-}
-
-async fn save_state(
-    pool: &PgPool,
-    state: &str,
-    nonce: &str,
-    pkce_verifier: &str,
-    link_user_id: Option<Uuid>,
-) -> Result<(), sqlx::Error> {
-    // 順便清掉放棄的登入流程，避免資料表無限成長
-    sqlx::query("DELETE FROM oauth_login_states WHERE created_at < now() - interval '10 minutes'")
-        .execute(pool)
-        .await?;
+    delete_abandoned(pool).await?;
     sqlx::query(
-        "INSERT INTO oauth_login_states (state, nonce, pkce_verifier, link_user_id)
-         VALUES ($1, $2, $3, $4)",
+        "INSERT INTO oauth_login_states (state, nonce, pkce_verifier, link_user_id, link_session_id)
+         VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(state)
     .bind(nonce)
     .bind(pkce_verifier)
-    .bind(link_user_id)
+    .bind(user_id)
+    .bind(session_id)
     .execute(pool)
     .await?;
     Ok(())
@@ -77,10 +86,30 @@ pub async fn take_login_state(
 ) -> Result<Option<LoginState>, sqlx::Error> {
     let row: Option<LoginState> = sqlx::query_as(
         "DELETE FROM oauth_login_states WHERE state = $1
-         RETURNING state, nonce, pkce_verifier, link_user_id, created_at",
+         RETURNING state, nonce, pkce_verifier, created_at",
     )
     .bind(state)
     .fetch_optional(pool)
     .await?;
     Ok(row.filter(|s| s.created_at > now - LOGIN_STATE_TTL))
+}
+
+/// 同 [`take_login_state`]，但只有發起連結的那個 session 拿得到；其他 session 帶來的 state 照樣用掉。
+pub async fn take_link_state(
+    pool: &PgPool,
+    state: &str,
+    session_id: Option<Uuid>,
+    now: DateTime<Utc>,
+) -> Result<Option<LoginState>, sqlx::Error> {
+    let row: Option<LinkState> = sqlx::query_as(
+        "DELETE FROM oauth_login_states WHERE state = $1
+         RETURNING state, nonce, pkce_verifier, link_session_id, created_at",
+    )
+    .bind(state)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row
+        .filter(|s| s.link_session_id.is_some() && s.link_session_id == session_id)
+        .map(|s| s.login)
+        .filter(|s| s.created_at > now - LOGIN_STATE_TTL))
 }

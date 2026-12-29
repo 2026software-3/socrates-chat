@@ -1,3 +1,4 @@
+import { E2E_PASSWORD } from '../../src/test/e2e-accounts'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 test.describe('profile tabs (settings, stats, privacy) and activity detail', () => {
@@ -41,6 +42,19 @@ test.describe('profile tabs (settings, stats, privacy) and activity detail', () 
     await expectScreenshot(page, 'account-unlink-google.png')
     await unlinkDialog.getByRole('button', { name: '保留連結' }).click()
     await expect(unlinkDialog).toBeHidden()
+
+    // 改連結 Google 帳號：先確認目前密碼，輸錯時留在視窗內
+    await security.getByRole('button', { name: '改連結其他 Google 帳號' }).click()
+    const linkDialog = page.getByRole('alertdialog', { name: '連結前先確認密碼' })
+    await linkDialog.getByLabel('目前密碼').fill('synthetic-wrong')
+    await linkDialog.getByRole('button', { name: '前往 Google' }).click()
+    await expect(linkDialog.getByText('目前密碼不正確。')).toBeVisible()
+    await expectNoA11yViolations(page)
+    await expectScreenshot(page, 'account-link-google.png')
+    await linkDialog.getByLabel('目前密碼').fill(E2E_PASSWORD)
+    await linkDialog.getByRole('button', { name: '前往 Google' }).click()
+    await expect(page.getByText('已連結 Google 帳號。').last()).toBeVisible()
+    await page.getByRole('button', { name: '關閉通知' }).click()
 
     // 點擊切換至「統計資料」頁籤
     const statsTab = page.getByRole('tab', { name: '統計資料' })

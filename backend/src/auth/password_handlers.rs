@@ -8,6 +8,7 @@ use axum::{
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use super::{
     ACCOUNT_DISABLED, AnyCurrentUser, RequireAdmin, hash_token, login_rate_limit, new_token,
@@ -165,6 +166,33 @@ pub(crate) async fn password_login(
         .into_response())
 }
 
+/// 確認操作者知道目前密碼（更改密碼、連結與取消連結 Google 帳號共用）。
+///
+/// 連續輸錯會鎖定（S-18）：驗證前先原子地預扣一次嘗試，鎖定期間即使密碼正確也拒絕；密碼正確就清掉計數。
+pub(super) async fn confirm_password(
+    state: &AppState,
+    user_id: Uuid,
+    current_password: String,
+) -> Result<(), ApiError> {
+    if !store::try_charge_password_attempt(&state.pool, user_id, Utc::now()).await? {
+        return Err(login_rate_limit::TOO_MANY_ATTEMPTS);
+    }
+    let hash = store::password_hash_of(&state.pool, user_id).await?;
+    if hash.is_none() || !verify_blocking(current_password, hash).await {
+        return Err(ApiError::bad_request(
+            "invalid_current_password",
+            "目前密碼不正確",
+        ));
+    }
+    store::clear_password_attempts(&state.pool, user_id).await?;
+    Ok(())
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct ConfirmPasswordBody {
+    pub(super) current_password: String,
+}
+
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct ChangePasswordBody {
     current_password: String,
@@ -208,18 +236,7 @@ pub(crate) async fn change_password(
             "新密碼不能與目前密碼相同",
         ));
     }
-    // 連續輸錯目前密碼的鎖定（S-18）：驗證前先原子地預扣一次嘗試，鎖定期間即使目前密碼正確也拒絕；
-    // 成功更改時計數會被清掉，所以只有輸錯才會累積
-    if !store::try_charge_change_password_attempt(&state.pool, cu.user.id, Utc::now()).await? {
-        return Err(login_rate_limit::TOO_MANY_ATTEMPTS);
-    }
-    let wrong_current = ApiError::bad_request("invalid_current_password", "目前密碼不正確");
-    let Some(current_hash) = store::password_hash_of(&state.pool, cu.user.id).await? else {
-        return Err(wrong_current);
-    };
-    if !verify_blocking(body.current_password, Some(current_hash)).await {
-        return Err(wrong_current);
-    }
+    confirm_password(&state, cu.user.id, body.current_password).await?;
     let new_hash = hash_blocking(body.new_password).await?;
     // 同時清除這個使用者的失敗計數（含更改密碼的計數）
     let mut tx = state.pool.begin().await?;
@@ -247,6 +264,9 @@ pub(crate) struct ResetBody {
     email: Option<String>,
     /// 學號（不分大小寫）；與 `email` 擇一，學號必須屬於已有帳號的學生。
     student_number: Option<String>,
+    /// 一併取消連結 Google 帳號並清除信箱；只能用在有學號的帳號。
+    #[serde(default)]
+    unlink_google: bool,
 }
 
 enum ResetTarget {
@@ -277,7 +297,7 @@ impl ResetBody {
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct ResetResponse {
-    /// 帳號的電子郵件；沒有電子郵件的學生為 `null`。
+    /// 帳號的電子郵件；沒有電子郵件的學生，或這次一併取消連結 Google 帳號時為 `null`。
     email: Option<String>,
     /// 只在這次回應出現，之後無法再查詢。
     temporary_password: String,
@@ -309,7 +329,7 @@ pub(super) fn ensure_can_reset_email(
     request_body = ResetBody,
     responses(
         (status = 200, description = "臨時密碼只出現這一次", body = ResetResponse),
-        (status = 400, description = "invalid_target（email 與 student_number 必須恰好一個）、invalid_email、invalid_student_number", body = crate::error::ErrorBody),
+        (status = 400, description = "invalid_target（email 與 student_number 必須恰好一個）、invalid_email、invalid_student_number、not_a_student（只有學號帳號能一併取消連結 Google）", body = crate::error::ErrorBody),
         (status = 403, description = "角色不符、帳號停用、須先改密碼、CSRF 或試圖重設主要管理者密碼（`protected_admin`）", body = crate::error::ErrorBody),
         (status = 404, description = "學號不屬於任何已有帳號的學生", body = crate::error::ErrorBody)
     )
@@ -319,6 +339,7 @@ pub(crate) async fn reset_password(
     State(state): State<AppState>,
     Json(body): Json<ResetBody>,
 ) -> Result<Json<ResetResponse>, ApiError> {
+    let unlink_google = body.unlink_google;
     let target = body.into_target()?;
     let primary_admin = state.config.primary_admin_email();
     if let ResetTarget::Email(ref email) = target {
@@ -328,10 +349,10 @@ pub(crate) async fn reset_password(
     let hash = hash_blocking(temporary_password.clone()).await?;
     let mut tx = state.pool.begin().await?;
     // 稽核對象：有電子郵件用信箱，沒有則用內部識別碼（不記學號，S-01.4）
-    let (email, audit_target) = match target {
+    let (user_id, email, audit_target) = match target {
         ResetTarget::Email(email) => {
-            store::reset_password(&mut tx, &email, &hash).await?;
-            (Some(email.clone()), email)
+            let user_id = store::reset_password(&mut tx, &email, &hash).await?;
+            (user_id, Some(email.clone()), email)
         }
         ResetTarget::StudentNumber(student_number) => {
             let (user_id, email) =
@@ -342,7 +363,7 @@ pub(crate) async fn reset_password(
                 ensure_can_reset_email(primary_admin, cu.user.email.as_deref(), resolved_email)?;
             }
             let audit_target = email.clone().unwrap_or_else(|| user_id.to_string());
-            (email, audit_target)
+            (user_id, email, audit_target)
         }
     };
     audit::record(
@@ -350,9 +371,22 @@ pub(crate) async fn reset_password(
         AuditEntry::new(cu.user.id, AuditAction::PasswordReset, &audit_target),
     )
     .await?;
+    if unlink_google {
+        if !store::unlink_google(&mut *tx, user_id).await? {
+            return Err(ApiError::bad_request(
+                "not_a_student",
+                "只有學號帳號能一併取消連結 Google 帳號",
+            ));
+        }
+        audit::record(
+            &mut tx,
+            AuditEntry::new(cu.user.id, AuditAction::UnlinkGoogle, &user_id.to_string()),
+        )
+        .await?;
+    }
     tx.commit().await?;
     Ok(Json(ResetResponse {
-        email,
+        email: email.filter(|_| !unlink_google),
         temporary_password,
     }))
 }

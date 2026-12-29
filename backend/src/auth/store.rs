@@ -35,21 +35,22 @@ mod sessions;
 mod users;
 
 pub use oauth_state::{
-    LoginState, peek_link_user, save_link_state, save_login_state, take_login_state,
+    LoginState, peek_link_user, save_link_state, save_login_state, take_link_state,
+    take_login_state,
 };
 pub use passwords::{
     NewLocks, PasswordAccount, clear_login_failures_for, clear_login_failures_of_user,
-    find_password_account, has_password, is_locked, login_key, normalize_login_input,
-    password_hash_of, record_login_failure, reset_password, reset_password_by_student_number,
-    set_password, set_password_in, try_charge_change_password_attempt,
+    clear_password_attempts, find_password_account, has_password, is_locked, login_key,
+    normalize_login_input, password_hash_of, record_login_failure, reset_password,
+    reset_password_by_student_number, set_password, set_password_in, try_charge_password_attempt,
 };
 pub use sessions::{
-    Session, SessionUser, create_password_session, create_session, delete_session,
-    delete_sessions_except, find_active_session,
+    Session, SessionUser, create_password_session, create_session, delete_other_sessions,
+    delete_session, delete_sessions_except, find_active_session,
 };
 pub use users::{
     EnrolledClassroom, LinkOutcome, User, bootstrap_admins, enrolled_classrooms,
-    initialize_language, link_google, unlink_google, upsert_user,
+    has_student_number, initialize_language, link_google, unlink_google, upsert_user,
 };
 
 pub const SESSION_IDLE_TTL: Duration = Duration::days(7);

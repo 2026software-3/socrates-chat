@@ -254,7 +254,7 @@ function statusOf(s: StudentRow): 'disabled' | 'pending' | 'active' {
 }
 
 function resetTargetOf(s: StudentRow, classroomName: string): ResetTarget | undefined {
-  if (s.email) return { kind: 'email', email: s.email }
+  if (s.email) return { kind: 'email', email: s.email, linkedStudent: s.has_account }
   if (s.has_account) return { kind: 'student', studentNumber: s.student_number, name: s.display_name, classroom: classroomName }
   return undefined
 }

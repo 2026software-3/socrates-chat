@@ -157,6 +157,11 @@ const e2eHandlers = [
     localStorage.removeItem(E2E_TEMP_PASSWORD_KEY)
     return new HttpResponse(null, { status: 204 })
   }),
+  http.post('/api/auth/google/link', async ({ request }) => {
+    const body = (await request.json()) as { current_password: string }
+    if (body.current_password !== E2E_PASSWORD) return apiError(400, 'invalid_current_password')
+    return HttpResponse.json({ authorize_url: '/account?link=ok' })
+  }),
   http.post('/api/auth/logout', () => {
     localStorage.removeItem(E2E_SESSION_KEY)
     return new HttpResponse(null, { status: 204 })
