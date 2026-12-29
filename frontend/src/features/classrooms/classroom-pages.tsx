@@ -6,6 +6,7 @@ import { useAccountLanguage } from '@/auth/auth-context'
 import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
 import { LoadMore } from '@/components/load-more'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
@@ -381,6 +382,7 @@ export function ClassroomActivityPage() {
 function ActivityBody({ classroom, activityId }: { classroom: Classroom; activityId: string }) {
   const t = useT()
   const base = useClassroomsBase()
+  const isAdmin = base.startsWith('/admin')
   const { lang } = useI18n()
   const room = encodeURIComponent(classroom.id)
   const active = useFetch<PageResult<Activity>>(`/api/activities?classroom_id=${room}&limit=200`)
@@ -449,8 +451,12 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
       </section>
 
       <section className="space-y-3">
-        <h2 className="type-h2 text-ink">{t('classrooms.studentSummaries')}</h2>
-        <VeduteAlert>{t('teacher.summaries.privacyNote')}</VeduteAlert>
+        <div className="flex items-center gap-2">
+          <h2 className="type-h2 text-ink">{t('classrooms.studentSummaries')}</h2>
+          <InfoHint kind="ai" label={t('common.hint.about', { topic: t('classrooms.studentSummaries') })}>
+            {t(isAdmin ? 'teacher.summaries.aiNote' : 'teacher.summaries.privacyNote')}
+          </InfoHint>
+        </div>
         {summaries.loading && !summaries.items ? <LoadingBlock /> : null}
         {summaries.error ? <ErrorBlock error={summaries.error} onRetry={summaries.reload} /> : null}
         {summaries.items && summaries.items.length === 0 ? <EmptyBlock>{t('teacher.summaries.empty')}</EmptyBlock> : null}
@@ -545,7 +551,6 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
       <p className="type-body wrap-anywhere text-ink-soft">
         {classroom.name}{first?.student_number && <> · {first.student_number}</>}
       </p>
-      <p className="type-note border border-ink-faint bg-paper px-3 py-2 text-ink">{t('teacher.summaries.privacyNote')}</p>
       <SummaryFeedback
         loading={summaries.loading && !summaries.items}
         error={summaries.error}
@@ -554,7 +559,12 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
       />
       {summaries.items && summaries.items.length > 0 ? (
         <section aria-labelledby="student-learning" className="space-y-3">
-          <h2 id="student-learning" className="type-h2 text-ink">{t('teacher.summaries.learning')}</h2>
+          <div className="flex items-center gap-2">
+            <h2 id="student-learning" className="type-h2 text-ink">{t('teacher.summaries.learning')}</h2>
+            <InfoHint kind="ai" label={t('common.hint.about', { topic: t('teacher.summaries.learning') })}>
+              {t(isAdmin ? 'teacher.summaries.aiNote' : 'teacher.summaries.privacyNote')}
+            </InfoHint>
+          </div>
           <ul className="space-y-3">
             {summaries.items.map((r) => (
               <SummaryCard key={r.conversation_id} row={r} linkStudent={false} />

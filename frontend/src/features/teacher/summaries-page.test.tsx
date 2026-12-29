@@ -169,6 +169,64 @@ describe('SummariesPage classification', () => {
   })
 })
 
+describe('on-device final claims', () => {
+  const claim = '合成主張不可傳送'
+  const translation = { language: 'en' as const, stance: 'Pull the lever', reasons: 'Save more people' }
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'userAgentData')
+  })
+
+  function browser(brand: string, translate: (text: string) => Promise<string>) {
+    Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: { brands: [{ brand }] } })
+    Object.assign(globalThis, { Translator: { availability: async () => 'available', create: async () => ({ translate }) } })
+  }
+
+  it('keeps saved translations visible while translating only the claim and restores the whole original', async () => {
+    let finish!: (text: string) => void
+    const pending = new Promise<string>(resolve => { finish = resolve })
+    const translate = vi.fn(() => pending)
+    browser('Google Chrome', translate)
+    server.use(http.get('/api/summaries', () => HttpResponse.json(page([row({ claim, translation })]))))
+    renderTeacherPage(<SummariesPage />, 'en')
+    const card = within(cardOf(await screen.findByText(translation.stance)))
+    expect(card.getByText(translation.reasons)).toBeInTheDocument()
+    await waitFor(() => expect(translate.mock.calls).toEqual([[claim]]))
+    finish('Synthetic final position')
+    expect(await card.findByText('Synthetic final position')).toBeInTheDocument()
+    expect(card.queryByText('Original')).not.toBeInTheDocument()
+    await userEvent.click(card.getByRole('button', { name: 'Show original' }))
+    expect(card.getByText(claim)).toBeInTheDocument()
+    expect(card.getByText('應該拉桿')).toBeInTheDocument()
+    expect(card.queryByText('Synthetic final position')).not.toBeInTheDocument()
+  })
+
+  it.each(['Google Chrome', 'Microsoft Edge'])('keeps the original claim labeled and out of every backend request in %s', async brand => {
+    const translate = vi.fn(async () => { throw new Error('unavailable') })
+    browser(brand, translate)
+    const requests: Request[] = []
+    server.events.on('request:start', ({ request }) => { requests.push(request.clone()) })
+    server.use(
+      http.get('/api/summaries', () => HttpResponse.json(page([row({ claim })]))),
+      http.post('/api/summaries/c1/translation', () => HttpResponse.json(translation)),
+    )
+    renderTeacherPage(<SummariesPage />, 'en')
+    const card = within(cardOf(await screen.findByText(claim)))
+    await userEvent.click(card.getByRole('button', { name: 'Translate to English' }))
+    expect(await card.findByText(translation.stance)).toBeInTheDocument()
+    expect(card.getByText(translation.reasons)).toBeInTheDocument()
+    expect(card.getByText('Original')).toBeInTheDocument()
+    expect(card.getByText(claim)).toBeInTheDocument()
+    expect(translate.mock.calls.flat()).toEqual(brand === 'Google Chrome' ? ['應該拉桿', '拯救較多人', claim] : ['應該拉桿', '拯救較多人'])
+    const posts = requests.filter(request => request.method === 'POST')
+    expect(posts.map(request => new URL(request.url).pathname)).toEqual(['/api/summaries/c1/translation'])
+    expect(posts[0]!.body).toBeNull()
+    for (const request of requests) {
+      expect(decodeURIComponent(request.url) + JSON.stringify(Object.fromEntries(request.headers.entries())) + await request.text()).not.toContain(claim)
+    }
+  })
+})
+
 describe('SummariesPage', () => {
   it('reloads saved translations when a different account language is saved', async () => {
     let english = false

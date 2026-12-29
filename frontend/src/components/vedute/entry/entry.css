@@ -94,7 +94,8 @@
 .entry-or { display: flex; align-items: center; gap: 14px; margin-top: 14px; font-size: 14px; line-height: 22px; color: var(--color-ink-soft); }
 .entry-or::before, .entry-or::after { content: ''; flex: 1; height: 1px; background: var(--color-ink-faint); }
 .entry-or + .vedute-button { margin-top: 14px; }
-.entry-form > section:last-child { margin-top: 18px; }
+.entry-or ~ section { margin-top: 18px; }
+.entry-privacy { margin-top: 4px; text-align: center; }
 
 /* ---- 對話與地名，兩種版本共用 ---- */
 .entry-hero h2, .entry-full h2 { font-weight: 900; letter-spacing: .04em; }

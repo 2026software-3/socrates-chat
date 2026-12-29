@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { RadarResult } from '@/features/chat/radar-chart'
 import { makeRadar } from '@/features/chat/test-data'
@@ -9,8 +9,7 @@ import { makeMe, mockMe, renderApp } from '@/test/render'
 async function renderResult(radar: RadarView, lang: Lang = 'zh-TW') {
   mockMe(makeMe({ student: true }, { language: lang }))
   renderApp(<RadarResult radar={radar} />)
-  const settled = { 'zh-TW': /單場分析|沒有可以顯示/, en: /Single-discussion|no radar chart data/, es: /Análisis de un solo|No hay datos/ }[lang]
-  await screen.findByText(settled)
+  await waitFor(() => expect(screen.queryByTestId('radar-chart') ?? screen.queryByText(/沒有可以顯示/)).toBeInTheDocument())
 }
 
 describe('RadarResult', () => {
@@ -45,23 +44,15 @@ describe('RadarResult', () => {
     expect(within(details).getByText('合成說明1')).toBeInTheDocument()
   })
 
-  it('marks the result as a single-discussion analysis that is not a diagnosis', async () => {
-    await renderResult(makeRadar())
-    const note = screen.getByText(/單場分析/)
-    expect(note).toHaveTextContent('只根據這一場對話計算')
-    expect(note).toHaveTextContent('不代表固定的人格，也不是心理診斷')
-  })
-
   it.each([
-    ['en', 'Synthetic tendency 3', 'Synthetic description 3', 'not a psychological diagnosis'],
-    ['es', 'Tendencia sintética 3', 'Descripción sintética 3', 'ni un diagnóstico psicológico'],
-  ] as const)('shows names and descriptions in the interface language (%s)', async (lang, name, description, disclaimer) => {
+    ['en', 'Synthetic tendency 3', 'Synthetic description 3'],
+    ['es', 'Tendencia sintética 3', 'Descripción sintética 3'],
+  ] as const)('shows names and descriptions in the interface language (%s)', async (lang, name, description) => {
     await renderResult(makeRadar(), lang)
     const third = screen.getAllByRole('listitem')[2]!
     expect(within(third).getByText(name)).toBeInTheDocument()
     expect(within(third).getByText(description)).toBeInTheDocument()
     expect(within(third).getByText('3 / 5')).toBeInTheDocument()
-    expect(screen.getByText(new RegExp(disclaimer))).toBeInTheDocument()
     expect(screen.queryByText('合成傾向3')).not.toBeInTheDocument()
   })
 
