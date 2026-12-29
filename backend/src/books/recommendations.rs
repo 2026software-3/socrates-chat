@@ -9,7 +9,7 @@ mod experiments;
 mod knowledge;
 pub use experiments::{LookupMode, ProposalMode};
 mod selection;
-pub(super) use selection::possible_search_title;
+pub(super) use selection::{possible_search_title, title_matches};
 mod store;
 pub(crate) mod trace;
 mod verification;
@@ -37,7 +37,7 @@ use crate::{
 use selection::{Candidate, INVALID_OUTPUT};
 use store::Snapshot;
 
-const RULES_VERSION: &str = "book-recommendations-v32";
+const RULES_VERSION: &str = "book-recommendations-v37";
 const INTERRUPTED: &str = "recommendation_interrupted";
 const BOOKKEEPING_FAILED: &str = "recommendation_unavailable";
 
@@ -149,7 +149,10 @@ impl Edition {
                 source: book.source,
                 source_id: book.source_id,
             }],
-            description: book.description,
+            description: book
+                .description
+                .as_deref()
+                .and_then(super::description::plain),
             teacher_note: None,
         })
     }
@@ -160,10 +163,16 @@ struct Recommendation {
     // Only used while merging the independent selection batches.
     #[serde(skip)]
     score: u8,
-    // Ranking only. The teacher chose a different edition.
+    // A model claim alone cannot transfer a teacher bonus or suppress a work.
     #[serde(skip)]
     #[schema(ignore)]
-    translation_bonus: bool,
+    model_confirmed_translation: bool,
+    #[serde(skip)]
+    #[schema(ignore)]
+    translated_work: Option<Uuid>,
+    #[serde(skip)]
+    #[schema(ignore)]
+    translated_from: Option<selection::Proposal>,
     #[serde(skip)]
     #[schema(ignore)]
     web_content: Vec<crate::books::web_search::WebBookPage>,

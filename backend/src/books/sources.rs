@@ -408,7 +408,7 @@ impl HttpBookSource {
         author: Option<&str>,
         key: &str,
     ) -> Result<Vec<String>, BookSourceError> {
-        let lookup = cache::Lookup::new("search", &format!("v30:{key}"));
+        let lookup = cache::Lookup::new("search", &format!("v36:{key}"));
         if let Some(cache) = &lookup
             && let Some(ids) = cache.read::<Vec<String>>().await
             && ids.len() <= 5
@@ -419,7 +419,7 @@ impl HttpBookSource {
         let items = self.google_search(query).await?;
         // Only recommendation queries use the quoted title format. ISBN
         // evidence, missing search titles and teacher lookups always get details.
-        let title = if lookup.is_some() && isbn.is_none() {
+        let title = if (author.is_some() || lookup.is_some()) && isbn.is_none() {
             query
                 .strip_prefix('"')
                 .and_then(|q| q.split_once('"'))
@@ -429,6 +429,7 @@ impl HttpBookSource {
         };
         let mut seen = std::collections::HashSet::new();
         let mut ids = Vec::new();
+        let mut exact = Vec::new();
         let mut uncertain = Vec::new();
         let mut valid = true;
         for item in items {
@@ -439,6 +440,7 @@ impl HttpBookSource {
             if isbn.is_some_and(|expected| !google_isbns(&item).any(|n| &n == expected)) {
                 continue;
             }
+            let mut exact_title = false;
             if let Some(title) = title
                 && let Some(info) = item.get("volumeInfo")
                 && let Some(mut actual) = text(info, "title")
@@ -447,6 +449,7 @@ impl HttpBookSource {
                     actual.push_str(": ");
                     actual.push_str(&subtitle);
                 }
+                exact_title = super::recommendations::title_matches(title, &actual);
                 if !super::recommendations::possible_search_title(title, &actual) {
                     crate::books::recommendations::trace::record(
                         "google_title_skipped",
@@ -466,14 +469,18 @@ impl HttpBookSource {
                     );
                     continue;
                 }
+                Some(true) if exact_title => exact.push(id),
                 Some(true) => ids.push(id),
                 None => uncertain.push(id),
             }
-            if ids.len() + uncertain.len() == 5 {
+            if author.is_none() && ids.len() + uncertain.len() == 5 {
                 break;
             }
         }
-        ids.extend(uncertain);
+        exact.extend(ids);
+        exact.extend(uncertain);
+        exact.truncate(5);
+        let ids = exact;
         // An empty list is a normal short-lived miss. Do not remember errors.
         if valid && let Some(cache) = lookup {
             cache.save(&ids).await;
@@ -992,11 +999,10 @@ fn year(s: &str) -> Option<String> {
         .map(str::to_owned)
 }
 fn description(v: &Value) -> Option<String> {
-    text(v, "description").or_else(|| {
-        v.pointer("/description/value")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    })
+    v.get("description")?
+        .as_str()
+        .or_else(|| v.pointer("/description/value")?.as_str())
+        .and_then(super::description::plain)
 }
 fn google_id(item: &Value) -> Option<String> {
     let id = text(item, "id")?;
@@ -1340,6 +1346,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn google_prioritizes_exact_title_and_author_without_dropping_uncertain_authors() {
+        let body = json!({"items":[
+            {"id":"partial","volumeInfo":{"title":"Justice and Society","authors":["Test Author"]}},
+            {"id":"uncredited","volumeInfo":{"title":"Justice"}},
+            {"id":"other","volumeInfo":{"title":"Justice","authors":["Different Writer"]}},
+            {"id":"exact","volumeInfo":{"title":"Justice","authors":["Test Author"],"language":"fr"}}
+        ]});
+        let (url, server) = mock_server(
+            StatusCode::OK,
+            body.to_string(),
+            StatusCode::OK,
+            String::new(),
+            false,
+        )
+        .await;
+        let source = HttpBookSource::with_urls(
+            Some("synthetic".into()),
+            format!("{url}/volumes"),
+            format!("{url}/search.json"),
+        );
+        let ids = source
+            .google_ids(
+                r#""Justice" "Test Author""#,
+                None,
+                Some("Test Author"),
+                "test",
+            )
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(ids, ["exact", "partial", "uncredited"]);
+    }
+
+    #[tokio::test]
     async fn classifies_google_books_and_open_library_failures() {
         let cases = [
             (
@@ -1533,5 +1573,38 @@ mod volume_tests {
             assert!(!Arc::ptr_eq(&first, &volume_cell("a")));
         })
         .await;
+    }
+}
+
+#[cfg(test)]
+mod description_tests {
+    use super::*;
+    #[test]
+    fn descriptions_are_plain_text_for_search_and_teacher_input() {
+        let html = r#"<p class="lead">甲<b>乙</b>&nbsp;&amp; 丙</p><p>2 &lt; 3<br/>下一行</p><script>ignored()</script>"#;
+        let expected = Some("甲乙 & 丙\n2 < 3\n下一行");
+        assert_eq!(
+            description(&serde_json::json!({"description":html})).as_deref(),
+            expected
+        );
+        assert_eq!(
+            description(&serde_json::json!({"description":{"value":html}})).as_deref(),
+            expected
+        );
+        let book = crate::books::normalize_book(crate::books::store::BookData {
+            title: "甲".into(),
+            description: Some(html.into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(book.description.as_deref(), expected);
+        assert_eq!(
+            description(&serde_json::json!({"description":"<p>  <br></p>"})),
+            None
+        );
+        assert_eq!(
+            description(&serde_json::json!({"description":"x < y && y > z"})).as_deref(),
+            Some("x < y && y > z")
+        );
     }
 }

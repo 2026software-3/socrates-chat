@@ -1,6 +1,10 @@
 use crate::books::sources::search_key;
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -110,6 +114,8 @@ pub(super) struct Candidate {
     proposal: Option<Proposal>,
     verification: Option<Value>,
     source_editions: Vec<RecommendationEdition>,
+    // Catalog-linked alternatives are local lookup keys only, never prompt input.
+    alternate_names: Vec<(String, String)>,
     pub(super) web_content: Vec<crate::books::web_search::WebBookPage>,
 }
 
@@ -132,6 +138,7 @@ impl Candidate {
             proposal: None,
             verification: None,
             source_editions: Vec::new(),
+            alternate_names: Vec::new(),
             work_id: Some(work.id),
             category: RecommendationCategory::TeacherList,
             teacher_recommended,
@@ -139,7 +146,13 @@ impl Candidate {
                 work.editions
                     .into_iter()
                     .filter(|edition| edition.is_active)
-                    .map(Edition::from)
+                    .map(|mut book| {
+                        book.description = book
+                            .description
+                            .as_deref()
+                            .and_then(crate::books::description::plain);
+                        Edition::from(book)
+                    })
                     .collect()
             } else {
                 Vec::new()
@@ -148,6 +161,14 @@ impl Candidate {
         candidate
             .editions
             .retain(|edition| edition.matches(language));
+        if has_native_edition(&candidate.editions, language) {
+            candidate.alternate_names = candidate
+                .editions
+                .iter()
+                .filter(|e| !e.is_native(language))
+                .filter_map(|e| Some((book_key(&e.title), e.authors.clone()?)))
+                .collect();
+        }
         prefer_native_editions(&mut candidate.editions, language);
         (!candidate.editions.is_empty()).then_some(candidate)
     }
@@ -164,27 +185,49 @@ fn prefer_native_editions(editions: &mut Vec<Edition>, language: &str) {
 }
 
 fn finalize(mut books: Vec<Recommendation>, language: &str) -> Vec<Recommendation> {
-    // Apply language preference to the complete relevant selection, before the five-work
-    // limit: neither teacher priority nor English external books may displace native books.
-    if books
-        .iter()
-        .any(|book| has_native_edition(&book.editions, language))
-    {
-        books.retain(|book| has_native_edition(&book.editions, language));
-        for book in &mut books {
-            prefer_native_editions(&mut book.editions, language);
-        }
+    // One point more than the largest source bonus, so equal relevance
+    // favors the discussion language even against a teacher pick.
+    const LANGUAGE_BONUS: u8 = 6;
+    for book in &mut books {
+        prefer_native_editions(&mut book.editions, language);
     }
+    // Keep the best verified translation in place of its English original.
     // Stable sort preserves the model order when both scores tie.
     books.sort_by_key(|book| {
-        let bonus = if book.teacher_recommended || book.translation_bonus {
+        let source_bonus = if book.teacher_recommended || book.translated_work.is_some() {
             5
         } else if matches!(book.source, RecommendationCategory::TeacherList) {
             2
         } else {
             0
         };
-        std::cmp::Reverse((book.score + bonus, book.score))
+        let language_bonus = if has_native_edition(&book.editions, language) {
+            LANGUAGE_BONUS
+        } else {
+            0
+        };
+        std::cmp::Reverse((book.score + source_bonus + language_bonus, book.score))
+    });
+    // Original keys come only from a translation attested by a published edition.
+    let mut originals = Vec::new();
+    books.retain(|book| {
+        let Some(original) = &book.translated_from else {
+            return true;
+        };
+        if originals.iter().any(|p: &Proposal| {
+            book_key(&p.title) == book_key(&original.title)
+                && authors(&p.author) == authors(&original.author)
+        }) {
+            return false;
+        }
+        originals.push(original.clone());
+        true
+    });
+    books.retain(|book| {
+        has_native_edition(&book.editions, language)
+            || !originals
+                .iter()
+                .any(|p| book.editions.iter().any(|e| matches_published_name(e, p)))
     });
     books.truncate(MAX_RECOMMENDATIONS);
     if trace::enabled() {
@@ -256,6 +299,7 @@ pub(super) fn external_candidates(
                     teacher_recommended: false,
                     editions: vec![edition],
                     source_editions: vec![source_edition],
+                    alternate_names: Vec::new(),
                 },
             ));
         }
@@ -454,6 +498,28 @@ pub(in crate::books) fn possible_search_title(proposed: &str, actual: &str) -> b
     if a.contains(&b) || b.contains(&a) {
         return true;
     }
+    // Long Latin titles can share most letters without sharing any words.
+    // Require a common stem only when both have several substantial words.
+    let stems = |title: &str| {
+        title
+            .split([':', '：'])
+            .next()
+            .unwrap_or_default()
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|word| {
+                word.chars().count() >= 4
+                    && word
+                        .chars()
+                        .all(|c| c.is_ascii_alphabetic() || matches!(c, 'À'..='ÿ'))
+            })
+            .map(|word| word.chars().take(3).collect::<String>().to_lowercase())
+            .collect::<HashSet<_>>()
+    };
+    let left = stems(proposed);
+    let right = stems(actual);
+    if left.len() >= 2 && right.len() >= 2 && left.is_disjoint(&right) {
+        return false;
+    }
     let (short, long) = if a.chars().count() <= b.chars().count() {
         (a, b)
     } else {
@@ -462,7 +528,7 @@ pub(in crate::books) fn possible_search_title(proposed: &str, actual: &str) -> b
     short.chars().filter(|&c| long.contains(c)).count() * 4 >= short.chars().count() * 3
 }
 
-pub(super) fn title_matches(proposed: &str, actual: &str) -> bool {
+pub(in crate::books) fn title_matches(proposed: &str, actual: &str) -> bool {
     fn parts(value: &str, from_api: bool) -> (String, Option<String>) {
         let title = edition_title(value, from_api);
         title.split_once([':', '：']).map_or_else(
@@ -665,6 +731,14 @@ pub(super) fn translated_candidate(
 
 // Only send checked public metadata. Keep the original order and deduplicate
 // identical strings (e.g. a title with the same spelling in both scripts).
+// Preserve quoted field boundaries and the exact outbound string. Only
+// compare equivalent subtitle separators, never collapse title and author.
+fn google_query_key(query: &str) -> String {
+    hanconv::t2s(search_key(
+        &query.replace([':', '：', '—', '–'], " ").replace(". ", " "),
+    ))
+}
+
 fn lookup_queries(
     resolution: &super::verification::Resolution,
     original: &Proposal,
@@ -672,7 +746,7 @@ fn lookup_queries(
 ) -> Result<Vec<String>, &'static str> {
     let key = |q: &str| {
         if google {
-            hanconv::t2s(search_key(q))
+            google_query_key(q)
         } else {
             search_key(q)
         }
@@ -690,11 +764,17 @@ fn lookup_queries(
         .next()
         .unwrap_or_default()
         .trim();
-    let corrected = edition_title(&resolution.proposal.title, false)
-        .split([':', '：'])
-        .next()
-        .unwrap_or_default()
-        .trim();
+    let corrected = if google
+        && google_query_key(&original.title) == google_query_key(&resolution.proposal.title)
+    {
+        title
+    } else {
+        edition_title(&resolution.proposal.title, false)
+            .split([':', '：'])
+            .next()
+            .unwrap_or_default()
+            .trim()
+    };
     for value in [
         title.to_owned(),
         corrected.to_owned(),
@@ -1042,7 +1122,9 @@ fn materialize(
         let candidate = &candidates[index];
         results.push(Recommendation {
             score: pick.score,
-            translation_bonus: candidate.proposal.is_some()
+            translated_work: None,
+            translated_from: None,
+            model_confirmed_translation: candidate.proposal.is_some()
                 && choices.translation_ids.contains(&pick.id),
             work_id: candidate.work_id,
             source: candidate.category,
@@ -1315,6 +1397,7 @@ fn writing_candidates(books: &[Recommendation]) -> Vec<Candidate> {
             identity_review: false,
             verification: None,
             source_editions: Vec::new(),
+            alternate_names: Vec::new(),
         })
         .collect()
 }
@@ -1359,6 +1442,23 @@ fn writing_request(
     Err(INVALID_OUTPUT)
 }
 
+// Only the backend interpolates book names. Also correct legacy Chinese title
+// brackets if a provider copied or translated the title instead of using the marker.
+fn render_book_title(text: &str, title: &str) -> String {
+    static TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"《[^《》]*》|\[\[TITLE\]\]").expect("fixed book title marker")
+    });
+    TITLE
+        .replace_all(text, |m: &regex::Captures<'_>| {
+            if m[0].starts_with('《') {
+                format!("《{title}》")
+            } else {
+                title.to_owned()
+            }
+        })
+        .into_owned()
+}
+
 fn apply_writing(books: &mut [Recommendation], written: Written) -> Result<(), &'static str> {
     if written.items.len() != books.len() {
         return Err(INVALID_OUTPUT);
@@ -1367,8 +1467,9 @@ fn apply_writing(books: &mut [Recommendation], written: Written) -> Result<(), &
     for item in written.items {
         let id = item.id.parse::<usize>().map_err(|_| INVALID_OUTPUT)?;
         let book = books.get_mut(id).ok_or(INVALID_OUTPUT)?;
-        let reason = item.reason.trim();
-        let question = item.question.trim();
+        let title = &book.editions.first().ok_or(INVALID_OUTPUT)?.title;
+        let reason = render_book_title(item.reason.trim(), title);
+        let question = render_book_title(item.question.trim(), title);
         if id.to_string() != item.id
             || !seen.insert(id)
             || reason.is_empty()
@@ -1378,8 +1479,8 @@ fn apply_writing(books: &mut [Recommendation], written: Written) -> Result<(), &
         {
             return Err(INVALID_OUTPUT);
         }
-        book.reason = reason.to_owned();
-        book.question = question.to_owned();
+        book.reason = reason;
+        book.question = question;
     }
     Ok(())
 }
@@ -1500,44 +1601,66 @@ async fn choose(
 }
 
 // The original metadata remains available even after the synopsis is condensed.
-fn displayed_source(candidate: &Candidate) -> Option<&crate::books::sources::BookCandidate> {
+fn displayed_edition(candidate: &Candidate) -> Option<&RecommendationEdition> {
     let reference = candidate.editions.first()?.external_sources.first()?;
     candidate
         .source_editions
         .iter()
-        .map(|e| &e.book)
-        .find(|b| b.source == reference.source && b.source_id == reference.source_id)
+        .find(|e| e.book.source == reference.source && e.book.source_id == reference.source_id)
 }
 
 fn source_mentions_title(candidate: &Candidate, title: &str) -> bool {
     title.chars().count() >= 4
-        && displayed_source(candidate)
-            .and_then(|e| e.description.as_deref())
+        && displayed_edition(candidate)
+            .and_then(|e| e.book.description.as_deref())
             .is_some_and(|d| book_key(d).contains(title))
 }
 
-// Translation priority is local to this run. Never relabel an external
-// edition as teacher-assigned or write a classroom association to shared data.
-fn teacher_translation(proposal: &Proposal, candidate: &Candidate, local: &[Candidate]) -> bool {
+fn matches_published_name(edition: &Edition, name: &Proposal) -> bool {
+    book_key(&edition.title) == book_key(&name.title)
+        && !derivative(&name.title, &edition.title)
+        && edition
+            .authors
+            .as_deref()
+            .is_some_and(|credits| super::knowledge::matches_credit(credits, &name.author))
+}
+
+// An exact catalog match saves a lookup, but never establishes a permanent alias.
+fn catalog_has_translation(local: &[Candidate], language: &str, proposal: &Proposal) -> bool {
+    let title = book_key(&proposal.title);
+    if local
+        .iter()
+        .flat_map(|c| &c.alternate_names)
+        .any(|(t, credit)| {
+            *t == title && super::knowledge::matches_credit(credit, &proposal.author)
+        })
+    {
+        return true;
+    }
     let Some(original) = proposal.original_work() else {
         return false;
     };
-    let Some(edition) = candidate.editions.first() else {
+    if !matches!(language, "zh-TW" | "es") || book_key(&original.title) == title {
         return false;
-    };
-    let Some(lang) = edition.language.as_deref() else {
-        return false;
-    };
+    }
+    local.iter().any(|work| {
+        work.editions
+            .iter()
+            .any(|edition| edition.is_native(language) && matches_published_name(edition, proposal))
+    })
+}
+
+fn attested_original(proposal: &Proposal, candidate: &Candidate) -> Option<Proposal> {
+    let original = proposal.original_work()?;
+    let edition = candidate.editions.first()?;
     let title = book_key(&original.title);
     let author = &original.author;
-    let Some(raw) = displayed_source(candidate) else {
-        return false;
-    };
+    let raw = &displayed_edition(candidate)?.book;
     if !source_mentions_title(candidate, &title)
         || (author.split_whitespace().count() < 2 && author.is_ascii())
         || book_key(author).chars().count() < 3
     {
-        return false;
+        return None;
     }
     let supported = raw.authors.as_deref().is_some_and(|credit| {
         author_matches(author, credit) || super::knowledge::attested_latin_author(credit, author)
@@ -1546,16 +1669,24 @@ fn teacher_translation(proposal: &Proposal, candidate: &Candidate, local: &[Cand
         || title == book_key(&edition.title)
         || derivative(&original.title, &edition.title)
     {
-        return false;
+        return None;
     }
+    Some(original)
+}
+
+// Translation priority is local to this run. Never relabel an external
+// edition as teacher-assigned or write a classroom association to shared data.
+fn teacher_translation(
+    proposal: &Proposal,
+    candidate: &Candidate,
+    local: &[Candidate],
+) -> Option<Uuid> {
+    let original = attested_original(proposal, candidate)?;
+    let lang = candidate.editions.first()?.language.as_deref()?;
     let mut works = local.iter().filter(|work| {
         work.teacher_recommended
             && work.editions.iter().any(|e| {
-                book_key(&e.title) == title
-                    && e.authors.as_deref().is_some_and(|credit| {
-                        author_matches(author, credit)
-                            || super::knowledge::attested_latin_author(credit, author)
-                    })
+                matches_published_name(e, &original)
                     && e.language.as_deref().is_some_and(|other| {
                         ["zh-TW", "es", "en"].iter().any(|l| {
                             native_language_matches(other, l) && !native_language_matches(lang, l)
@@ -1563,7 +1694,8 @@ fn teacher_translation(proposal: &Proposal, candidate: &Candidate, local: &[Cand
                     })
             })
     });
-    works.next().is_some() && works.next().is_none()
+    let id = works.next()?.work_id?;
+    works.next().is_none().then_some(id)
 }
 
 fn has_native_match(
@@ -1693,12 +1825,57 @@ async fn independent_proposals(
     nominations
 }
 
+const GOOGLE_NATIVE_TARGET: usize = 2;
+
+fn enough_google_books(results: &[(usize, Recommendation)], language: &str) -> bool {
+    let mut seen = HashSet::new();
+    for (_, book) in results {
+        if !has_native_edition(&book.editions, language) {
+            continue;
+        }
+        let key = book
+            .translated_from
+            .as_ref()
+            .map(|p| (book_key(&p.title), authors(&p.author)))
+            .unwrap_or_else(|| {
+                let e = &book.editions[0];
+                (
+                    book_key(&e.title),
+                    authors(e.authors.as_deref().unwrap_or_default()),
+                )
+            });
+        seen.insert(key);
+        if seen.len() >= GOOGLE_NATIVE_TARGET {
+            return true;
+        }
+    }
+    false
+}
+
+struct GoogleSearch {
+    prefetched: Option<GoogleBatch>,
+    deferred: Vec<String>,
+    budget: std::time::Duration,
+}
+
+// Give supplementary OL lookups a single shared deadline, including queue time.
+// A first recommendation or a full Google outage retains the normal fallback.
+fn supplemental_deadline(
+    provider: RecommendationSource,
+    has_pick: bool,
+    google_available: bool,
+) -> Option<tokio::time::Instant> {
+    (provider == RecommendationSource::OpenLibrary && has_pick && google_available)
+        .then(|| tokio::time::Instant::now() + Duration::from_secs(3))
+}
+
 async fn external_books(
     state: &AppState,
     source: &Source,
     turns: &[ChatTurn],
     local: &[Candidate],
     nominations: Nominations,
+    catalog_picked: &AtomicBool,
 ) -> Result<(Vec<Recommendation>, Option<&'static str>), &'static str> {
     let lookup = state.config.book_lookup_mode;
     let external_lookup = trace::stage("external_lookup");
@@ -1707,11 +1884,12 @@ async fn external_books(
         .proposals
         .into_iter()
         .filter(|proposal| {
-            searched.insert(hanconv::t2s(search_key(
+            searched.insert(google_query_key(
                 &proposal.query().expect("validated proposal"),
-            )))
+            ))
         })
         .collect();
+    proposals.retain(|proposal| !catalog_has_translation(local, &source.language, proposal));
     add_translation_lookup(local, &source.language, &mut proposals);
     let cache = trace::stage("external_cache");
     let mut cached = Vec::new();
@@ -1844,6 +2022,11 @@ async fn external_books(
                 }
                 Some(super::verification::Resolution::from_shared(&identity.name))
             }
+            // A failed Google-first probe has no web result to consume. Let
+            // Open Library check the original safe proposal, not a guessed alias.
+            None if failed_sources.contains(&index) && lookup == LookupMode::GoogleFirst => Some(
+                super::verification::Resolution::original(proposals[index].clone()),
+            ),
             None if failed_sources.contains(&index) => None,
             None if sufficient[index] => Some(super::verification::Resolution::original(
                 proposals[index].clone(),
@@ -1920,6 +2103,19 @@ async fn external_books(
     // Keep Google continuation independent of the cross-provider fallback.
     let mut confirmed_google = HashSet::new();
     let mut pending = vec![None; proposals.len()];
+    // Reuse the existing second Google selection batch for title variants.
+    // When the other proposals alone cannot reach the target, there is
+    // no benefit to splitting off another model round for a miss.
+    let stage_variants = proposals.len() > GOOGLE_NATIVE_TARGET;
+    let mut searches: Vec<_> = google
+        .into_iter()
+        .map(|batch| GoogleSearch {
+            prefetched: batch,
+            deferred: Vec::new(),
+            budget: std::time::Duration::from_secs(10),
+        })
+        .collect();
+    let mut carried = Vec::new();
     for (provider, category, provider_name, resume) in [
         (
             RecommendationSource::GoogleBooks,
@@ -1941,13 +2137,35 @@ async fn external_books(
         ),
     ] {
         let mut jobs = Vec::new();
-        let mut owners = Vec::new();
-        let mut candidates = Vec::new();
-        for (index, proposal) in proposals.iter().enumerate() {
-            if accepted.contains(&index) || failed_sources.contains(&index) {
+        let mut review = std::mem::take(&mut carried);
+        let ol_deadline = supplemental_deadline(
+            provider,
+            !external_results.is_empty() || catalog_picked.load(Ordering::Relaxed),
+            state.book_source.google_available() && failed_sources.len() < proposals.len(),
+        );
+        // Never count raw hits, duplicate editions, low relevance or English
+        // alternatives for a Spanish/Chinese discussion toward this threshold.
+        let skip_fallback = (resume || provider == RecommendationSource::OpenLibrary)
+            && enough_google_books(&external_results, &source.language);
+        for (index, (proposal, search)) in proposals.iter().zip(&mut searches).enumerate() {
+            let GoogleSearch {
+                prefetched,
+                deferred,
+                budget,
+            } = search;
+            if accepted.contains(&index)
+                || (provider == RecommendationSource::GoogleBooks
+                    && failed_sources.contains(&index))
+            {
                 continue;
             }
-            if resume && confirmed_google.contains(&index) {
+            if resume && skip_fallback && (!deferred.is_empty() || pending[index].is_some()) {
+                trace::record(
+                    "google_continuation_skipped",
+                    json!({"proposal_index":index, "reason":"enough_google_books"}),
+                );
+            }
+            if resume && (skip_fallback || confirmed_google.contains(&index)) {
                 continue;
             }
             if provider == RecommendationSource::OpenLibrary && confirmed_google.contains(&index) {
@@ -1957,14 +2175,20 @@ async fn external_books(
                 );
                 continue;
             }
+            if skip_fallback && cached[index].is_none() {
+                trace::record(
+                    "open_library_skipped",
+                    json!({"proposal_index":index,"reason":"enough_google_books"}),
+                );
+                continue;
+            }
             let Some(resolution) = &resolved[index] else {
                 continue;
             };
             let mut remaining = pending[index].take();
-            if resume && remaining.is_none() {
+            if resume && remaining.is_none() && deferred.is_empty() {
                 continue;
             }
-            let mut prefetched = google[index].take();
             let cached_entry = cached[index].as_ref();
             jobs.push(trace::PROPOSAL_INDEX.scope(index,async move {
                 let started = std::time::Instant::now();
@@ -1990,7 +2214,13 @@ async fn external_books(
                         lookup == LookupMode::CrossCheck || (!resolution.has_isbn()
                             && has_native_match(probe, &resolution.proposal, &source.language, local,false))
                     });
-                    let queries = if resume || probe_only {
+                    let mut queries = if resume {
+                        let mut rest = std::mem::take(deferred);
+                        if remaining.is_some() {
+                            rest.insert(0, proposal.query()?);
+                        }
+                        rest
+                    } else if probe_only {
                         vec![proposal.query()?]
                     } else if is_google || !google_enabled {
                         let target=if proposal.translation_lookup {&resolution.proposal}else{proposal};
@@ -1998,9 +2228,17 @@ async fn external_books(
                     } else {
                         vec![resolution.query()?]
                     };
-                    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+                    if is_google && !resume && stage_variants && queries.len() > 1 {
+                        *deferred = queries.split_off(1);
+                    }
+                    let deadline = ol_deadline.unwrap_or_else(|| tokio::time::Instant::now() +
+                        if is_google { *budget } else { Duration::from_secs(10) });
+                    if ol_deadline.is_some() && tokio::time::Instant::now() >= deadline {
+                        trace::record("open_library_skipped", json!({"proposal_index":index,"reason":"supplemental_budget"}));
+                        return Ok(None);
+                    }
                     for (variant, query) in queries.into_iter().enumerate() {
-                        if is_google && prefetched.is_some() && hanconv::t2s(search_key(&query)) == hanconv::t2s(search_key(&proposal.query()?)) {
+                        if is_google && remaining.is_none() && prefetched.is_some() && google_query_key(&query) == google_query_key(&proposal.query()?) {
                             batch = prefetched.take().expect("prefetched Google candidates");
                         } else {
                             trace::record(
@@ -2022,6 +2260,10 @@ async fn external_books(
                             .await
                             {
                                 Ok(Ok(books)) => books,
+                                Err(_) if ol_deadline.is_some() => {
+                                    trace::record("open_library_skipped", json!({"proposal_index":index,"reason":"supplemental_budget"}));
+                                    return Ok(None);
+                                }
                                 failed => {
                                     let class = if failed.is_err() {
                                         "timeout"
@@ -2054,9 +2296,11 @@ async fn external_books(
                                     .as_deref()
                                     .is_some_and(|l| language_matches(l, &source.language))
                         }) {
+                            deferred.clear();
                             break;
                         }
                     }
+                    *budget = deadline.saturating_duration_since(tokio::time::Instant::now());
                     batch
                 };
                 Ok::<_, &'static str>(Some((index, started.elapsed(), Some(batch))))
@@ -2099,7 +2343,7 @@ async fn external_books(
                     .any(|e| !resolution.matches(&e.book));
                 if proposal.translation_lookup
                     && (!candidate.editions[0].is_native(&source.language)
-                        || !teacher_translation(proposal, &candidate, local))
+                        || teacher_translation(proposal, &candidate, local).is_none())
                 {
                     continue;
                 }
@@ -2118,13 +2362,30 @@ async fn external_books(
                         }
                     }
                 }
-                owners.push(index);
-                candidates.push(candidate);
+                review.push((index, candidate));
             }
         }
-        if candidates.is_empty() {
+        if review.is_empty() {
             continue;
         }
+        // One possible native pick cannot stop the next search. Review it
+        // alongside those hits, unless its own remaining IDs need a verdict.
+        if provider == RecommendationSource::GoogleBooks
+            && !resume
+            && searches.iter().any(|search| !search.deferred.is_empty())
+            && review.iter().all(|(index, _)| pending[*index].is_none())
+            && review
+                .iter()
+                .filter(|(_, c)| has_native_edition(&c.editions, &source.language))
+                .count()
+                < GOOGLE_NATIVE_TARGET
+        {
+            trace::record("google_review_deferred", json!({"candidates":review.len()}));
+            carried = review;
+            continue;
+        }
+        review.sort_by_key(|(index, _)| *index);
+        let (owners, candidates): (Vec<_>, Vec<_>) = review.into_iter().unzip();
         let evaluation = trace::stage("external_selection");
         let (additional, unexpected, verified) =
             choose(state, source, turns, &candidates, true).await?;
@@ -2174,9 +2435,34 @@ async fn external_books(
                 .position(|candidate| shares_edition(&candidate.editions, &book.editions))
                 .ok_or(INVALID_OUTPUT)?;
             let owner = owners[selected];
-            book.translation_bonus = book.translation_bonus
-                && teacher_translation(&proposals[owner], &candidates[selected], local);
-            if book.translation_bonus {
+            if book.model_confirmed_translation
+                && has_native_edition(&book.editions, &source.language)
+            {
+                let candidate = &candidates[selected];
+                book.translated_from = attested_original(&proposals[owner], candidate);
+                if let Some(original) = &book.translated_from
+                    && !proposals[owner].translation_lookup
+                    && let Some(resolution) = resolved[owner].as_ref()
+                    && !(lookup == LookupMode::BraveFirst
+                        && state.book_web_search.is_some()
+                        && resolution.evidence.is_none())
+                    && let Some(edition) = displayed_edition(candidate)
+                    && resolution.matches(&edition.book)
+                    && let Err(error) = super::knowledge::remember_translation(
+                        &state.pool,
+                        &source.language,
+                        original,
+                        resolution,
+                        edition,
+                    )
+                    .await
+                {
+                    tracing::warn!(class=%crate::error::db_error_class(&error),"translation knowledge write failed");
+                }
+                book.translated_work =
+                    teacher_translation(&proposals[owner], &candidates[selected], local);
+            }
+            if book.translated_work.is_some() {
                 trace::record(
                     "teacher_translation",
                     json!({"proposal_index":owner,"bonus":5}),
@@ -2221,10 +2507,13 @@ pub(super) async fn generate(
         &*candidates
     }
     .shared();
+    let catalog_picked = AtomicBool::new(false);
     let catalog = async {
         let local = shortlist.clone().await;
         let _catalog = trace::stage("catalog_selection");
-        choose(state, source, turns, local, false).await
+        let result = choose(state, source, turns, local, false).await?;
+        catalog_picked.store(!result.0.is_empty(), Ordering::Relaxed);
+        Ok::<_, &'static str>(result)
     };
     // A failed nomination or lookup only matters when no book was selected at all.
     // Keep both futures in this task so cancellation, usage tracking and
@@ -2232,7 +2521,15 @@ pub(super) async fn generate(
     let (mut results, (external, failure)) = if mode == ProposalMode::Parallel {
         let lookup = async {
             let nominations = independent_proposals(state, source, turns).await;
-            external_books(state, source, turns, shortlist.clone().await, nominations).await
+            external_books(
+                state,
+                source,
+                turns,
+                shortlist.clone().await,
+                nominations,
+                &catalog_picked,
+            )
+            .await
         };
         let ((books, _, _), external) = tokio::try_join!(catalog, lookup)?;
         (books, external)
@@ -2243,7 +2540,15 @@ pub(super) async fn generate(
         }
         (
             books,
-            external_books(state, source, turns, shortlist.await, nominations).await?,
+            external_books(
+                state,
+                source,
+                turns,
+                shortlist.await,
+                nominations,
+                &catalog_picked,
+            )
+            .await?,
         )
     };
     if results.is_empty()
