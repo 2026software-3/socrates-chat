@@ -296,6 +296,8 @@ mod tests {
             assert!(note.contains("Asking for a summary is not a wish to end"));
             assert!(note.contains("after a blank line ask one short question"));
             assert!(note.contains("must follow from what you just summed up"));
+            // 需求方 2026-12-29：還沒回答的那題不能因為摘要就不見
+            assert!(note.contains("ask that same question again about the same person"));
             assert!(note.contains("leave the repeated issue"));
         }
     }

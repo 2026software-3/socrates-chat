@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.9.3";
+const DIALOGUE_VERSION: &str = "G6.10.0";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -176,7 +176,7 @@ pub(crate) fn last_check<'a>(
     let repeated = repeated_questions(turns.iter().map(|(reply, _)| *reply));
     if !repeated.is_empty() {
         notes.push(format!(
-            "USED UP QUESTIONS (data): {}\nYou asked each of these three times or more, with at most the name or a few words changed. This reply must not ask them, nor anything whose answer would come to the same, whatever the story is and even if the topic is about exactly that: the student's answer to them is known. A new story that ends in the same question is the same question. Ask what follows from their answer, or about another part of what they said.",
+            "USED UP QUESTIONS (data): {}\nYou asked each of these three times or more, with at most the name or a few words changed. This reply must not ask them, nor anything whose answer would come to the same, whatever the story is and even if the topic is about exactly that: the student's answer to them is known. A new story that ends in the same question is the same question. The one exception is your last question when the student asks for a summary without answering it. Ask what follows from their answer, or about another part of what they said.",
             serde_json::json!(repeated)
         ));
     }
@@ -189,7 +189,7 @@ pub(crate) fn last_check<'a>(
     }
     if let Some((point, times)) = said_again(&answers, latest) {
         notes.push(format!(
-            "SAID AGAIN (data): {}\nThe student has now said this {times} times. It is their main point, and you have been passing over it. Take it as said: do not ask for its reason again and do not lead back to the question they have left behind. Stay with this point: show one person in a small scene where it makes a difference, and ask about that.",
+            "SAID AGAIN (data): {}\nThe student has now said this {times} times. It is their main point, and you have been passing over it. Take it as said: do not ask for its reason again and do not lead back to the question they have left behind. Stay with this point: show one person in a small scene where living by it costs something else that matters, and ask which of the two should give way.",
             serde_json::json!(one_line(point, ANSWER_CHARS))
         ));
     }
@@ -472,6 +472,16 @@ mod tests {
     #[test]
     fn the_same_way_of_asking_may_come_back() {
         assert_rules(&["The same way of putting the question is fine while one fact changes"]);
+    }
+
+    /// 組員 2026-12-29：「感覺現在有點像在做邊界條件測試」，希望談到價值衝突與權衡；需求方同意。
+    #[test]
+    fn a_clear_view_is_followed_by_what_lies_behind_it() {
+        assert_rules(&[
+            "While their answers are short, unsure or without a reason, go on with such changes",
+            "Once they have a clear view and a reason",
+            "neither side is the right one",
+        ]);
     }
 
     /// 組員 2026-12-29：「它一直關心是什麼經驗讓我有這種想法」；需求方：「有點像在挖隱私」。
