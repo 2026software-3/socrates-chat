@@ -16,7 +16,7 @@ use crate::{
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.23";
+pub(crate) const LEDGER_VERSION: &str = "R3.24";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
 const NEGATIONS: &str = "不沒没別别未無无非";
@@ -819,7 +819,7 @@ const UNKNOWN: [&str; 10] = [
     "no lo sé",
 ];
 
-/// Returns whether an event was removed.
+/// Returns whether events were removed.
 fn message_without_a_view(out: &mut Normalized, student: &str, ledger: &Registry) -> bool {
     if !ledger.parameters.guidance {
         return false;
@@ -835,26 +835,18 @@ fn message_without_a_view(out: &mut Normalized, student: &str, ledger: &Registry
     if !UNKNOWN.contains(&said.as_str()) {
         return false;
     }
-    let mut removed = false;
-    for i in (0..list(&out.value, "events").len()).rev() {
-        let reference = json!(format!("event:{i}"));
-        let used = list(&out.value, "debt_operations")
-            .iter()
-            .any(|op| op["source_event"] == reference);
-        if used {
-            continue;
-        }
-        if let Some(events) = out.value["events"].as_array_mut() {
-            events.remove(i);
-        }
-        shift_references(&mut out.value, "event:", i);
-        out.note("unknown_is_no_answer", format!("/events/{i}"));
-        removed = true;
+    // A line opened with these words has no claim to stand on; that is left to validation.
+    if list(&out.value, "events").is_empty() || !list(&out.value, "branch_operations").is_empty() {
+        return false;
     }
-    if removed {
-        out.value["student_added"] = json!("nothing_new");
+    // A debt opened or closed this turn has only these words to rest on.
+    for i in (0..list(&out.value, "debt_operations").len()).rev() {
+        remove_debt(&mut out.value, i);
     }
-    removed
+    out.value["events"] = json!([]);
+    out.value["student_added"] = json!("nothing_new");
+    out.note("unknown_is_no_answer", "/events".into());
+    true
 }
 
 /// With no pending question there is nothing to answer. If the ledger already holds the same
@@ -1505,12 +1497,22 @@ mod tests {
         let mut b = reason("我不知道");
         b["events"][0]["kind"] = json!("COUNTEREXAMPLE_ANSWERED");
         b["student_added"] = json!("nothing_new");
+        // 模型順手結清這一題、又為下一題開一筆，都只靠「我不知道」（2026-12-29 試 G6.10.0）
+        let mut next = open("event:0");
+        next["branch"] = json!("B1");
+        next["evidence"] = json!("我不知道");
+        b["debt_operations"] = json!([{"op":"RESOLVE","debt":"D1","evidence":"我不知道"}, next]);
+        b["next_question"] = json!({"text":"換個角度？","branch":"B1","debt":"debt:1",
+            "opens_topic":false,"pending_label":null});
         let n = normalize(&b, &c);
         assert_eq!(n.value["events"], json!([]));
         assert_eq!(n.value["progress_class"], "NO_PROGRESS");
-        let r = validate(&c, &n.value, "換個角度。").unwrap();
-        assert_eq!(r.debts[0].status, "open");
+        assert_eq!(n.value["debt_operations"], json!([]));
+        let r = validate(&c, &n.value, "換個角度？").unwrap();
+        assert_eq!((r.debts.len(), r.debts[0].status.as_str()), (1, "open"));
 
+        b["debt_operations"] = json!([]);
+        b["next_question"] = Value::Null;
         c.student_text = "我不知道，可能要看規則".into();
         assert_eq!(normalize(&b, &c).value["events"], b["events"]);
 
