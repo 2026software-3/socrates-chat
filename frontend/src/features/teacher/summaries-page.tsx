@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { CalendarDays, Eye, IdCard, Lightbulb, ShieldCheck, type LucideIcon } from 'lucide-react'
-import { Link } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { useAccountLanguage } from '@/auth/auth-context'
 import { Page } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
@@ -60,7 +60,7 @@ export function SummaryFeedback({ loading, error, onRetry, empty }: {
   return empty ? <p className="type-body border border-dashed border-ink-faint p-6 text-center text-ink-soft">{empty}</p> : null
 }
 
-export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; linkStudent?: boolean }) {
+export function SummaryCard({ row, linkStudent = true, linkState }: { row: TeacherSummary; linkStudent?: boolean; linkState?: SummariesState }) {
   const t = useT()
   const base = useClassroomsBase()
   const { lang } = useI18n()
@@ -121,11 +121,11 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 max-w-full space-y-1">
           {linkStudent ? (
-            <Button asChild variant="link" className="max-w-full whitespace-normal px-0 text-left">
-              <Link to={`${base}/${row.classroom_id}/students/${row.student_user_id}`}>
+            <p className="type-h3 text-ink">
+              <Link to={`${base}/${row.classroom_id}/students/${row.student_user_id}`} state={linkState} className="vedute-title-link">
                 {row.student_name ?? t('teacher.summaries.unnamed')}
               </Link>
-            </Button>
+            </p>
           ) : (
             <h2 className="type-h2 text-ink">{t('teacher.summaries.learning')}</h2>
           )}
@@ -168,11 +168,16 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
 type Filters = { classroom: string; topic: string; search: string }
 const initialFilters: Filters = { classroom: '', topic: '', search: '' }
 
+/** 篩選與頁數存在瀏覽紀錄的 state，返回時還在；不放進網址，因為搜尋字串可能是學生姓名或電子郵件。 */
+export type SummariesState = { summaries: { filters: Filters; cursors: (string | null)[] } }
+
 function SummaryFilters({ filters, onChange }: { filters: Filters; onChange: (changes: Partial<Filters>) => void }) {
   const t = useT()
+  const { lang } = useI18n()
   const classrooms = useFetch<Classroom[]>('/api/classrooms')
   const topics = useFetch<Topic[]>('/api/topics')
-  const titles = [...new Set((topics.data ?? []).map(topic => topic.title))]
+  // 後端以原標題比對，畫面顯示目前語言的譯名
+  const titles = new Map((topics.data ?? []).map(topic => [topic.title, topic.translations?.[lang]?.title ?? topic.title]))
   const error = classrooms.error ?? topics.error
   if (error) {
     return <SummaryFeedback loading={false} error={error} onRetry={() => {
@@ -199,7 +204,7 @@ function SummaryFilters({ filters, onChange }: { filters: Filters; onChange: (ch
       <Select label={t('teacher.summaries.filterTopic')} value={filters.topic ? `title:${filters.topic}` : 'all'}
         options={[
           { value: 'all', label: t('teacher.summaries.allTopics') },
-          ...titles.map(title => ({ value: `title:${title}`, label: title })),
+          ...[...titles].map(([title, label]) => ({ value: `title:${title}`, label })),
         ]}
         onValueChange={value => onChange({ topic: value === 'all' ? '' : value.slice('title:'.length) })} />
     </div>
@@ -210,15 +215,19 @@ export function SummariesPage() {
   const t = useT()
   const accountLanguage = useAccountLanguage()
   const { lang } = useI18n()
-  const [draft, setDraft] = useState('')
-  const [filters, setFilters] = useState(initialFilters)
+  const navigate = useNavigate()
+  const saved = (useLocation().state as SummariesState | null)?.summaries
+  const { filters, cursors } = saved ?? { filters: initialFilters, cursors: [null] }
+  const [draft, setDraft] = useState(filters.search)
   const filtered = Boolean(filters.classroom || filters.topic || filters.search)
-  const [cursors, setCursors] = useState<(string | null)[]>([null])
   const cursor = cursors.at(-1) ?? null
 
+  function show(summaries: SummariesState['summaries']) {
+    void navigate('.', { replace: true, state: { summaries } satisfies SummariesState })
+  }
+
   function change(changes: Partial<Filters>) {
-    setFilters(previous => ({ ...previous, ...changes }))
-    setCursors([null])
+    show({ filters: { ...filters, ...changes }, cursors: [null] })
   }
 
   function submit(e: FormEvent) {
@@ -248,10 +257,11 @@ export function SummariesPage() {
           key={JSON.stringify([filters, cursor, accountLanguage, lang])}
           filters={filters}
           cursor={cursor}
+          linkState={{ summaries: { filters, cursors } }}
           language={lang}
-          onNext={(next) => setCursors((previous) => [...previous, next])}
-          onPrevious={cursors.length > 1 ? () => setCursors((previous) => previous.slice(0, -1)) : undefined}
-          onRestart={() => setCursors([null])}
+          onNext={(next) => show({ filters, cursors: [...cursors, next] })}
+          onPrevious={cursors.length > 1 ? () => show({ filters, cursors: cursors.slice(0, -1) }) : undefined}
+          onRestart={() => show({ filters, cursors: [null] })}
         />
       ) : <SummaryFeedback loading />}
     </Page>
@@ -271,6 +281,7 @@ function summariesPath({ classroom, topic, search }: Filters, cursor: string | n
 function SummaryList({
   filters,
   cursor,
+  linkState,
   language,
   onNext,
   onPrevious,
@@ -278,6 +289,7 @@ function SummaryList({
 }: {
   filters: Filters
   cursor: string | null
+  linkState: SummariesState
   language: string
   onNext: (cursor: string) => void
   onPrevious?: () => void
@@ -300,7 +312,7 @@ function SummaryList({
       {data && data.length > 0 ? (
         <ul className="space-y-3">
           {data.map((r) => (
-            <SummaryCard key={r.conversation_id} row={r} />
+            <SummaryCard key={r.conversation_id} row={r} linkState={linkState} />
           ))}
         </ul>
       ) : null}

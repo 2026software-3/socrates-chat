@@ -5,7 +5,6 @@ import { Link, useLocation, useMatch, useNavigate, useParams, useSearchParams } 
 import { useAccountLanguage } from '@/auth/auth-context'
 import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
 import { LoadMore } from '@/components/load-more'
-
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
@@ -478,6 +477,8 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
   const base = useClassroomsBase()
   const isAdmin = base.startsWith('/admin')
   const { lang } = useI18n()
+  // 從學生總結列表進來時帶著列表的篩選與頁數，返回時交還
+  const { state } = useLocation()
   const summaries = usePagedFetch<TeacherSummary>(
     `/api/summaries?classroom_id=${encodeURIComponent(classroom.id)}&student=${encodeURIComponent(studentId)}&language=${lang}`,
   )
@@ -496,7 +497,7 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
           </VeduteButton>
         ) : (
           <VeduteButton asChild variant="quiet">
-            <Link to="/teacher/summaries">{t('teacher.summaries.back')}</Link>
+            <Link to="/teacher/summaries" state={state}>{t('teacher.summaries.back')}</Link>
           </VeduteButton>
         )
       }

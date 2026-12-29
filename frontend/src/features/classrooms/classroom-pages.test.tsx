@@ -127,11 +127,45 @@ describe('student summary detail', () => {
     renderAt(`/teacher/classrooms/${ROOM_A}/students/${STUDENT}`)
     const cards = await screen.findAllByRole('heading', { name: '學習總結' })
     expect(cards).toHaveLength(2)
-    expect(screen.getByRole('link', { name: '返回列表' })).toHaveAttribute('href', '/teacher/summaries')
-    expect(screen.getByRole('link', { name: '返回列表' })).toHaveClass('vedute-button')
+    expect(screen.getByRole('link', { name: '返回學生總結' })).toHaveAttribute('href', '/teacher/summaries')
+    expect(screen.getByRole('link', { name: '返回學生總結' })).toHaveClass('vedute-button')
     expect(screen.getByText('保留選擇')).toBeVisible()
     expect(screen.getAllByRole('link', { name: '查看完整對話' }).map(link => link.getAttribute('href')))
       .toEqual([`/teacher/classrooms/${ROOM_A}/conversations/c1`, `/teacher/classrooms/${ROOM_A}/conversations/c2`])
+  })
+
+  it('restores the filters and page of the summary list without putting them in the URL', async () => {
+    mockApi()
+    const queries: URLSearchParams[] = []
+    server.use(http.get('/api/summaries', ({ request }) => {
+      const params = new URL(request.url).searchParams
+      if (!params.has('student')) queries.push(params)
+      return HttpResponse.json({ items: [summary], next_cursor: params.has('cursor') ? null : 'next' })
+    }))
+    const { router } = renderAt('/teacher/summaries')
+    await userEvent.type(await screen.findByLabelText('搜尋學生或題目'), '小明{enter}')
+    await userEvent.click(await screen.findByRole('button', { name: '下一頁' }))
+    await waitFor(() => expect(queries.at(-1)?.get('cursor')).toBe('next'))
+    expect(router.state.location.search).toBe('')
+
+    const expectRestored = async () => {
+      expect(await screen.findByLabelText('搜尋學生或題目')).toHaveValue('小明')
+      await waitFor(() => expect(queries.at(-1)?.get('cursor')).toBe('next'))
+      expect(queries.at(-1)?.get('q')).toBe('小明')
+      expect(screen.getByRole('button', { name: '上一頁' })).toBeVisible()
+    }
+    const openStudent = async () => {
+      await userEvent.click(await screen.findByRole('link', { name: summary.student_name! }))
+      await screen.findByRole('link', { name: '返回學生總結' })
+      queries.length = 0
+    }
+    await openStudent()
+    await userEvent.click(screen.getByRole('link', { name: '返回學生總結' }))
+    await expectRestored()
+    await openStudent()
+    await act(() => router.navigate(-1))
+    await expectRestored()
+    expect(router.state.location.search).toBe('')
   })
 
   it('keeps a masked administrator view and its diagnostics link', async () => {

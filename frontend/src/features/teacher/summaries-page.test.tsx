@@ -109,6 +109,26 @@ describe('summary filters', () => {
     expect(screen.getByLabelText('搜尋學生或題目')).toHaveValue('')
   })
 
+  it('lists topics in the interface language but filters by the original title', async () => {
+    const topics: (string | null)[] = []
+    server.use(
+      http.get('/api/topics', () => HttpResponse.json([
+        { id: 't1', title: '電車難題', description: '', is_active: true, title_pending: false, pending_questions: [], translations: { en: { title: 'The trolley problem' } } },
+        { id: 't2', title: '自由意志', description: '', is_active: true, title_pending: false, pending_questions: [] },
+      ])),
+      http.get('/api/summaries', ({ request }) => {
+        topics.push(new URL(request.url).searchParams.get('topic'))
+        return HttpResponse.json(page(rows))
+      }),
+    )
+    renderTeacherPage(<SummariesPage />, 'en')
+    await select('Topic', 'The trolley problem')
+    await waitFor(() => expect(topics.at(-1)).toBe('電車難題'))
+    expect(screen.getByRole('combobox', { name: 'Topic' })).toHaveTextContent('The trolley problem')
+    await select('Topic', '自由意志')
+    await waitFor(() => expect(topics.at(-1)).toBe('自由意志'))
+  })
+
   it.each(['invalid_filter', 'empty'])('allows clearing %s without retrying the same filter', async state => {
     server.use(http.get('/api/summaries', ({ request }) => {
       if (!new URL(request.url).searchParams.has('topic')) return HttpResponse.json(page(rows))

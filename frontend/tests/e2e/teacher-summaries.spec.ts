@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { LONG_NAME, ROSTER_ROOM, ROSTER_STUDENT, ROSTER_TITLE } from '../../src/test/e2e-classroom-roster-data'
+import { LONG_EMAIL, LONG_NAME, ROSTER_ROOM, ROSTER_STUDENT, ROSTER_TITLE } from '../../src/test/e2e-classroom-roster-data'
 import { TRANSCRIPT_ID, TRANSCRIPT_SCENARIO, TRANSCRIPT_TITLE } from '../../src/test/e2e-transcript-data'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
@@ -33,6 +33,8 @@ test('teacher can read the summary and navigate with the keyboard', async ({ pag
     const box = await action.boundingBox()
     expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44)
   }
+  const email = main.getByText(LONG_EMAIL, { exact: true })
+  expect((await student.boundingBox())!.x).toBeCloseTo((await email.boundingBox())!.x, 0)
   await checkLayout(page)
   const mobile = page.viewportSize()!.width < 768
   await expectScreenshot(page, 'teacher-summaries.png', { fullPage: !mobile })
@@ -49,7 +51,7 @@ test('teacher can read the summary and navigate with the keyboard', async ({ pag
   await expect(full).toHaveAttribute('href', `/teacher/classrooms/${ROSTER_ROOM}/conversations/${TRANSCRIPT_ID}`)
   await checkLayout(page)
   await expectScreenshot(page, 'teacher-summary-detail.png')
-  await main.getByRole('link', { name: '返回列表' }).press('Enter')
+  await main.getByRole('link', { name: '返回學生總結' }).press('Enter')
   await expect(page).toHaveURL(list)
   await expect(student).toBeVisible()
 })
