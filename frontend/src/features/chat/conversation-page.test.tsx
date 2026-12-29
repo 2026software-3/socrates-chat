@@ -4,6 +4,8 @@ import { http, HttpResponse } from 'msw'
 import { Link, Route, Routes } from 'react-router'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ConversationPage } from '@/features/chat/conversation-page'
+import * as renderer from '@/components/vedute/companion/load-view'
+import { defaultOutfit } from '@/components/vedute/companion/parts-index'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
 import { makeDetail, makeMessage, makeRadar, makeRadarState, makeSummary } from '@/features/chat/test-data'
 import { recommendationReady } from '@/test/recommendations-data'
@@ -60,7 +62,7 @@ function SwitchToEnglish() {
   return <button type="button" onClick={() => setLang('en')}>switch-en</button>
 }
 
-function renderPage(opts: { lang?: Lang } = {}) {
+function renderPage(opts: { lang?: Lang; route?: string } = {}) {
   mockMe(makeMe({ student: true }, { language: opts.lang ?? 'zh-TW' }))
   return renderApp(
     <>
@@ -69,7 +71,7 @@ function renderPage(opts: { lang?: Lang } = {}) {
         <Route path="/conversations/:id" element={<ConversationPage pollMs={5} maxPollMs={400} />} />
       </Routes>
     </>,
-    { route: '/conversations/c1', lang: opts.lang },
+    { route: opts.route ?? '/conversations/c1', lang: opts.lang },
   )
 }
 
@@ -78,6 +80,72 @@ async function send(text: string) {
   await userEvent.type(input, text)
   await userEvent.click(screen.getByRole('button', { name: '送出' }))
 }
+
+describe('desktop dialogue portrait', () => {
+  function openDesktop() {
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+      matches: query === '(min-width: 1024px)', media: query, onchange: null,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    }))
+    onTestFinished(() => media.mockRestore())
+    mockDetail(makeDetail())
+    renderPage()
+  }
+
+  it('draws the active outfit once and releases the renderer after capturing the still', async () => {
+    const view = { equip: vi.fn(), draw: vi.fn(), dispose: vi.fn() }
+    const load = vi.spyOn(renderer, 'loadView').mockResolvedValue({ createView: () => view })
+    const capture = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA==')
+    onTestFinished(() => { load.mockRestore(); capture.mockRestore() })
+    const selected = { ...defaultOutfit, hat: 'mortarboard' }
+    server.use(http.get('/api/outfits', () => HttpResponse.json([
+      { ...defaultOutfit, number: 1, active: false },
+      { ...selected, number: 2, active: true },
+      { ...defaultOutfit, number: 3, active: false },
+    ])))
+    openDesktop()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', 'data:image/png;base64,AA=='))
+    expect(view.equip).toHaveBeenCalledWith(expect.objectContaining(selected))
+    expect(view.draw).toHaveBeenCalledTimes(1)
+    expect(view.dispose).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('.dialogue-portrait canvas')).toBeNull()
+  })
+
+  it('shows only a skeleton while the outfit loads and leaves the input usable', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    onTestFinished(finish)
+    server.use(http.get('/api/outfits', async () => {
+      await pending
+      return apiError(500, 'internal')
+    }))
+    openDesktop()
+    expect(await screen.findByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
+    expect(document.querySelector('.dialogue-portrait .vedute-skeleton')).toBeVisible()
+    expect(document.querySelector('.dialogue-portrait img')).toBeNull()
+    finish()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', expect.stringContaining('companion-default-dialogue')))
+  })
+
+  it('keeps the conversation usable when the active outfit cannot be read', async () => {
+    const load = vi.spyOn(renderer, 'loadView')
+    onTestFinished(() => load.mockRestore())
+    server.use(http.get('/api/outfits', () => apiError(500, 'internal')))
+    openDesktop()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', expect.stringContaining('companion-default-dialogue')))
+    expect(load).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
+  })
+
+  it('releases the renderer and uses the default picture if drawing fails', async () => {
+    const view = { equip: vi.fn(), draw: vi.fn(() => { throw new Error('context lost') }), dispose: vi.fn() }
+    const load = vi.spyOn(renderer, 'loadView').mockResolvedValue({ createView: () => view })
+    onTestFinished(() => load.mockRestore())
+    openDesktop()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', expect.stringContaining('companion-default-dialogue')))
+    expect(view.dispose).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe('ConversationPage: opening line', () => {
   const questions = ['問題一：你的前提是什麼？', '問題二：有沒有反例？', '問題三：誰該負責？']
@@ -143,6 +211,18 @@ describe('pickGuidingQuestion', () => {
     expect(picked.size).toBeGreaterThan(1)
     expect(pickGuidingQuestion('conv-1', [])).toBeNull()
   })
+
+  // 後端 backend/src/chat/opening.rs 要告訴 AI 畫面上問的是哪一題，兩邊的測試用同一組對照值
+  it.each([
+    ['00000000-0000-0000-0000-000000000000', 'Q3', 'Q1'],
+    ['0b8f5c1e-3a52-4d0b-9c57-6f1de2a4b7c3', 'Q3', 'Q3'],
+    ['7d9a2f64-51be-4c0e-8f3a-c21b90e6d458', 'Q1', 'Q3'],
+    ['f47ac10b-58cc-4372-a567-0e02b2c3d479', 'Q3', 'Q2'],
+  ])('picks the same question as the backend for %s', (id, ofFive, ofThree) => {
+    const qs = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']
+    expect(pickGuidingQuestion(id, qs)).toBe(ofFive)
+    expect(pickGuidingQuestion(id, qs.slice(0, 3))).toBe(ofThree)
+  })
 })
 
 describe('ConversationPage: loading', () => {
@@ -162,7 +242,8 @@ describe('ConversationPage: loading', () => {
     expect(busy?.querySelector('.vedute-skeleton')).toHaveAttribute('aria-hidden', 'true')
     finishLoading()
     expect(await screen.findByRole('heading', { name: '合成題目：電車難題' })).toBeInTheDocument()
-    expect(container.querySelector('.vedute-skeleton')).not.toBeInTheDocument()
+    expect(busy).not.toBeInTheDocument()
+    await waitFor(() => expect(container.querySelector('.vedute-skeleton')).not.toBeInTheDocument())
   })
 
   it('keeps the empty-state guidance inside the conversation log and the input available', async () => {
@@ -347,6 +428,24 @@ describe('ConversationPage: sending', () => {
     expect(screen.queryByRole('list', { name: '追問階段' })).not.toBeInTheDocument()
     expect(screen.queryByText('secret_type')).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toHaveValue('')
+  })
+
+  it('keeps a message over 4000 characters and does not send it, by button or Enter', async () => {
+    mockDetail(makeDetail())
+    const posts: unknown[] = []
+    server.use(http.post('/api/conversations/c1/messages', async ({ request }) => {
+      posts.push(await request.json())
+      return postSse(delta('為什麼？'), doneFrame())
+    }))
+    renderPage()
+    const input = await screen.findByRole('textbox', { name: '訊息輸入' })
+    await userEvent.click(input)
+    await userEvent.paste('字'.repeat(4001))
+    expect(await screen.findByText('目前 4001 字，最多 4000 字，請縮短後再送出。')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '送出' })).toBeDisabled()
+    await userEvent.keyboard('{Enter}')
+    expect(posts).toEqual([])
+    expect((input as HTMLTextAreaElement).value.trim()).toBe('字'.repeat(4001))
   })
 
   it('does not send an empty message', async () => {
@@ -599,16 +698,25 @@ describe('ConversationPage: F-41.15 reply presentation', () => {
     await waitFor(() => expect(reply()).toHaveTextContent('正在想下一個問題'))
   })
 
-  it('keeps the input disabled while the reply streams and enables it after completion', async () => {
-    const { emit, reply } = await startReply()
+  it('lets the student type the next message while the reply streams, but not send it', async () => {
+    const { emit, log, reply } = await startReply()
     const input = screen.getByRole('textbox', { name: '訊息輸入' })
-    const disabledBeforeDelta = input.matches(':disabled')
+    await waitFor(() => expect(reply()).toHaveTextContent('正在想下一個問題'))
+    expect(input).toBeEnabled()
+    await userEvent.type(input, '下一個想法')
     await emit(delta(first))
     await waitFor(() => expect(reply()).toHaveTextContent(first))
-    expect(input).toBeDisabled()
-    expect(disabledBeforeDelta).toBe(true)
+    // Enter 不送出、不換行；Esc 不會中斷蘇格拉底的回覆
+    await userEvent.type(input, '{Enter}{Escape}')
+    expect(input).toHaveValue('下一個想法')
+    expect(screen.getByRole('button', { name: '送出' })).toBeDisabled()
+    await userEvent.type(input, '{Shift>}{Enter}{/Shift}第二行')
+    await emit(delta('？為什麼'))
     await emit(doneFrame(), { final: true })
-    await waitFor(() => expect(input).toBeEnabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: '送出' })).toBeEnabled())
+    expect(reply()).toHaveTextContent('你怎麼判斷？為什麼')
+    expect(input).toHaveValue('下一個想法\n第二行')
+    expect(log.querySelectorAll('[data-role="student"]')).toHaveLength(1)
   })
 
   it('updates the same busy AI message from thinking through successive deltas', async () => {
@@ -1098,7 +1206,7 @@ describe('ConversationPage: ending', () => {
     expect(screen.queryByRole('button', { name: '送出' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '結束討論' })).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: /已完成討論/ })).not.toBeInTheDocument()
-    expect(screen.getByText('這份總結由 AI 產生，你無法編輯。')).toBeInTheDocument()
+    expect(screen.getByText('這份總結由 AI 產生，不是成績或正誤評判。')).toBeInTheDocument()
   })
 
   it('loads one summary and one set of results in reading order, leaving the tree lazy', async () => {
@@ -1129,8 +1237,21 @@ describe('ConversationPage: ending', () => {
     expect(radar).toAppearBefore(books)
     expect(summaries.count).toBe(1)
     expect(requests).toEqual({ radar: 1, books: 1, tree: 0 })
-    await userEvent.click(within(results).getByRole('button', { name: '查看邏輯樹' }))
-    await waitFor(() => expect(requests.tree).toBe(1))
+    expect(within(results).getByRole('link', { name: '查看邏輯樹' })).toHaveAttribute('href', '/conversations/c1/argument-tree')
+  })
+
+  it('lands on the learning summary when the student comes back from the argument tree', async () => {
+    mockDetail(makeDetail({ status: 'ended' }))
+    mockSummaries(makeSummary())
+    renderPage({ route: '/conversations/c1#summary' })
+    await waitFor(() => expect(screen.getByRole('region', { name: '查看摘要' })).toHaveFocus())
+  })
+
+  it('does not offer the argument tree during an active conversation', async () => {
+    mockDetail(makeDetail())
+    renderPage()
+    await screen.findByRole('textbox', { name: '訊息輸入' })
+    expect(screen.queryByRole('link', { name: '查看邏輯樹' })).not.toBeInTheDocument()
   })
 
   it.each([

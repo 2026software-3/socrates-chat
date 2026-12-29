@@ -6,7 +6,6 @@ use axum::{
     routing::{get, post},
 };
 use rand::Rng;
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -16,11 +15,12 @@ use crate::{
     audit::{self, AuditAction, AuditEntry},
     auth::RequireAdmin,
     error::{ApiError, ErrorBody},
+    voice::admin_common::{audit_target, clean_internal_url, clean_name, clean_status, name_taken},
     voice::nodes::{ENV_NODE, NodeId, NodeStatus},
 };
 
-const MAX_NAME_CHARS: usize = 100;
 const MAX_SESSIONS_LIMIT: i64 = 10_000;
+const NAME_TAKEN_CODE: &str = "voice_node_name_taken";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -143,71 +143,16 @@ pub(crate) struct NewNode {
     max_sessions: i64,
 }
 
-fn invalid_body(_: JsonRejection) -> ApiError {
-    ApiError::bad_request("invalid_request", "請求內容不正確")
-}
-
-fn clean_name(raw: &str) -> Result<String, ApiError> {
-    let name = raw.trim();
-    if name.is_empty()
-        || name.chars().count() > MAX_NAME_CHARS
-        || name.chars().any(char::is_control)
-        || name == ENV_NODE
-    {
-        return Err(ApiError::bad_request("invalid_name", "節點名稱不符"));
-    }
-    Ok(name.to_string())
-}
-
-/// 內部主機名稱的後綴：容器／區網常用的名稱，加上 tailnet 的 MagicDNS（`.ts.net`，解析結果是 tailnet 位址）。
-const INTERNAL_SUFFIXES: [&str; 5] = [".internal", ".local", ".lan", ".localdomain", ".ts.net"];
-
-/// 只判斷寫法，不做 DNS 解析：IP 必須是私有、迴路、link-local、CGNAT（tailnet）；
-/// 主機名稱必須沒有點（例如 compose 服務名 `cascade`）或以內部後綴結尾。
-pub(crate) fn is_internal_host(host: &str) -> bool {
-    use std::net::IpAddr;
-    // `Url` 已把 134744072、0x7f.1 這類寫法正規化成點分十進位；IPv6 帶方括號
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    match bare.parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => {
-            let [a, b, ..] = ip.octets();
-            ip.is_loopback()
-                || ip.is_private()
-                || ip.is_link_local()
-                || (a == 100 && (64..=127).contains(&b))
-        }
-        Ok(IpAddr::V6(ip)) => {
-            let first = ip.segments()[0];
-            ip.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
-        }
-        Err(_) => {
-            let name = host.trim_end_matches('.').to_ascii_lowercase();
-            !name.is_empty()
-                && (!name.contains('.')
-                    || INTERNAL_SUFFIXES
-                        .iter()
-                        .any(|suffix| name.ends_with(suffix)))
-        }
-    }
-}
-
 /// 回傳解析後的寫法（scheme 與主機小寫、一定有 `//`），存進資料庫的就是檢查過的網址。
 fn clean_url(raw: &str) -> Result<String, ApiError> {
-    let url = raw.trim();
-    let parsed = Url::parse(url)
-        .ok()
-        .filter(|u| matches!(u.scheme(), "ws" | "wss") && u.has_host())
-        .filter(|_| !url.chars().any(char::is_control))
-        .ok_or_else(|| {
-            ApiError::bad_request("invalid_realtime_url", "網址必須是 ws:// 或 wss://")
-        })?;
-    if !parsed.host_str().is_some_and(is_internal_host) {
-        return Err(ApiError::bad_request(
-            "realtime_url_not_internal",
-            "節點網址必須是內網位址或內部主機名稱",
-        ));
-    }
-    Ok(parsed.into())
+    clean_internal_url(
+        raw,
+        &["ws", "wss"],
+        false,
+        "invalid_realtime_url",
+        "網址必須是 ws:// 或 wss://",
+        "realtime_url_not_internal",
+    )
 }
 
 fn clean_max(raw: i64) -> Result<i32, ApiError> {
@@ -221,27 +166,12 @@ fn clean_max(raw: i64) -> Result<i32, ApiError> {
     }
 }
 
-fn name_taken(e: sqlx::Error) -> ApiError {
-    if e.as_database_error()
-        .is_some_and(|d| d.is_unique_violation())
-    {
-        ApiError::conflict("voice_node_name_taken", "節點名稱已被使用")
-    } else {
-        e.into()
-    }
-}
-
 fn new_token() -> (String, [u8; 32]) {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let hash = Sha256::digest(token.as_bytes()).into();
     (token, hash)
-}
-
-/// 稽核的對象：節點 `id` 與名稱（不含網址與密鑰）。
-fn audit_target(id: Uuid, name: &str) -> String {
-    format!("{id} {name}")
 }
 
 #[utoipa::path(
@@ -263,8 +193,8 @@ pub(crate) async fn create(
     State(state): State<AppState>,
     body: Result<Json<NewNode>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let Json(body) = body.map_err(invalid_body)?;
-    let name = clean_name(&body.name)?;
+    let Json(body) = body.map_err(ApiError::invalid_request_body)?;
+    let name = clean_name(&body.name, &[ENV_NODE])?;
     let url = clean_url(&body.realtime_url)?;
     let max = clean_max(body.max_sessions)?;
     let (token, hash) = new_token();
@@ -280,7 +210,7 @@ pub(crate) async fn create(
     .bind(max)
     .fetch_one(&mut *tx)
     .await
-    .map_err(name_taken)?;
+    .map_err(|e| name_taken(e, NAME_TAKEN_CODE))?;
     audit::record(
         &mut tx,
         AuditEntry::new(
@@ -333,19 +263,15 @@ pub(crate) async fn update(
     Path(id): Path<Uuid>,
     body: Result<Json<NodePatch>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let Json(body) = body.map_err(invalid_body)?;
-    let name = body.name.as_deref().map(clean_name).transpose()?;
+    let Json(body) = body.map_err(ApiError::invalid_request_body)?;
+    let name = body
+        .name
+        .as_deref()
+        .map(|s| clean_name(s, &[ENV_NODE]))
+        .transpose()?;
     let url = body.realtime_url.as_deref().map(clean_url).transpose()?;
     let max = body.max_sessions.map(clean_max).transpose()?;
-    let status = body
-        .status
-        .as_deref()
-        .map(|s| {
-            NodeStatus::parse(s)
-                .ok_or(ApiError::bad_request("invalid_status", "狀態不符"))
-                .map(NodeStatus::as_str)
-        })
-        .transpose()?;
+    let status = body.status.as_deref().map(clean_status).transpose()?;
     let mut tx = state.pool.begin().await?;
     let row: Option<Row> = sqlx::query_as(concat!(
         "UPDATE voice_nodes SET
@@ -364,7 +290,7 @@ pub(crate) async fn update(
     .bind(status)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(name_taken)?;
+    .map_err(|e| name_taken(e, NAME_TAKEN_CODE))?;
     let row = row.ok_or_else(ApiError::not_found)?;
     audit::record(
         &mut tx,

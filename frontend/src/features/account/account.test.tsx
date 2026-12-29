@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
@@ -143,18 +143,18 @@ describe('the account page for teachers and admins (Vedute layout)', () => {
     expect(within(staffCard()).getByText('尚未設定顯示名稱')).toBeInTheDocument()
   })
 
-  it('counts Unicode characters like the backend and applies the 30-character limit to staff', async () => {
+  it('counts Unicode characters like the backend and applies the 50-character limit to staff', async () => {
     const patches = mockStaffProfileApi({ teacher: true }, null)
     renderApp(null, { route: '/account' })
     const card = await screen.findByRole('region', { name: '帳號' })
     await userEvent.click(within(card).getByRole('button', { name: '編輯顯示名稱' }))
     const input = within(card).getByLabelText('顯示名稱')
-    await userEvent.type(input, '😀'.repeat(30))
-    expect(within(card).queryByText(/最多 30 個字元/)).not.toBeInTheDocument()
+    await userEvent.type(input, '😀'.repeat(50))
+    expect(within(card).queryByText(/最多 50 個字元/)).not.toBeInTheDocument()
 
     await userEvent.type(input, '😀')
-    expect((input as HTMLInputElement).value).toBe('😀'.repeat(31))
-    expect(within(card).getByText('顯示名稱最多 30 個字元，請縮短後再儲存。')).toBeInTheDocument()
+    expect((input as HTMLInputElement).value).toBe('😀'.repeat(51))
+    expect(within(card).getByText('顯示名稱最多 50 個字元，請縮短後再儲存。')).toBeInTheDocument()
     await userEvent.click(within(card).getByRole('button', { name: '儲存' }))
     expect(patches).toEqual([])
   })
@@ -209,7 +209,23 @@ describe('the account page for teachers and admins (Vedute layout)', () => {
     const form = await openDialog()
     expect(form.getByLabelText('目前密碼')).toHaveAttribute('autocomplete', 'current-password')
     expect(form.getByLabelText('新密碼')).toHaveAttribute('autocomplete', 'new-password')
-    expect(form.getByLabelText('確認新密碼')).toBeInTheDocument()
+    expect(form.getByLabelText('新密碼')).toHaveAccessibleDescription('長度 8 到 128 個字元。')
+    expect(form.getByLabelText('確認新密碼')).toHaveAttribute('autocomplete', 'new-password')
+  })
+
+  it('closes the change-password dialog from the cancel button without sending anything', async () => {
+    let posts = 0
+    server.use(http.post('/api/auth/change-password', () => {
+      posts += 1
+      return new HttpResponse(null, { status: 204 })
+    }))
+    await openStaff({ teacher: true })
+    const form = await openDialog()
+    await userEvent.type(form.getByLabelText('目前密碼'), 'old-pass-123')
+    await userEvent.click(form.getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(changeButton()).toHaveFocus()
+    expect(posts).toBe(0)
   })
 
   it('does not send an admin-only account back to the operations home', async () => {
@@ -249,6 +265,8 @@ describe('the account page for teachers and admins (Vedute layout)', () => {
     await openStaff({ teacher: true })
     const form = await fillPasswordDialog('old-pass-123', 'new-pass-456', 'new-pass-457')
     expect(await form.findByRole('alert')).toHaveTextContent('兩次輸入的新密碼不一致。')
+    expect(form.getByLabelText('確認新密碼')).toBeInvalid()
+    expect(form.getByLabelText('確認新密碼')).toHaveAccessibleDescription('兩次輸入的新密碼不一致。')
     expect(called).toBe(false)
   })
 
@@ -545,4 +563,63 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(within(nav).queryByRole('link', { name: '我的儀表板' })).not.toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: /個人檔案/ })).toHaveAttribute('href', '/account')
   })
+})
+
+describe('the avatar (#865)', () => {
+  const wearing = (changes: object) => http.get('/api/outfits', () => HttpResponse.json([1, 2, 3].map((number) => (
+    { number, active: number === 2, clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null, ...(number === 2 && changes) }
+  ))))
+  const layers = (root: HTMLElement) => [...root.querySelectorAll('[data-slot="avatar"] img')].map((img) => img.getAttribute('src')!.replace(/.*\/|\.webp.*/g, ''))
+  const account = (name = 'Test User') => within(screen.getByRole('banner')).getByRole('button', { name })
+  const profile = () => screen.getByRole('region', { name: '個人檔案' })
+
+  it('shows the outfit in use in the topbar, the profile and the preview, with unchanged names', async () => {
+    server.use(wearing({ clothes: 'top_06', accessory: 'round', hat: 'straw_hat' }))
+    await openStudent()
+    const worn = ['figure', 'top_06', 'round', 'straw_hat']
+    await waitFor(() => expect(layers(account())).toEqual(worn))
+    // One for desktop and one for smaller screens.
+    expect(layers(profile())).toEqual([...worn, ...worn])
+    expect(within(profile()).queryByRole('img')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('tab', { name: '隱私設定' }))
+    expect(layers(screen.getByRole('region', { name: '同學看到的樣子（預覽）' }))).toEqual(worn)
+  })
+
+  it('leaves out parts this version does not know and dresses an empty slot in the plain shirt', async () => {
+    server.use(wearing({ clothes: null, hat: 'hat_of_the_future' }))
+    await openStudent()
+    await waitFor(() => expect(layers(account())).toEqual(['figure', 'no_clothes']))
+  })
+
+  it('waits without showing the letter', async () => {
+    server.use(http.get('/api/outfits', () => new Promise<never>(() => {})))
+    await openStudent()
+    expect(account().querySelector('[data-slot="avatar"] .vedute-skeleton')).toBeInTheDocument()
+    expect(account().querySelector('[data-slot="avatar"]')).toHaveTextContent('')
+  })
+
+  it('shows the letter when the outfit cannot be read', async () => {
+    server.use(http.get('/api/outfits', () => apiError(500, 'internal')))
+    await openStudent()
+    await waitFor(() => expect(account().querySelector('[data-slot="avatar"]')).toHaveTextContent('T'))
+    expect(layers(profile())).toEqual([])
+  })
+
+  it('shows the letter when a picture cannot be loaded', async () => {
+    await openStudent()
+    await waitFor(() => expect(layers(account())).toEqual(['figure', 'robe_classic']))
+    fireEvent.error(account().querySelector('[data-slot="avatar"] img')!)
+    expect(account().querySelector('[data-slot="avatar"]')).toHaveTextContent('T')
+  })
+
+  it.each<[string, Partial<Roles>]>([['a teacher', { teacher: true }], ['an admin', { admin: true }]])(
+    'shows the letter for %s and does not ask for outfits', async (_label, roles) => {
+      let asked = 0
+      server.use(http.get('/api/outfits', () => { asked++; return apiError(403, 'forbidden') }))
+      await openStaff(roles)
+      expect(account().querySelector('[data-slot="avatar"]')).toHaveTextContent('T')
+      expect(layers(document.body)).toEqual([])
+      expect(asked).toBe(0)
+    })
 })

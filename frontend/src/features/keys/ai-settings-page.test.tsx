@@ -45,14 +45,17 @@ const emptyUsage = { range: '7d', totals: { requests: 0, input_tokens: 0, output
 
 function mockSettings(settings: ClassroomAiSettings, opts: { keys?: string[]; archived?: boolean } = {}) {
   const puts: unknown[] = []
+  let effective = settings
   server.use(
     http.get('/api/classrooms', () => HttpResponse.json([classroom({ is_archived: opts.archived ?? false })])),
     http.get('/api/teacher/ai-providers', () => HttpResponse.json(providers)),
     http.get('/api/teacher/keys', () => HttpResponse.json((opts.keys ?? ['openai', 'anthropic', 'deepseek']).map(key))),
-    http.get(`/api/classrooms/${CID}/ai-settings`, () => HttpResponse.json(settings)),
+    http.get(`/api/classrooms/${CID}/ai-settings`, () => HttpResponse.json(effective)),
     http.get(`/api/classrooms/${CID}/ai-usage`, () => HttpResponse.json(emptyUsage)),
     http.put(`/api/classrooms/${CID}/ai-settings`, async ({ request }) => {
-      puts.push(await request.json())
+      const body = await request.json() as { provider: string; model: string; fallbacks: ClassroomAiSettings['fallbacks'] }
+      puts.push(body)
+      effective = { ...settings, transitional: false, primary: { provider: body.provider, model: body.model }, fallbacks: body.fallbacks }
       return HttpResponse.json({ job_id: 'j-default', status: 'pending' }, { status: 202 })
     }),
     http.get('/api/ai-jobs/j-default', () => HttpResponse.json(aiJob('j-default', 'ready'))),
@@ -93,7 +96,7 @@ describe('ClassroomAiSettingsPage', () => {
     await open()
     expect(await screen.findByDisplayValue('gpt-main')).toBeInTheDocument()
     expect(screen.getByDisplayValue('claude-fb')).toBeInTheDocument()
-    expect(screen.getByText(/系統不保證自由輸入的模型的表現/)).toBeInTheDocument()
+    expect(screen.getByText('自行輸入的模型，系統不保證表現。')).toBeInTheDocument()
     expect(screen.queryByText(/目前沿用系統 key/)).not.toBeInTheDocument()
     expect(screen.queryByText('這間教室還沒有設定模型')).not.toBeInTheDocument()
   })
@@ -114,7 +117,8 @@ describe('ClassroomAiSettingsPage', () => {
     expect(model).not.toHaveAttribute('list')
 
     await userEvent.selectOptions(screen.getByLabelText('供應商'), 'openai')
-    expect(await screen.findByText(/可從供應商目前列出的模型中選擇/)).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: '模型 ID說明' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('可從供應商目前列出的模型中選擇')
     expect(asked).toEqual(['openai'])
     const listId = model.getAttribute('list') ?? ''
     const options = Array.from(document.querySelectorAll(`datalist#${listId} option`)).map((o) => o.getAttribute('value'))
@@ -253,6 +257,35 @@ describe('ClassroomAiSettingsPage', () => {
     expect(screen.getByRole('button', { name: '驗證並儲存' })).toBeDisabled()
   })
 
+  it('does not report a different submission as saved when the classroom job is shared', async () => {
+    mockSettings(configured)
+    server.use(
+      http.put(`/api/classrooms/${CID}/ai-settings`, () => HttpResponse.json({ job_id: 'shared', status: 'pending' })),
+      http.get('/api/ai-jobs/shared', () => HttpResponse.json(aiJob('shared', 'ready'))),
+    )
+    await open()
+    const model = await screen.findByDisplayValue('claude-fb')
+    await userEvent.type(model, '-other')
+    await userEvent.click(screen.getByRole('button', { name: '驗證並儲存' }))
+    expect(await screen.findByText(/目前生效的模型與本次提交不同/)).toBeInTheDocument()
+    expect(screen.queryByText('已儲存。')).not.toBeInTheDocument()
+    expect(model).toHaveValue('claude-fb-other')
+  })
+
+  it('confirms the save after the teacher leaves and returns during verification', async () => {
+    mockSettings(configured)
+    let polls = 0
+    const job = (status: 'pending' | 'ready') => aiJob('resumed', status, { kind: 'classroom_ai_verify', label_key: 'jobs.classroom_ai_verify' })
+    server.use(
+      http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: [job('pending')] })),
+      http.get('/api/ai-jobs/resumed', () => HttpResponse.json(job(polls++ < 1 ? 'pending' : 'ready'))),
+    )
+    await open()
+    expect(await screen.findByRole('button', { name: '驗證中…' })).toBeDisabled()
+    expect(await screen.findByText('已儲存。', {}, { timeout: 8000 })).toBeInTheDocument()
+    expect(screen.queryByText(/目前生效的模型與本次提交不同/)).not.toBeInTheDocument()
+  }, 15_000)
+
   it('verifies in the background: waits for the job, then reloads and shows it saved (S-20)', async () => {
     let polls = 0
     let reloads = 0
@@ -324,7 +357,7 @@ describe('ClassroomAiSettingsPage', () => {
     )
     await open()
     expect(await screen.findByRole('row', { name: /OpenAI \/ gpt-main/ })).toHaveTextContent('40')
-    expect(screen.getByText(/不顯示金額/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/\$/)
   })
 
   it('shows a load error with retry', async () => {

@@ -15,7 +15,7 @@
 .moving .talk .tag { left: max(34px, var(--gutter)); bottom: 34px; font-size: 14px; padding: 3px 12px; background: var(--paper-lit); border: 1px solid var(--ink); }
 
 @media (min-width: 760px) { .moving .say.r { left: 54vw; width: 42vw; } }
-/* 建築畫到字底下時，字放在紙條上，建築不用淡掉 */
+/* 建築畫到字底下時，字放在紙條上 */
 .moving .talk .say, .moving .back { width: fit-content; max-width: min(660px, 52vw); padding: 14px 28px 16px 24px; background: var(--paper-lit); border: 1px solid var(--ink); }
 .moving .talk .ai { border-color: var(--chalk); }
 .top { height: 72px; padding-top: 0 !important; margin-top: 12px; } .top::before { content: ''; position: absolute; z-index: -1; inset: -12px 0 0; background: var(--paper); border-bottom: 2px solid var(--ink); transform: translateY(-104%); transition: transform .35s ease-out; }
@@ -23,7 +23,7 @@
 .still .top { margin-top: 0; height: 56px; } .still .top::before { transform: none; }
 .moving .talk .say, .moving .back h2 { text-wrap: balance; }
 
-/* 登入：粉筆線跟著正在填的欄位走，所以不用另外的底線動畫 */
+/* 登入：粉筆線跟著正在填的欄位走 */
 .moving .login-wrap { inset: 0 0 0 auto; width: min(500px, 40vw); display: grid; place-items: center start; overflow: auto; padding: 72px var(--gutter) 28px 0; }
 .moving .field .rule::after { display: none; }
 .moving .field .rule { height: 1px; }

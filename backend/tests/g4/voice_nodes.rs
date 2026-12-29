@@ -921,7 +921,7 @@ async fn silent_node() -> String {
 }
 
 /// 連不上的節點。socket 綁定但不 listen，持有到測試結束：連線一律被拒，平行的測試
-/// 也拿不到這個埠（綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠）。
+/// 也拿不到這個埠。
 struct DeadNode {
     _reserved: tokio::net::TcpSocket,
     url: String,

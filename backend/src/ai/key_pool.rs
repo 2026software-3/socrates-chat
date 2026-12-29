@@ -115,7 +115,7 @@ impl KeyPool {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        crate::mutex::lock(&self.inner)
     }
 
     /// 輪詢取下一把可用的 key，跳過冷卻中的；全部不可用時回傳 `None`。選取在鎖內完成，
@@ -197,7 +197,7 @@ impl KeyPool {
     }
 
     /// 有沒有 key 正因為被限流（不是被拒絕）而冷卻。全部不可用時，用來分辨
-    /// 「模型被限流」與「key 無效」：後者換模型也沒用。
+    /// 「模型被限流」與「key 無效」。
     pub fn has_rate_limited_key(&self) -> bool {
         let inner = self.lock();
         let now = Instant::now();

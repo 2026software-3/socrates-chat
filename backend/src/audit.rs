@@ -3,7 +3,7 @@
 //! 新增動作時：在 [`AuditAction`] 加一列，並新增 migration 擴充 `audit_logs_action_check`；
 //! 新增寫入端點時：在 `tests/g2/audit_coverage.rs` 的表填上要不要稽核。漏了任一項測試會失敗。
 //!
-//! `record_database_access()` 是資料庫直接存取的登記入口，應用程式看不到，所以不經過這裡。
+//! `record_database_access()` 是資料庫直接存取的登記入口。
 
 use serde::Serialize;
 use serde_json::Value;
@@ -40,6 +40,7 @@ audit_actions! {
     AccountEnabled => "account_enabled",
     StudentDeleted => "student_deleted",
     StudentNumberCorrected => "student_number_corrected",
+    PointsGranted => "points_granted",
     AdminAdded => "admin_added",
     TeacherAdded => "teacher_added",
     TeacherRemoved => "teacher_removed",
@@ -130,7 +131,7 @@ impl<'a> AuditEntry<'a> {
 /// 寫入一筆稽核紀錄。只接受交易，讓紀錄與業務變更一起提交或一起復原。
 pub async fn record(tx: &mut PgTransaction<'_>, entry: AuditEntry<'_>) -> Result<(), sqlx::Error> {
     let action = entry.action.as_str();
-    // 前後值的欄位比 audit_logs 晚加入：沒有值時不提到它們，升級測試才能用目前的程式操作舊結構
+    // 沒有值時不提到前後值的欄位
     let sql = if entry.new_value.is_some() {
         "INSERT INTO audit_logs (actor_id, action, target_email, reason, item_count, old_value, new_value)
          VALUES ($1, $2, $3, $4, $5, $6, $7)"

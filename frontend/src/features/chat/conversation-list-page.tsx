@@ -27,7 +27,7 @@ export function ConversationListPage() {
   const cursor = pages[pages.length - 1] ?? null
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title={t('chat.list.title')} description={t('chat.list.subtitle')} />
+      <PageHeader title={t('chat.list.title')} />
       {/* 頁籤留在會隨分頁重建的清單外面，切換時底線動畫與鍵盤焦點才不會中斷 */}
       <Tabs
         value={archived ? 'archived' : 'active'}

@@ -290,7 +290,7 @@ async fn teacher_and_admin_lists_do_not_carry_the_new_fields(pool: PgPool) {
     }
 }
 
-/// 三欄都保留對話語言、不送翻譯：翻譯請求不得帶對話原文（S-12.1），而照抄檢查擋不住所有原句。
+/// 三欄都保留對話語言、不送翻譯（S-12.1）。
 #[sqlx::test]
 async fn trajectory_fields_keep_the_conversation_language_and_are_never_sent_for_translation(
     pool: PgPool,

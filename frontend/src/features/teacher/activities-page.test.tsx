@@ -162,7 +162,9 @@ describe('Vedute classroom activity management', () => {
     const rooms: (string | null)[] = []
     mockList([])
     server.use(http.get('/api/activities', ({ request }) => {
-      rooms.push(new URL(request.url).searchParams.get('classroom_id'))
+      const query = new URL(request.url).searchParams
+      if (query.has('closes_before')) return pageOf([])
+      rooms.push(query.get('classroom_id'))
       return rooms.length === 1 ? apiError(500, 'internal') : pageOf([act()])
     }))
     setupInClassroom()
@@ -549,6 +551,24 @@ describe('ActivitiesPanel', () => {
     await userEvent.type(screen.getByLabelText('活動標題'), '   ')
     await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
     expect(await screen.findByText('請輸入活動標題。')).toBeInTheDocument()
+    expect(posted).toBe(false)
+  })
+
+  it('does not submit a title or description over the limit', async () => {
+    let posted = false
+    server.use(
+      http.get('/api/topics', () => HttpResponse.json(topics)),
+      http.get('/api/activities', () => pageOf([])),
+      http.post('/api/activities', () => { posted = true; return HttpResponse.json(act(), { status: 201 }) }),
+    )
+    setup()
+    await screen.findByText('還沒有任何討論活動，請先建立一個。')
+    await openCreate()
+    const title = screen.getByLabelText('活動標題')
+    fireEvent.change(title, { target: { value: '活'.repeat(101) } })
+    await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
+    expect(title).toHaveAccessibleDescription('目前 101 字，最多 100 字，請縮短後再送出。')
+    expect(title).toHaveValue('活'.repeat(101))
     expect(posted).toBe(false)
   })
 

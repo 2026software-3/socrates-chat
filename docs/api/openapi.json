@@ -119,11 +119,21 @@
             "schema": {
               "$ref": "#/components/schemas/ActivityStatus"
             }
+          },
+          {
+            "name": "closes_before",
+            "in": "query",
+            "description": "只列進行中（已發布、已開放、未截止，活動與教室都未封存）且在這個時間之前截止的活動，改依 closes_at ASC, id ASC 排序",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "活動分頁，依 created_at DESC, id ASC",
+            "description": "活動分頁，依 created_at DESC, id ASC；有 closes_before 時依 closes_at ASC, id ASC",
             "content": {
               "application/json": {
                 "schema": {
@@ -133,7 +143,7 @@
             }
           },
           "400": {
-            "description": "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status）",
+            "description": "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status 或 closes_before）",
             "content": {
               "application/json": {
                 "schema": {
@@ -248,7 +258,7 @@
             }
           },
           "400": {
-            "description": "invalid_schedule / schedule_in_past / invalid_title / invalid_topic（題目不存在或已停用）/ invalid_classroom",
+            "description": "invalid_schedule / schedule_in_past / invalid_title / invalid_activity_description / invalid_topic（題目不存在或已停用）/ invalid_classroom",
             "content": {
               "application/json": {
                 "schema": {
@@ -614,7 +624,7 @@
             }
           },
           "400": {
-            "description": "invalid_schedule / schedule_in_past / invalid_title / invalid_topic（新加入的題目不存在或已停用；活動本來就有的題目不受影響）",
+            "description": "invalid_schedule / schedule_in_past / invalid_title / invalid_activity_description / invalid_topic（新加入的題目不存在或已停用；活動本來就有的題目不受影響）",
             "content": {
               "application/json": {
                 "schema": {
@@ -1555,7 +1565,7 @@
             }
           },
           "400": {
-            "description": "invalid_request、invalid_id、invalid_condition_type、invalid_threshold、invalid_points、invalid_name、invalid_description",
+            "description": "invalid_request、too_many_levels、invalid_id、invalid_condition_type、invalid_threshold、invalid_points、invalid_name、invalid_description",
             "content": {
               "application/json": {
                 "schema": {
@@ -3658,6 +3668,139 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/students/{id}/points": {
+      "post": {
+        "tags": [
+          "points"
+        ],
+        "summary": "管理者發放學生點數",
+        "description": "只限管理者，對已有學生帳號發放正整數點數。帳本與稽核一起提交。相同學生與 request_id 的重試不重複入帳；同一 request_id 改了點數或原因會衝突。不回傳學生餘額。",
+        "operationId": "grant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "學生帳號 UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantPoints"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "已發放，或同一筆發放已完成"
+          },
+          "400": {
+            "description": "invalid_body / invalid_point_grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "not_a_student / point_grant_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
                 }
               }
             }
@@ -10558,6 +10701,16 @@
               }
             }
           },
+          "400": {
+            "description": "roster_too_large：一次最多 500 位學生",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入（`unauthorized`）",
             "content": {
@@ -10809,7 +10962,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "搜尋電子郵件或顯示名稱（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
+            "description": "搜尋電子郵件、學號或顯示名稱（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
             "required": false,
             "schema": {
               "type": "string"
@@ -13027,7 +13180,7 @@
         "tags": [
           "dashboard"
         ],
-        "summary": "各活動的論點分布（只有教師）",
+        "summary": "各活動的論點分布（教師）與參與人數（管理者）",
         "operationId": "class",
         "parameters": [
           {
@@ -13043,11 +13196,11 @@
         ],
         "responses": {
           "200": {
-            "description": "班級統計，含各活動逐題參與和未表態人數。管理者僅取得遮蔽結果",
+            "description": "班級統計。教師取得各活動逐題的論點分布、參與和未表態人數；管理者的 `masked` 為 `true`，只取得參與人數",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Class"
+                  "$ref": "#/components/schemas/ClassDashboard"
                 }
               }
             }
@@ -13714,7 +13867,7 @@
           "parts"
         ],
         "summary": "我的三套造型",
-        "description": "固定回三套，依編號排列。還沒儲存過的是預設造型（古典長袍與涼鞋）；已儲存的部件後來不能用時，該類為 `null`。",
+        "description": "固定回三套，依編號排列，其中一套是使用中（從沒選過的是造型 1）。還沒儲存過的是預設造型（古典長袍與涼鞋）；已儲存的部件後來不能用時，該類為 `null`。",
         "operationId": "list",
         "responses": {
           "200": {
@@ -13768,7 +13921,7 @@
           "parts"
         ],
         "summary": "儲存一套造型",
-        "description": "整套取代，只能穿戴已擁有的部件。被拒絕時原造型不變。",
+        "description": "整套取代，只能穿戴已擁有的部件；儲存後這一套就是使用中。被拒絕時原造型與使用中的都不變。",
         "operationId": "save",
         "parameters": [
           {
@@ -13875,6 +14028,83 @@
         }
       }
     },
+    "/api/outfits/{number}/active": {
+      "put": {
+        "tags": [
+          "parts"
+        ],
+        "summary": "設定使用中的造型",
+        "description": "原本使用中的那套同時取消；還沒儲存過的造型也可以設定，重複設定結果不變。",
+        "operationId": "set_active",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "第幾套造型（1 到 3）",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已設定"
+          },
+          "400": {
+            "description": "bad_request：編號不是數字",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/parts": {
       "get": {
         "tags": [
@@ -13935,7 +14165,7 @@
           "parts"
         ],
         "summary": "購買部件",
-        "description": "本文帶學生確認的價格；與目前價格不同時回 `price_changed`，不扣點。過渡期可以不送本文（送 `null` 會回 422），此時照目前價格扣點；商店前端改為送出後，本文改為必填（#1038）。",
+        "description": "必須在 JSON 本文提供學生確認的價格 `expected_price`。與目前價格不同時回 `price_changed`，不扣點。",
         "operationId": "buy",
         "parameters": [
           {
@@ -13951,17 +14181,11 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/PurchaseRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/components/schemas/PurchaseRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -13974,7 +14198,7 @@
             }
           },
           "400": {
-            "description": "invalid_request：確認的價格為負數；bad_request：本文不是合法的 JSON",
+            "description": "invalid_request：確認的價格為負數；bad_request：缺少本文或本文不是合法的 JSON",
             "content": {
               "application/json": {
                 "schema": {
@@ -14024,7 +14248,7 @@
             }
           },
           "422": {
-            "description": "invalid_body：有本文但缺少 expected_price，或不是整數",
+            "description": "invalid_body：本文格式不符、缺少 expected_price 或價格不是整數",
             "content": {
               "application/json": {
                 "schema": {
@@ -14632,7 +14856,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "搜尋學生姓名、電子郵件或題目標題與譯名（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
+            "description": "搜尋學生姓名、學號、電子郵件或題目標題與譯名（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
             "required": false,
             "schema": {
               "type": "string"
@@ -14981,7 +15205,7 @@
           "summaries"
         ],
         "summary": "按需翻譯一筆學生總結（不含對話原文，背景工作）",
-        "description": "翻譯是背景工作（S-20）：同語言與已保存的譯文立即回 200；否則登記工作回 202，翻譯與保存在背景完成，\n切頁不會中斷。完成後再呼叫一次同一個端點，就會以 200 拿到保存的譯文。\n已有進行中的同一翻譯時回 202 與那一筆工作（此端點的 200 是譯文，所以不用 200）。",
+        "description": "翻譯是背景工作（S-20）：同語言與已保存的譯文立即回 200；否則登記工作回 202，翻譯與保存在背景完成，\n切頁不會中斷。完成後再呼叫一次同一個端點，就會以 200 拿到保存的譯文。\n已有進行中的同一翻譯時回 202 與那一筆工作。",
         "operationId": "translate",
         "parameters": [
           {
@@ -16283,7 +16507,7 @@
             }
           },
           "400": {
-            "description": "invalid_title / invalid_guiding_questions",
+            "description": "invalid_title / invalid_activity_description / invalid_guiding_questions / invalid_translation",
             "content": {
               "application/json": {
                 "schema": {
@@ -16366,7 +16590,7 @@
             }
           },
           "400": {
-            "description": "invalid_title / invalid_guiding_questions",
+            "description": "invalid_title / invalid_activity_description / invalid_guiding_questions / invalid_translation",
             "content": {
               "application/json": {
                 "schema": {
@@ -17499,6 +17723,31 @@
           }
         }
       },
+      "ActivityParticipation": {
+        "type": "object",
+        "required": [
+          "activity_id",
+          "title",
+          "topics"
+        ],
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopicParticipation"
+            },
+            "description": "依教師設定的題目順序，包含尚無人參與的題目"
+          }
+        },
+        "additionalProperties": false
+      },
       "ActivityPatch": {
         "type": "object",
         "properties": {
@@ -17513,7 +17762,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 2000
           },
           "opens_at": {
             "type": [
@@ -17526,7 +17776,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 100
           },
           "topic_id": {
             "type": [
@@ -18126,20 +18377,23 @@
               "string",
               "null"
             ],
-            "description": "手動修改譯文"
+            "description": "手動修改譯文",
+            "maxLength": 600
           },
           "text_es": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 600
           },
           "text_zh_tw": {
             "type": [
               "string",
               "null"
             ],
-            "description": "內文改變時會重新翻譯，並覆蓋 en、es 的譯文（同次請求手動給的譯文優先）"
+            "description": "內文改變時會重新翻譯，並覆蓋 en、es 的譯文（同次請求手動給的譯文優先）",
+            "maxLength": 300
           }
         },
         "additionalProperties": false
@@ -18758,7 +19012,7 @@
           },
           "masked": {
             "type": "boolean",
-            "description": "管理者身分一律為 `true`：看不到分析結果（S-02.2）"
+            "description": "教師一律為 `false`"
           },
           "students_participating": {
             "type": "integer",
@@ -18770,6 +19024,50 @@
             "format": "int64"
           }
         }
+      },
+      "ClassDashboard": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Class"
+          },
+          {
+            "$ref": "#/components/schemas/ClassParticipation"
+          }
+        ],
+        "description": "依身分回傳不同內容：教師取得論點分布，管理者只取得參與人數。以 `masked` 分辨。"
+      },
+      "ClassParticipation": {
+        "type": "object",
+        "description": "管理者的班級參與概況：只有人數，沒有主張、理由、分組與未表態的數字（S-02.2）。",
+        "required": [
+          "masked",
+          "students_total",
+          "students_participating",
+          "activities"
+        ],
+        "properties": {
+          "activities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityParticipation"
+            },
+            "description": "排序與教師端相同"
+          },
+          "masked": {
+            "type": "boolean",
+            "description": "管理者一律為 `true`：主張與分析結果被遮蔽，參與人數仍是真實數字"
+          },
+          "students_participating": {
+            "type": "integer",
+            "format": "int64",
+            "description": "至少完成一場活動對話的學生數，計算範圍與教師端相同"
+          },
+          "students_total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       },
       "Classroom": {
         "type": "object",
@@ -18865,7 +19163,7 @@
               "string",
               "null"
             ],
-            "maxLength": 255
+            "maxLength": 100
           },
           "reason": {
             "type": [
@@ -18880,7 +19178,7 @@
               "string",
               "null"
             ],
-            "maxLength": 100
+            "maxLength": 30
           }
         }
       },
@@ -19127,6 +19425,7 @@
           "title",
           "language",
           "ended_at",
+          "turn_count",
           "student_user_id",
           "messages"
         ],
@@ -19165,6 +19464,11 @@
           },
           "title": {
             "type": "string"
+          },
+          "turn_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "對話實際回合數，語音接話可能同一回合有多則學生訊息。"
           }
         }
       },
@@ -19764,7 +20068,8 @@
         ],
         "properties": {
           "email": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 254
           }
         }
       },
@@ -20024,6 +20329,33 @@
         },
         "additionalProperties": false
       },
+      "GrantPoints": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "points",
+          "reason"
+        ],
+        "properties": {
+          "points": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "同一次發放與所有重試必須使用相同 UUID。"
+          }
+        },
+        "additionalProperties": false
+      },
       "Health": {
         "type": "object",
         "required": [
@@ -20244,6 +20576,7 @@
           },
           "errors": {
             "type": "integer",
+            "description": "格式錯誤的總筆數",
             "minimum": 0
           },
           "existing": {
@@ -20254,7 +20587,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/StudentImportError"
-            }
+            },
+            "description": "只列出前 20 筆"
           }
         }
       },
@@ -20581,7 +20915,8 @@
               "string",
               "null"
             ],
-            "description": "沒帶＝保留；`null` 或空白字串＝清除（學生恢復匯入姓名，教師與管理者顯示電子郵件）；上限 30 個字元，不可含控制字元。"
+            "description": "沒帶＝保留；`null` 或空白字串＝清除（學生恢復匯入姓名，教師與管理者顯示電子郵件）；上限 50 個字元，不可含控制字元。",
+            "maxLength": 50
           },
           "language": {
             "type": [
@@ -20892,7 +21227,8 @@
             "items": {
               "$ref": "#/components/schemas/NewLevel"
             },
-            "description": "各級門檻與點數；不可與單級 threshold、points 一起使用"
+            "description": "各級門檻與點數；不可與單級 threshold、points 一起使用",
+            "maxItems": 10
           },
           "name": {
             "$ref": "#/components/schemas/NewText"
@@ -20953,7 +21289,8 @@
             "format": "date-time"
           },
           "description": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 2000
           },
           "opens_at": {
             "type": [
@@ -20963,7 +21300,8 @@
             "format": "date-time"
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 100
           },
           "topic_id": {
             "type": [
@@ -21022,7 +21360,8 @@
           },
           "text_zh_tw": {
             "type": "string",
-            "description": "zh-TW 內文（必填，最多 1000 字）；en、es 由系統翻譯"
+            "description": "zh-TW 內文（必填，最多 300 字）；en、es 由系統翻譯",
+            "maxLength": 300
           }
         },
         "additionalProperties": false
@@ -21042,14 +21381,14 @@
               "string",
               "null"
             ],
-            "maxLength": 255
+            "maxLength": 100
           },
           "year_label": {
             "type": [
               "string",
               "null"
             ],
-            "maxLength": 100
+            "maxLength": 30
           }
         }
       },
@@ -21251,7 +21590,8 @@
         ],
         "properties": {
           "description": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 2000
           },
           "guiding_questions": {
             "type": "array",
@@ -21260,7 +21600,8 @@
             }
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 100
           },
           "translations": {
             "$ref": "#/components/schemas/BTreeMap"
@@ -21402,6 +21743,7 @@
         "type": "object",
         "required": [
           "number",
+          "active",
           "clothes",
           "shoes",
           "accessory",
@@ -21413,6 +21755,10 @@
               "string",
               "null"
             ]
+          },
+          "active": {
+            "type": "boolean",
+            "description": "目前使用中的造型；三套裡固定有一套"
           },
           "clothes": {
             "type": [
@@ -21875,7 +22221,9 @@
           },
           "price": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "maximum": 10000,
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -23588,7 +23936,7 @@
               "string",
               "null"
             ],
-            "description": "思考軌跡的起點：學生最初的想法（AI 改寫）。舊總結、AI 沒給或對話太短時為 null。\n維持對話語言、不翻譯（翻譯請求不得帶對話原文，S-12.1），`translation` 不含此欄"
+            "description": "思考軌跡的起點：學生最初的想法（AI 改寫）。舊總結、AI 沒給或對話太短時為 null。\n維持對話語言、不翻譯（S-12.1），`translation` 不含此欄"
           },
           "status": {
             "type": "string"
@@ -23767,11 +24115,16 @@
         "properties": {
           "goal": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "1–100；每週對話天數最多 7",
+            "maximum": 100,
+            "minimum": 1
           },
           "reward": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "maximum": 10000,
+            "minimum": 1
           }
         },
         "additionalProperties": false
@@ -23952,6 +24305,29 @@
           }
         }
       },
+      "TopicParticipation": {
+        "type": "object",
+        "required": [
+          "topic_id",
+          "title",
+          "students_participating"
+        ],
+        "properties": {
+          "students_participating": {
+            "type": "integer",
+            "format": "int64",
+            "description": "本活動本題有 ready 總結的學生人數，每人只計一次；含事後被移出名單的學生，可能大於 `students_total`"
+          },
+          "title": {
+            "type": "string"
+          },
+          "topic_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "TopicPatch": {
         "type": "object",
         "properties": {
@@ -23959,7 +24335,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 2000
           },
           "guiding_questions": {
             "type": [
@@ -23980,7 +24357,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 100
           },
           "translations": {
             "$ref": "#/components/schemas/BTreeMap"

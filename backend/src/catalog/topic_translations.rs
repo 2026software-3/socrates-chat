@@ -3,10 +3,27 @@ use std::collections::BTreeMap;
 use crate::{
     AppState,
     ai::{AiRequest, ChatRole, ChatTurn, collect_background},
+    catalog::MAX_GUIDING_QUESTION_CHARS,
     error::ApiError,
+    input_text::{Lines, MAX_DESCRIPTION_CHARS, MAX_TITLE_CHARS, TRANSLATION_FACTOR, clean},
 };
 
 pub type Translations = BTreeMap<String, BTreeMap<String, String>>;
+
+/// 譯文上限：原文上限的 `TRANSLATION_FACTOR` 倍，人工與機器譯文共用。
+/// 上限訂定之前建立的長原文以實際長度計算，否則它的譯文永遠過不了、背景會一直重試。
+fn translation_limit(key: &str, source: &str) -> usize {
+    let source_max = match key {
+        "title" => MAX_TITLE_CHARS,
+        "description" => MAX_DESCRIPTION_CHARS,
+        _ => MAX_GUIDING_QUESTION_CHARS,
+    };
+    source_max.max(source.chars().count()) * TRANSLATION_FACTOR
+}
+
+fn checked_translation(key: &str, source: &str, value: &str) -> Option<String> {
+    clean(value, translation_limit(key, source), Lines::Multi)
+}
 
 async fn translate(
     state: &AppState,
@@ -77,7 +94,9 @@ pub async fn prepare(
     if supplied.iter().any(|(language, values)| {
         !matches!(language.as_str(), "en" | "es")
             || values.iter().any(|(key, value)| {
-                value.trim().is_empty() || !fields.iter().any(|(k, _, _)| k == key)
+                !fields.iter().any(|(k, source, _)| {
+                    k == key && checked_translation(key, source, value).is_some()
+                })
             })
     }) {
         return Err(ApiError::bad_request(
@@ -117,7 +136,9 @@ async fn complete_fields(
                 values.insert(key.clone(), value.clone());
             } else {
                 jobs.push(async move {
-                    let value = translate(state, language, source, content).await;
+                    let value = translate(state, language, source, content)
+                        .await
+                        .and_then(|value| checked_translation(key, source, &value));
                     (language, key, value)
                 });
             }
@@ -152,29 +173,50 @@ const SHARE_OF_REQUEST_TIMEOUT_FOR_TRANSLATION: f32 = 0.75;
 const RETRY_BASE: std::time::Duration = std::time::Duration::from_secs(600);
 const RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
 
+struct Backoff {
+    version: u64,
+    failures: u32,
+    retry_at: tokio::time::Instant,
+}
+
+// 只供本程序比較，避免把題目、活動內容與手動譯文長期留在重試表。
+fn content_version(title: &str, items: &[String], translations: &Translations) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    (title, items, translations).hash(&mut hasher);
+    hasher.finish()
+}
+
 #[derive(Default)]
 pub struct TranslationRetries {
-    rows: std::collections::HashMap<(String, uuid::Uuid), (u32, tokio::time::Instant)>,
+    rows: std::collections::HashMap<(String, uuid::Uuid), Backoff>,
 }
 
 impl TranslationRetries {
-    fn waiting(&self, row: &(String, uuid::Uuid)) -> bool {
-        self.rows
-            .get(row)
-            .is_some_and(|(_, retry_at)| tokio::time::Instant::now() < *retry_at)
+    fn waiting(&mut self, row: &(String, uuid::Uuid), version: u64) -> bool {
+        let Some(previous) = self.rows.get(row) else {
+            return false;
+        };
+        if previous.version != version {
+            self.rows.remove(row);
+            return false;
+        }
+        tokio::time::Instant::now() < previous.retry_at
     }
 
-    fn record(&mut self, row: (String, uuid::Uuid), complete: bool) {
-        if complete {
-            self.rows.remove(&row);
-            return;
-        }
-        let failures = self.rows.get(&row).map_or(0, |(count, _)| *count);
+    fn record_failure(&mut self, row: (String, uuid::Uuid), version: u64) {
+        let failures = self.rows.get(&row).map_or(0, |entry| entry.failures);
         let delay = RETRY_BASE
             .saturating_mul(2u32.saturating_pow(failures))
             .min(RETRY_MAX);
-        self.rows
-            .insert(row, (failures + 1, tokio::time::Instant::now() + delay));
+        self.rows.insert(
+            row,
+            Backoff {
+                version,
+                failures: failures.saturating_add(1),
+                retry_at: tokio::time::Instant::now() + delay,
+            },
+        );
     }
 }
 
@@ -203,6 +245,8 @@ pub async fn fill_missing_with(
     use uuid::Uuid;
 
     type Pending = (String, Uuid, String, Vec<String>, Json<Translations>);
+    // 僅在完整掃描成功後清掉已刪除或手動補完的紀錄。
+    let mut pending = std::collections::HashSet::new();
     let mut after: Option<(String, Uuid)> = None;
     loop {
         let rows: Vec<Pending> = sqlx::query_as(
@@ -229,12 +273,15 @@ pub async fn fill_missing_with(
         .fetch_all(&state.pool)
         .await?;
         if rows.is_empty() {
+            retries.rows.retain(|row, _| pending.contains(row));
             return Ok(());
         }
         for (kind, id, title, items, old) in rows {
             after = Some((kind.clone(), id));
             let row = (kind.clone(), id);
-            if retries.waiting(&row) {
+            let version = content_version(&title, &items, &old.0);
+            if retries.waiting(&row, version) {
+                pending.insert(row);
                 continue;
             }
             let mut fields = vec![("title".to_owned(), title.as_str(), false)];
@@ -261,8 +308,11 @@ pub async fn fill_missing_with(
                         .is_some_and(|values| values.contains_key(key))
                 })
             });
-            retries.record(row, complete);
             if translations == compact(old.0.clone()) || translations.is_empty() {
+                if !complete {
+                    pending.insert(row.clone());
+                    retries.record_failure(row, version);
+                }
                 continue;
             }
             let update = if kind == "topic" {
@@ -270,14 +320,20 @@ pub async fn fill_missing_with(
             } else {
                 "UPDATE activities SET translations = $5 WHERE id = $1 AND title = $2 AND ARRAY[description] = $3 AND translations = $4"
             };
-            sqlx::query(update)
+            let written = sqlx::query(update)
                 .bind(id)
-                .bind(title)
-                .bind(items)
+                .bind(&title)
+                .bind(&items)
                 .bind(old)
-                .bind(Json(translations))
+                .bind(Json(&translations))
                 .execute(&state.pool)
                 .await?;
+            if written.rows_affected() == 0 || complete {
+                retries.rows.remove(&row);
+            } else {
+                pending.insert(row.clone());
+                retries.record_failure(row, content_version(&title, &items, &translations));
+            }
         }
     }
 }

@@ -44,11 +44,19 @@ function useFinishedToasts(jobs: ActiveJob[], pathname: string) {
 export function AiJobsIndicator() {
   const t = useT()
   const { pathname } = useLocation()
-  const { jobs } = useActiveJobs(pathname)
+  const { jobs, interrupted, refresh } = useActiveJobs(pathname)
   useFinishedToasts(jobs, pathname)
   const pending = jobs.filter((j) => j.status === 'pending')
   const [open, setOpen] = useState(false)
-  const now = useNow(open && pending.length > 0)
+  const now = useNow(!interrupted && open && pending.length > 0)
+
+  if (interrupted && pending.length > 0) {
+    return (
+      <div role="status" className="type-note px-4 py-2 md:px-7 lg:px-10">
+        <button type="button" className="underline" onClick={refresh}>{t('jobs.interrupted')}</button>
+      </div>
+    )
+  }
 
   if (pending.length === 0) return null
   return (

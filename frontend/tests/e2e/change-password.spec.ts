@@ -61,6 +61,14 @@ test('兩次新密碼不一致、目前密碼錯誤時說明原因，留在原�
   await expect(submit(page)).toBeEnabled()
 })
 
+test('矮手機上表單不蓋住版畫右下的蘇格拉底', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  const main = (await page.getByRole('main').boundingBox())!
+  const card = (await page.getByRole('region', { name: '更改密碼' }).boundingBox())!
+  // 他的頭頂在版畫由下往上 27% 的地方
+  expect(card.y + card.height).toBeLessThanOrEqual(main.y + main.height * 0.73)
+})
+
 test('焦點時下緣的紅粉筆線畫開；減少動態時直接到位', async ({ page }) => {
   await expect(current(page)).not.toBeFocused()
   expect(await chalkLine(page)).toMatchObject({ width: '0px', duration: '0s' })

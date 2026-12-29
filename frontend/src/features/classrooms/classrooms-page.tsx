@@ -19,6 +19,7 @@ import { Textarea } from '@/components/vedute/textarea'
 import { useI18n, useT, errorText } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { formatShortDate } from '@/lib/format'
+import { LIMITS, overLimit } from '@/lib/limits'
 import type { Classroom, ClassroomListItem } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
@@ -63,6 +64,9 @@ function ClassroomForm({
       setError(new Error(t('classrooms.required')))
       return
     }
+    if (overLimit(values.name, LIMITS.title, initial.name) ||
+        overLimit(values.year_label, LIMITS.yearLabel, initial.year_label) ||
+        overLimit(values.description, LIMITS.description, initial.description)) return
     setError(undefined)
     setPending(true)
     try {
@@ -84,7 +88,8 @@ function ClassroomForm({
         id={`${idPrefix}-name`}
         label={t('classrooms.name')}
         required
-        maxLength={255}
+        limit={LIMITS.title}
+        savedValue={initial.name}
         autoComplete="off"
         placeholder={placeholder}
         value={values.name}
@@ -96,14 +101,16 @@ function ClassroomForm({
           <Field
             id={`${idPrefix}-year`}
             label={t('classrooms.year')}
-            maxLength={100}
+            limit={LIMITS.yearLabel}
+            savedValue={initial.year_label}
             value={values.year_label}
             onChange={(event) => setValues({ ...values, year_label: event.target.value })}
           />
           <Textarea
             id={`${idPrefix}-description`}
             label={t('classrooms.description')}
-            maxLength={2000}
+            limit={LIMITS.description}
+            savedValue={initial.description}
             value={values.description}
             onChange={(event) => setValues({ ...values, description: event.target.value })}
           />

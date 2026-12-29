@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import type { ReactElement } from 'react'
-import { MemoryRouter } from 'react-router'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { AppRoutes } from '@/app/routes'
 import { AuthProvider } from '@/auth/auth-context'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -34,6 +34,11 @@ export function apiError(status: number, code: string, requestId = 'req-test-1')
   return HttpResponse.json({ error: { code, request_id: requestId } }, { status })
 }
 
+/** 路由之前就回應的拒絕（限流、忙碌、登入失效）：契約沒有逐一記在每個端點上，所以不宣告為 JSON，略過對照 */
+export function gatewayError(status: number, code: string) {
+  return new HttpResponse(JSON.stringify({ error: { code, request_id: 'req-test-1' } }), { status })
+}
+
 export function pageOf<T>(items: T[], nextCursor: string | null = null, extra: object = {}) {
   return HttpResponse.json({ items, next_cursor: nextCursor, ...extra })
 }
@@ -45,17 +50,19 @@ export function mockMe(me: Me | null) {
 type Options = { route?: string; lang?: Lang }
 
 export function renderApp(ui: ReactElement | null = null, { route = '/', lang = 'zh-TW' }: Options = {}) {
-  return render(
+  const router = createMemoryRouter([{ path: '*', element: ui ?? <AppRoutes /> }], { initialEntries: [route] })
+  const view = render(
     <I18nProvider initial={lang}>
       <AuthProvider>
         <TooltipProvider>
           <AiJobsProvider>
-            <MemoryRouter initialEntries={[route]}>{ui ?? <AppRoutes />}</MemoryRouter>
+            <RouterProvider router={router} />
           </AiJobsProvider>
         </TooltipProvider>
       </AuthProvider>
     </I18nProvider>,
   )
+  return { ...view, router }
 }
 
 /** 打開列或卡片右側的「更多」選單（Vedute MoreMenu），再選其中一項。 */

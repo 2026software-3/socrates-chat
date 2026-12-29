@@ -162,6 +162,19 @@ describe('message edit: edit mode', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('does not send an edit over 4000 characters', async () => {
+    mockDetail(makeDetail({}, history))
+    const calls = mockEdit()
+    renderPage()
+    const input = await startEditing('第一個回答')
+    await userEvent.clear(input)
+    await userEvent.paste('字'.repeat(4001))
+    expect(screen.getByText('目前 4001 字，最多 4000 字，請縮短後再送出。')).toBeInTheDocument()
+    await userEvent.keyboard('{Enter}')
+    expect(calls).toHaveLength(0)
+    expect(input).toHaveValue('字'.repeat(4001))
+  })
+
   it('Escape also cancels editing', async () => {
     mockDetail(makeDetail({}, history))
     renderPage()
@@ -361,5 +374,16 @@ describe('message edit: sending', () => {
     expect(await screen.findByText('這則訊息不能編輯。')).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '修改訊息' })).toHaveValue('修改')
     expect(screen.getByText('第二個追問')).toBeInTheDocument()
+  })
+
+  it('opens a conversation with HTML codes and edits the student text as typed', async () => {
+    const typed = '我打的是 &amp; 和 &#9999999;'
+    mockDetail(makeDetail({ id: 'c1' }, [
+      makeMessage({ id: 'm1', role: 'student', content: typed }),
+      makeMessage({ id: 'm2', role: 'ai', content: '你說的 &#9999999; 是什麼？', question_type: 'clarify' }),
+    ]))
+    renderPage()
+    expect(await screen.findByText('你說的 &#9999999; 是什麼？')).toBeInTheDocument()
+    expect(await startEditing(typed)).toHaveValue(typed)
   })
 })

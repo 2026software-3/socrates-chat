@@ -1,9 +1,9 @@
-import { useState, type FormEvent } from 'react'
-import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { useRef, useState, type FormEvent } from 'react'
+import { Check } from 'lucide-react'
+import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Alert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
+import { Field } from '@/components/vedute/field'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 
@@ -15,11 +15,24 @@ type Result = { kind: 'mismatch' } | { kind: 'error'; error: unknown } | null
  */
 export function ChangePasswordDialog({ open, onOpenChange, onSaved }: { open: boolean; onOpenChange: (open: boolean) => void; onSaved: () => void }) {
   const t = useT()
+  const opener = useRef<HTMLElement | null>(null)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent
+        aria-describedby={undefined}
+        showCloseButton={false}
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        }}
+        onCloseAutoFocus={(event) => {
+          // 視窗由外部狀態開啟，Radix 沒有 trigger 可以還焦點
+          event.preventDefault()
+          opener.current?.focus()
+        }}
+        className="max-h-svh gap-5 overflow-y-auto border border-ink bg-surface p-5 text-ink ring-0 motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none sm:max-w-md md:p-7"
+      >
         <DialogHeader>
-          <DialogTitle>{t('profile.password.title')}</DialogTitle>
+          <DialogTitle className="type-h2! text-ink">{t('profile.password.title')}</DialogTitle>
         </DialogHeader>
         <PasswordForm
           onSaved={() => {
@@ -58,57 +71,53 @@ function PasswordForm({ onSaved }: { onSaved: () => void }) {
     }
   }
 
+  const mismatch = result?.kind === 'mismatch'
   return (
-    <div className="space-y-3">
+    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
       {result ? (
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>{result.kind === 'mismatch' ? t('password.mismatch') : errorText(t, result.error)}</AlertTitle>
-        </Alert>
+        <Alert kind="error" id="settings-pw-error">{mismatch ? t('password.mismatch') : errorText(t, result.error)}</Alert>
       ) : null}
-      <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="settings-pw-current">{t('password.current')}</Label>
-          <Input
-            id="settings-pw-current"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={current}
-            onChange={(e) => setCurrent(e.target.value)}
-          />
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="settings-pw-new">{t('password.new')}</Label>
-          <Input
-            id="settings-pw-new"
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={8}
-            maxLength={128}
-            aria-describedby="settings-pw-hint"
-            value={next}
-            onChange={(e) => setNext(e.target.value)}
-          />
-          <p id="settings-pw-hint" className="text-muted-foreground text-xs">
-            {t('password.hint')}
-          </p>
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="settings-pw-confirm">{t('password.confirm')}</Label>
-          <Input
-            id="settings-pw-confirm"
-            type="password"
-            autoComplete="new-password"
-            required
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-          />
-        </div>
-        <Button type="submit" className="self-start" disabled={busy}>
+      <Field
+        id="settings-pw-current"
+        label={t('password.current')}
+        type="password"
+        autoComplete="current-password"
+        required
+        value={current}
+        onChange={(e) => setCurrent(e.target.value)}
+      />
+      <Field
+        id="settings-pw-new"
+        label={t('password.new')}
+        description={t('password.hint')}
+        type="password"
+        autoComplete="new-password"
+        required
+        minLength={8}
+        maxLength={128}
+        value={next}
+        onChange={(e) => setNext(e.target.value)}
+      />
+      <Field
+        id="settings-pw-confirm"
+        label={t('password.confirm')}
+        type="password"
+        autoComplete="new-password"
+        required
+        aria-invalid={mismatch ? true : undefined}
+        aria-describedby={mismatch ? 'settings-pw-error' : undefined}
+        value={confirm}
+        onChange={(e) => setConfirm(e.target.value)}
+      />
+      <div className="mt-2 flex flex-col-reverse gap-2 md:flex-row md:justify-end md:gap-3">
+        <DialogClose asChild>
+          <Button variant="quiet">{t('common.cancel')}</Button>
+        </DialogClose>
+        <Button type="submit" disabled={busy}>
           {t('password.submit')}
+          <Check aria-hidden="true" />
         </Button>
-      </form>
-    </div>
+      </div>
+    </form>
   )
 }
