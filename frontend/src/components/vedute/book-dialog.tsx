@@ -59,8 +59,8 @@ export function BookDialog({
         <Dialog.Overlay className="fixed inset-0 z-50 bg-ink/48" />
         <Dialog.Content
           ref={contentRef}
-          // scroll-pb：按 Tab 時瀏覽器只把游標那一行捲進來，留白要蓋過固定按鈕列與多行欄位剩下的高度
-          className="fixed inset-x-3 top-1/2 z-50 mx-auto flex max-h-svh max-w-3xl scroll-pb-36 -translate-y-1/2 flex-col gap-4 overflow-auto rounded-sm border border-ink bg-surface p-4 text-ink wrap-anywhere outline-none md:inset-x-6 md:p-7"
+          // scroll-pb：留出固定按鈕列；多行欄位按 Tab 時瀏覽器只把游標那一行捲進來，要再留欄位剩下的高度
+          className="fixed inset-x-3 top-1/2 z-50 mx-auto flex max-h-svh max-w-3xl scroll-pb-24 has-[textarea]:scroll-pb-36 -translate-y-1/2 flex-col gap-4 overflow-auto rounded-sm border border-ink bg-surface p-4 text-ink wrap-anywhere outline-none md:inset-x-6 md:p-7"
           onOpenAutoFocus={() => {
             opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
           }}
