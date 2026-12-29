@@ -36,8 +36,15 @@ export const pigments = definePigments({
   shirt: { wash: 'companion-eye', hatch: 0.6, rim: 0.75 },
   lapel: { wash: 'companion-lapel', hatch: 0.7, rim: 0.75 },
   sage: { wash: 'companion-sage', hatch: 0.9, rim: 1 },
+  cinnabar: { wash: 'companion-cinnabar', hatch: 0.8, rim: 1 },
+  cinnabarHem: { wash: 'companion-cinnabar', hatch: 0.8, rim: 1, hem: 'color-ochra-graphic' },
   red: { wash: 'companion-red', hatch: 0.85, rim: 1 },
   fur: { wash: 'companion-hair', hatch: 0.45, rim: 0.78, cut: 'hair' },
+  // Paint has no outline, so it reads as soaked into the cloth.
+  paintRed: { wash: 'companion-cinnabar', hatch: 0.35, rim: 0 },
+  paintBlue: { wash: 'color-caeruleum', hatch: 0.35, rim: 0 },
+  paintYellow: { wash: 'color-ochra-graphic', hatch: 0.35, rim: 0 },
+  paintGreen: { wash: 'companion-leaf', hatch: 0.35, rim: 0 },
   ivory: { wash: 'color-ochra-wash', hatch: 0, rim: 0 },
 
   // Leather, metal and other materials

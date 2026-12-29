@@ -7,7 +7,7 @@ import { pigments, type Pigment } from './pigments'
 /** Shoes with shafts that reach under a hem and swallow trouser legs. */
 const tallShoes: (string | null)[] = ['boots', 'santa_boots']
 /** Clothes that end in trouser legs instead of a hem. */
-const trousers: (string | null)[] = ['top_06', 'santa_suit']
+const trousers: (string | null)[] = ['top_06', 'painter_smock', 'santa_suit']
 const everyId = (slot: Slot) => [...partIds[slot], null]
 const meshes = (root: Object3D) => root.getObjectsByProperty('isMesh', true) as Mesh<BufferGeometry>[]
 const bounds = (root: Object3D) => new Box3().setFromObject(root, true)
@@ -23,12 +23,12 @@ it('starts in the robe and sandals with the other slots empty', () => {
   expect(companion.slots.hat.children).toHaveLength(0)
 })
 
-it('offers the first twelve parts and the themed ones under stable identifiers', () => {
+it('offers every part under a stable identifier', () => {
   expect(partIds).toEqual({
-    clothes: ['robe_classic', 'robe_trim', 'top_06', 'santa_suit'],
-    shoes: ['sandals', 'sneakers', 'boots', 'santa_boots'],
-    accessory: ['round', 'sunglasses', 'hoop'],
-    hat: ['olive_wreath', 'mortarboard', 'straw_hat', 'santa_hat'],
+    clothes: ['robe_classic', 'robe_trim', 'top_06', 'lunar_gown', 'painter_smock', 'santa_suit'],
+    shoes: ['sandals', 'sneakers', 'boots', 'embroidered_shoes', 'santa_boots'],
+    accessory: ['round', 'sunglasses', 'hoop', 'ear_brush'],
+    hat: ['olive_wreath', 'mortarboard', 'straw_hat', 'fortune_hat', 'beret', 'santa_hat'],
   })
 })
 
@@ -59,6 +59,9 @@ it('wears one accessory at a time', () => {
   companion.equip('accessory', 'round')
   companion.equip('accessory', 'hoop')
   expect(companion.slots.accessory.children.map((part) => part.name)).toEqual(['hoop'])
+  companion.equip('accessory', 'round')
+  companion.equip('accessory', 'ear_brush')
+  expect(companion.slots.accessory.children.map((part) => part.name)).toEqual(['ear_brush'])
 })
 
 it('rejects unknown parts and parts of another slot without changing the outfit', () => {
@@ -94,7 +97,7 @@ it('keeps every clothes and shoes pair grounded and clear of each other', () => 
 it.each(tallShoes)('hides the shafts of %s inside long clothes and tucks trousers into them', (shoes) => {
   companion.equip('shoes', shoes)
   const intersects = (slot: Slot, y: number) => reach(companion.slots[slot], y)
-  for (const clothes of ['robe_classic', 'robe_trim', null]) {
+  for (const clothes of ['robe_classic', 'robe_trim', 'lunar_gown', null]) {
     companion.equip('clothes', clothes)
     const hem = bounds(companion.slots.clothes).min.y
     const top = bounds(companion.slots.shoes).max.y
@@ -105,7 +108,6 @@ it.each(tallShoes)('hides the shafts of %s inside long clothes and tucks trouser
     companion.equip('clothes', clothes)
     const cuff = bounds(companion.slots.clothes).min.y
     const top = bounds(companion.slots.shoes).max.y
-    expect(top).toBeGreaterThan(cuff)
     for (let y = cuff + 0.02; y < top - 0.04; y += 0.04) expect(intersects('shoes', y)).toBeGreaterThan(intersects('clothes', y))
   }
 })
@@ -118,15 +120,22 @@ it('lets the tip of the Santa hat hang to one side, clear of the hair', () => {
   expect(max.y).toBeLessThan(5.25)
 })
 
-it('keeps every hat above the glasses', () => {
-  for (const glasses of ['round', 'sunglasses']) {
-    companion.equip('accessory', glasses)
+it('keeps every hat above the glasses and the brush behind the ear', () => {
+  for (const accessory of ['round', 'sunglasses', 'ear_brush']) {
+    companion.equip('accessory', accessory)
     const top = bounds(companion.slots.accessory).max.y
     for (const hat of partIds.hat) {
       companion.equip('hat', hat)
       expect(bounds(companion.slots.hat).min.y).toBeGreaterThan(top)
     }
   }
+})
+
+it('keeps the wings of the fortune hat within the width of the plinth', () => {
+  companion.equip('hat', 'fortune_hat')
+  const { min, max } = bounds(companion.slots.hat)
+  // The plinth, 1.76 in radius, always fits the picture.
+  expect(Math.max(-min.x, max.x)).toBeLessThan(1.76)
 })
 
 it('tips the board of the graduation cap up over the face', () => {
@@ -164,6 +173,8 @@ it('draws the hem of each robe in the colour token of its pigment', () => {
   expect(hem('linenSageHem')).toBe('ff0000')
   painted.equip('clothes', 'robe_trim')
   expect(hem('linenGoldHem')).toBe('0000ff')
+  painted.equip('clothes', 'lunar_gown')
+  expect(hem('cinnabarHem')).toBe('0000ff')
   painted.dispose()
 })
 

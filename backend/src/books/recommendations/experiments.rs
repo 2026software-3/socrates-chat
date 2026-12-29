@@ -33,19 +33,19 @@ impl ProposalMode {
     pub(super) fn instruction(self, separate_call: bool) -> &'static str {
         match (self, separate_call) {
             (Self::Conditional, _) => {
-                "In the catalog phase, return proposals=[] when selected same-language catalog works already address the main questions and provide useful extension, even with fewer than five works. Otherwise use your knowledge of published books to propose up to five specific books that address the uncovered inquiry, each with title and one author. With no catalog candidates, still propose suitable books based on the discussion or topic."
+                "In the catalog phase, return proposals=[] when selected same-language catalog works already address the main questions and provide useful extension, even with fewer than five works. Otherwise use your knowledge of published books to propose 2–5 reliable specific books that address the uncovered inquiry, each with title and one author. With no catalog candidates, still propose suitable books based on the discussion or topic."
             }
             (Self::Active, _) => {
-                "In the catalog phase, even when the catalog covers the question, also propose 3–5 relevant published works outside the supplied catalog with title and one author when reliable. Prefer fewer to guessing."
+                "In the catalog phase, even when the catalog covers the question, also propose 2–5 relevant published works outside the supplied catalog with title and one author when reliable. Prefer fewer or none to guessing."
             }
             (_, false) => {
                 "Select catalog books only. Return proposals=[]. A separate step handles external proposals."
             }
             (Self::Independent | Self::Parallel, true) => {
-                "Independently propose 3–5 relevant published works with title and one author when reliable. Return picks=[] and content_requests=[]. Prefer fewer to guessing."
+                "Independently propose 2–5 relevant published works with title and one author when reliable. Return picks=[] and content_requests=[]. Prefer fewer or none to guessing."
             }
             (Self::Perspectives, true) => {
-                "Independently propose 3–5 relevant published works with title and one author when reliable. Explore support, challenges and extensions of the student's own thinking without forcing any position. Return picks=[] and content_requests=[]. Prefer fewer to guessing."
+                "Independently propose 2–5 relevant published works with title and one author when reliable. Explore support, challenges and extensions of the student's own thinking without forcing any position. Return picks=[] and content_requests=[]. Prefer fewer or none to guessing."
             }
         }
     }

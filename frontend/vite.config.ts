@@ -42,6 +42,7 @@ function excludeDesignPages(): Plugin {
 const PURE_NODE_TESTS = [
   'scripts/design-lint.test.ts',
   'scripts/frontend-boundaries.test.ts',
+  'scripts/frontend-corrected.test.ts',
   'src/components/vedute/companion/model.test.ts',
   'src/components/vedute/entry/scene.test.ts',
   'src/components/vedute/scales.test.ts',

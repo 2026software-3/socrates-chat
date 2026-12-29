@@ -14,12 +14,12 @@ use crate::{
     auth::{RequireStudent, RequireTeacher},
     classrooms::ai_store::{self as store, MAX_FALLBACKS, ModelRef, SetError},
     classrooms::store as classroom_store,
-    error::ApiError,
-    teacher_keys::store as keys,
+    error::{ApiError, parse_uuid_or_not_found},
+    teacher_keys::{self, store as keys},
 };
 
 const MAX_MODEL_CHARS: usize = 200;
-pub(crate) const FALLBACK_TARGETS: [&str; 3] = ["fallback_1", "fallback_2", "fallback_3"];
+const FALLBACK_TARGETS: [&str; 3] = ["fallback_1", "fallback_2", "fallback_3"];
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -32,10 +32,6 @@ pub fn routes() -> Router<AppState> {
 
 fn verify_scope_key(classroom: Uuid) -> String {
     format!("classroom_ai_verify:{classroom}")
-}
-
-fn parse_id(raw: &str) -> Result<Uuid, ApiError> {
-    Uuid::parse_str(raw).map_err(|_| ApiError::not_found())
 }
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
@@ -109,9 +105,14 @@ async fn owned_classroom(
             "只有教室的教師可管理 AI 設定",
         ));
     }
-    classroom_store::get_visible(&state.pool, parse_id(raw_id)?, cu.user.id, false)
-        .await?
-        .ok_or_else(ApiError::not_found)
+    classroom_store::get_visible(
+        &state.pool,
+        parse_uuid_or_not_found(raw_id)?,
+        cu.user.id,
+        false,
+    )
+    .await?
+    .ok_or_else(ApiError::not_found)
 }
 
 #[utoipa::path(
@@ -142,19 +143,14 @@ fn check_code(reason: ModelCheckError) -> &'static str {
 }
 
 pub(crate) fn check_error(reason: ModelCheckError, target: &'static str) -> ApiError {
-    let (code, message) = match reason {
-        ModelCheckError::AuthFailed => ("model_auth_failed", "供應商拒絕了這把 key"),
-        ModelCheckError::ModelNotFound => ("model_not_found", "找不到這個模型"),
-        ModelCheckError::StreamingUnsupported => {
-            ("model_streaming_unsupported", "這個模型不支援串流")
-        }
-        ModelCheckError::StructuredOutputUnsupported => (
-            "model_structured_output_unsupported",
-            "這個模型不支援結構化輸出",
-        ),
-        ModelCheckError::Other => ("model_check_failed", "模型驗證失敗"),
+    let message = match reason {
+        ModelCheckError::AuthFailed => "供應商拒絕了這把 key",
+        ModelCheckError::ModelNotFound => "找不到這個模型",
+        ModelCheckError::StreamingUnsupported => "這個模型不支援串流",
+        ModelCheckError::StructuredOutputUnsupported => "這個模型不支援結構化輸出",
+        ModelCheckError::Other => "模型驗證失敗",
     };
-    ApiError::bad_request(code, message).with_target(target)
+    ApiError::bad_request(check_code(reason), message).with_target(target)
 }
 
 pub(crate) struct Entry {
@@ -163,7 +159,7 @@ pub(crate) struct Entry {
     pub(crate) model: String,
 }
 
-pub(crate) fn entry(target: &'static str, provider: &str, model: &str) -> Result<Entry, ApiError> {
+fn entry(target: &'static str, provider: &str, model: &str) -> Result<Entry, ApiError> {
     let provider = providers::find(provider)
         .ok_or(ApiError::bad_request("invalid_provider", "不支援這個供應商").with_target(target))?;
     let model = model.trim();
@@ -178,6 +174,25 @@ pub(crate) fn entry(target: &'static str, provider: &str, model: &str) -> Result
         provider,
         model: model.to_owned(),
     })
+}
+
+pub(crate) fn parse_model_entries<'a>(
+    provider: &str,
+    model: &str,
+    fallbacks: impl ExactSizeIterator<Item = (&'a str, &'a str)>,
+) -> Result<Vec<Entry>, ApiError> {
+    if fallbacks.len() > MAX_FALLBACKS {
+        return Err(ApiError::bad_request(
+            "too_many_fallbacks",
+            "備援模型最多 3 個",
+        ));
+    }
+    let mut entries = Vec::with_capacity(1 + fallbacks.len());
+    entries.push(entry("primary", provider, model)?);
+    for (i, (fb_provider, fb_model)) in fallbacks.enumerate() {
+        entries.push(entry(FALLBACK_TARGETS[i], fb_provider, fb_model)?);
+    }
+    Ok(entries)
 }
 
 /// 儲存教室的主模型與備援。會對供應商送出少量請求驗證每個模型（可能產生少量費用），
@@ -213,26 +228,15 @@ pub(crate) async fn put_settings(
     if classroom.is_archived {
         return Err(ApiError::classroom_archived());
     }
-    if body.fallbacks.len() > MAX_FALLBACKS {
-        return Err(ApiError::bad_request(
-            "too_many_fallbacks",
-            "備援模型最多三個",
-        ));
-    }
-    let mut entries = vec![entry("primary", &body.provider, &body.model)?];
-    for (i, f) in body.fallbacks.iter().enumerate() {
-        entries.push(entry(FALLBACK_TARGETS[i], &f.provider, &f.model)?);
-    }
+    let entries = parse_model_entries(
+        &body.provider,
+        &body.model,
+        body.fallbacks
+            .iter()
+            .map(|f| (f.provider.as_str(), f.model.as_str())),
+    )?;
 
-    let cipher = state
-        .config
-        .teacher_key_cipher
-        .as_deref()
-        .ok_or(ApiError::new(
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            "teacher_keys_unavailable",
-            "尚未設定 API key 的加密金鑰，暫時無法儲存 key",
-        ))?;
+    let cipher = teacher_keys::cipher(&state)?;
     let mut secrets = Vec::new();
     for e in &entries {
         let mut usable = keys::keys_for(&state.pool, cipher, cu.user.id, e.provider.id).await?;
@@ -321,25 +325,29 @@ pub(crate) async fn put_settings(
                 for (e, check) in entries.iter().zip(checks) {
                     if let Err(reason) = check {
                         let target = serde_json::json!({ "target": e.target });
-                        let _ = job_store::finish_failed_with(
-                            &state.pool,
-                            job,
-                            check_code(reason),
-                            &target,
-                        )
-                        .await;
+                        crate::error::log_db_failure(
+                            job_store::finish_failed_with(
+                                &state.pool,
+                                job,
+                                check_code(reason),
+                                &target,
+                            )
+                            .await,
+                            "mark classroom AI check failed",
+                        );
                         job_metric.finish("failed");
                         return;
                     }
                 }
                 let outcome = apply_verified(&state, classroom_id, user, &entries).await;
                 let status = if outcome.is_ok() { "ok" } else { "failed" };
-                let _ = match outcome {
+                let finished = match outcome {
                     Ok(()) => {
                         job_store::finish_ready(&state.pool, job, &serde_json::json!({})).await
                     }
                     Err(code) => job_store::finish_failed(&state.pool, job, code).await,
                 };
+                crate::error::log_db_failure(finished, "finish classroom AI check");
                 job_metric.finish(status);
             },
         ),
@@ -428,7 +436,7 @@ pub(crate) async fn get_provider(
     State(state): State<AppState>,
     Path(raw_id): Path<String>,
 ) -> Result<Json<ClassroomProvider>, ApiError> {
-    let id = parse_id(&raw_id)?;
+    let id = parse_uuid_or_not_found(&raw_id)?;
     let member: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM enrollments WHERE classroom_id = $1 AND user_id = $2)",
     )

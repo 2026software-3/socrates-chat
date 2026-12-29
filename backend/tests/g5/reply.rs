@@ -713,3 +713,32 @@ async fn detail_never_returns_conversation_state_newer_than_its_messages(pool: P
         .collect();
     assert_eq!(roles, ["student", "ai"]);
 }
+
+#[test]
+fn a_replaced_reply_finishes_only_itself() {
+    use socrates_chat_backend::chat::reply::{LiveReplies, event};
+    use tokio::sync::mpsc::{self, error::TryRecvError};
+    use uuid::Uuid;
+
+    let replies = LiveReplies::default();
+    let id = Uuid::new_v4();
+    let (old_tx, mut old_rx) = mpsc::unbounded_channel();
+    let (new_tx, mut new_rx) = mpsc::unbounded_channel();
+    let old = replies.start(id, old_tx, None);
+    let new = replies.start(id, new_tx, None);
+
+    replies.finish(old, event("error", json!({"code": "ai_unavailable"})), true);
+    assert!(old_rx.try_recv().is_ok());
+    assert_eq!(old_rx.try_recv().unwrap_err(), TryRecvError::Disconnected);
+    assert!(replies.is_live(id));
+    assert_eq!(new_rx.try_recv().unwrap_err(), TryRecvError::Empty);
+
+    new.delta("嗨");
+    assert!(new_rx.try_recv().is_ok());
+    let mut joined = replies.join(id).expect("the new reply is still joinable");
+    assert!(joined.try_recv().is_ok());
+    replies.finish(new, event("done", json!({})), false);
+    assert!(!replies.is_live(id));
+    assert!(new_rx.try_recv().is_ok());
+    assert!(joined.try_recv().is_ok());
+}

@@ -40,7 +40,7 @@ export const test = base.extend<Fixtures>({
     await run(async (role) => {
       await page.goto('/login')
       await page.getByLabel('學號或電子郵件').fill(ACCOUNTS[role])
-      await page.getByLabel('密碼').fill(PASSWORD)
+      await page.getByLabel('密碼', { exact: true }).fill(PASSWORD)
       await page.getByRole('button', { name: '登入', exact: true }).click()
       await page.waitForURL((url) => url.pathname !== '/login')
     })

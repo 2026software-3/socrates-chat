@@ -140,3 +140,12 @@ export function stroke(parent: Object3D, pigment: PigmentName, radius: number, p
   tube.computeVertexNormals()
   return mesh(parent, tube, pigment)
 }
+
+/** A flat five-petalled plum blossom facing +Z. `size` is the distance from its heart to the middle of a petal. */
+export function blossom(parent: Object3D, petals: PigmentName, heart: PigmentName, size: number) {
+  for (let i = 0; i < 5; i++) {
+    const a = (i * Math.PI * 2) / 5
+    oval(parent, petals, [Math.sin(a) * size, Math.cos(a) * size, 0], [size * 0.52, size * 0.72, size * 0.22], [0, 0, -a])
+  }
+  oval(parent, heart, [0, 0, size * 0.16], [size * 0.36, size * 0.36, size * 0.2])
+}

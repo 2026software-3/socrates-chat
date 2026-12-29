@@ -2,9 +2,10 @@ import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { building } from './agora'
 import { above, rail, stand, stops, type Shot, type Stand } from './camera'
-import { framing, mapShot, type Framing, type Screen } from './framing'
+import { framing, mapShot, phoneForm, type Framing, type Screen } from './framing'
 import { modeOf } from './layout'
-import { places, worldX, worldZ, type Place } from './plan'
+import { PLAN, places, worldX, worldZ, type Place } from './plan'
+import type { Cutout, Print } from './passage'
 import { createRoute, type Route } from './route'
 import type { Veduta } from './veduta'
 
@@ -50,7 +51,7 @@ const opening = {
 export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail, isBusy }: Options) {
   const find = <T extends HTMLElement = HTMLElement>(name: string) => root.querySelector<T>(`.entry-${name}`)!
   const page = document.documentElement
-  const view = find('view'), login = find('login'), story = find('story'), tag = find('tag')
+  const view = find('view'), login = find('login'), story = find('story'), tag = find('tag'), top = find('top')
   const coarse = window.matchMedia('(pointer: coarse)')
   const life = new AbortController()
   const listen = { signal: life.signal }, passive = { signal: life.signal, passive: true }
@@ -70,7 +71,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   let screen: Screen = { width: 1, height: 1, visible: 1, mode: 'desk', formTop: 0 }
   let place: Framing = framing(screen)
   let pace = 16, slow = 0
-  let titleEnd = 0, talkTop = 0, time = 0, gaze = 0, shownPlace: Place | null = null
+  let titleEnd = 0, talkTop = 0, tallest = 0, time = 0, gaze = 0, shownPlace: Place | null = null
 
   const sideBySide = () => screen.mode === 'desk' || screen.mode === 'low'
   const phone = () => screen.mode === 'phone'
@@ -174,13 +175,14 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     if (next !== shownPlace) onPlace((shownPlace = next))
     if (!next) return
     const left = Math.min(screen.width - tag.offsetWidth - 8, pointer.x + 16)
-    tag.style.transform = `translate(${left}px, ${clamp(8, screen.height - 70, pointer.y - 66)}px)`
+    const under = top.getBoundingClientRect().bottom + 8 // 靠近頁首的建築，標籤不被頁首蓋住
+    tag.style.transform = `translate(${left}px, ${clamp(under, screen.height - 70, pointer.y - 66)}px)`
   }
 
   // 停在登入、畫面沒有變化時就不重畫，手機不會一直發熱
-  let last = '', calm = 0
+  let last = '', calm = 0, printed = false // printed：登入成功、已經印成圖，不必再畫
   const tick = (_time: number, elapsed: number) => {
-    if (document.hidden) return
+    if (document.hidden || printed) return
     if (v.live) {
       const now = [...Object.values(v), ...Object.values(shot), man.tall, screen.width, screen.height, pointer.on, pointer.scene && pointer.x, pointer.scene && pointer.y, !!veduta].join()
       calm = now === last ? calm + 1 : 0
@@ -210,9 +212,11 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     gauge.remove()
     screen = { width, height: view.clientHeight || window.innerHeight, visible, mode, formTop: 0 }
     login.style.removeProperty('--entry-form')
+    login.style.removeProperty('--entry-airy')
     if (!sideBySide()) {
-      const bottom = phone() ? visible * 0.56 : visible
-      screen.formTop = Math.round(Math.max(phone() ? 150 : 420, Math.min(visible - login.offsetHeight, bottom)))
+      const bottom = phone() ? phoneForm(width) : visible, needed = Math.ceil(login.getBoundingClientRect().height)
+      screen.formTop = Math.floor(Math.max(phone() ? 150 : 420, Math.min(visible - needed, bottom)))
+      login.style.setProperty('--entry-airy', `${login.firstElementChild!.clientHeight + 120}px`)
       login.style.setProperty('--entry-form', `${screen.formTop}px`)
     }
     veduta?.resize(screen.width, screen.height)
@@ -224,6 +228,10 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
 
   let timeline: gsap.core.Timeline, trigger: ScrollTrigger
 
+  /** 對話最高的一句；換語言或字型載好時會變 */
+  const lines = [...root.querySelectorAll<HTMLElement>('.entry-say')]
+  const tallestLine = () => Math.max(...lines.map((line) => line.offsetHeight))
+
   function build() {
     const { width: W, height: H } = screen, small = phone(), side = sideBySide()
     const views = stops(small), { near, far, full, end, map } = place
@@ -234,8 +242,15 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
       const { y } = veduta.project(worldX(step.x), place.tall * 0.36, worldZ(step.y))
       place.dot = Math.min(place.dot, (y - (side ? (screen.mode === 'low' ? 56 : 72) : titleEnd + 16)) / 7.4)
     }
-    if (!side) { // 對話貼著圓的上緣
-      const top = Math.max(far.y - far.r * 1.07 - (small ? 14 : 26), small ? 186 : 260)
+    if (!side) { // 對話貼著圓的上緣，最高的一句也不頂到頁首
+      const gap = small ? 14 : 26, bar = small ? 84 : 100
+      tallest = tallestLine()
+      const top = Math.max(far.y - far.r * 1.07 - gap, small ? 186 : 260, bar + tallest)
+      for (const circle of [near, far]) { // 放不下時圓從上面縮小，下緣留在原處
+        const bottom = circle.y + circle.r
+        circle.r = Math.min(circle.r, (bottom - top - gap) / 2.07)
+        circle.y = bottom - circle.r
+      }
       talkTop = top - 56
       root.style.setProperty('--entry-talk', `${top}px`)
     }
@@ -260,7 +275,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
       tl.to(shot, vars, at)
     }
     const hero = find('hero'), cue = find('cue'), whole = find('full'), banner = whole.querySelector('h2')!
-    const [say1, ask1, say2, ask2, say3, ask3, say4] = [...root.querySelectorAll('.entry-say')] as [Element, Element, Element, Element, Element, Element, Element]
+    const [say1, ask1, say2, ask2, say3, ask3, say4] = lines as Element[] as [Element, Element, Element, Element, Element, Element, Element]
 
     gsap.set([hero, cue], { opacity: 1 })
     tl.to(hero, { opacity: 0, ...(side ? { x: -30 } : { y: -18 }), duration: 2.6, ease: 'power1.in' }, 0.5).to(v, { roam: 0, duration: 2 }, 0.3)
@@ -378,7 +393,9 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
       },
       onComplete: () => {
         glide = null
-        if (heading === STOPS.at(-1)) focusForm() // 箭頭收起了，焦點接到表單
+        if (heading !== STOPS.at(-1)) return
+        ScrollTrigger.update() // 掉格時最後一格直接跳到底，表單要先解除 inert 才接得到焦點
+        focusForm() // 箭頭收起了，焦點接到表單
       },
     })
   }
@@ -444,6 +461,48 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
       phase = 'story'
       enter({ instant: true, focus: false })
     } else page.classList.remove('entry-held')
+  }
+
+  /** 從畫布剪下一個圓；超出畫面的部分留空 */
+  function cut(x: number, y: number, r: number): Cutout {
+    const scale = canvas.width / screen.width
+    const left = Math.max(0, x - r), top = Math.max(0, y - r)
+    const width = Math.min(screen.width, x + r) - left, height = Math.min(screen.height, y + r) - top
+    const picture = document.createElement('canvas')
+    picture.width = Math.round(width * scale)
+    picture.height = Math.round(height * scale)
+    const context = picture.getContext('2d')!
+    context.setTransform(scale, 0, 0, scale, -left * scale, -top * scale)
+    context.beginPath()
+    context.arc(x, y, r, 0, Math.PI * 2)
+    context.save()
+    context.clip()
+    context.drawImage(canvas, 0, 0, screen.width, screen.height)
+    context.restore()
+    return { picture, left, top, width, height }
+  }
+
+  /** 登入成功時，把句點圈住的地圖印成一張圖；地圖還沒壓平就不印 */
+  function print(): Print | null {
+    if (!veduta || !v.live) return null
+    draw(0) // WebGL 的畫面只留到這一格結束，重畫後馬上抄下來
+    const west = veduta.project(worldX(0), 0, 0), east = veduta.project(worldX(PLAN.width), 0, 0)
+    const north = veduta.project(0, 0, worldZ(0)), south = veduta.project(0, 0, worldZ(PLAN.height))
+    const map = { x: (west.x + east.x) / 2, y: (north.y + south.y) / 2, width: east.x - west.x, height: south.y - north.y }
+    const ring = { x: disc.x, y: disc.y, r: v.r + v.rim / 2, rim: v.rim }, { width: W, height: H } = screen
+    const at = { x: ring.x, y: ring.y } // 圓心在畫布上的位置
+    printed = true
+    // 直放手機的圓比畫面大：畫布加寬、圓移到中間，把畫面外的部分也畫出來。鏡頭的遠近不變，線條和原本的完全重合
+    if (ring.x < ring.r || ring.y < ring.r) {
+      screen.width = Math.ceil(ring.r * 2)
+      Object.assign(at, { x: screen.width / 2, y: H / 2 })
+      Object.assign(shot, { ox: (shot.ox * W + W / 2 - ring.x) / screen.width, oy: shot.oy + ring.y / H - 0.5 })
+      veduta.resize(screen.width, H)
+    }
+    Object.assign(v, { r: Math.hypot(screen.width, H), rim: 0 }) // 黑圈在路上就淡掉，要和地圖分開
+    draw(0)
+    const flying = cut(at.x, at.y, ring.r - 0.5)
+    return { flying: { ...flying, left: flying.left + ring.x - at.x, top: flying.top + ring.y - at.y }, ring, map }
   }
 
   // ---- 開始 ----
@@ -555,22 +614,30 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     built = { width, height }
     rebuild(true)
   }, listen)
-  // 公告或示範帳號晚一點才出現，表單變高：還沒看到登入時先重排好
+  // 公告、示範帳號或錯誤訊息晚一點才出現，表單放不下：地圖讓出位置。已經在登入時只讓不收，畫面不會來回跳
   let formHeight = 0
   const grown = new ResizeObserver(([entry]) => {
     const height = Math.round(entry!.contentRect.height)
-    if (formHeight && height !== formHeight && phase === 'story' && !quick && !sideBySide()) rebuild(true)
+    const keyboard = coarse.matches && window.innerHeight < built.height * 0.75 // 鍵盤開著時量不準，先讓表單自己捲動
+    const wanted = phase === 'story' ? height !== formHeight && !quick : height > formHeight
+    if (formHeight && wanted && !sideBySide() && !keyboard && !printed) rebuild(true)
     formHeight = height
   })
   if (login.firstElementChild) grown.observe(login.firstElementChild)
+  const reworded = new ResizeObserver(() => {
+    if (tallestLine() !== tallest && !sideBySide() && !(phase === 'story' && quick) && !printed) rebuild(true)
+  })
+  for (const line of lines) reworded.observe(line)
 
   return {
     toggle: () => (phase === 'story' ? enter() : back()),
     next,
+    print,
     dispose() {
       life.abort()
       stopGlide()
       grown.disconnect()
+      reworded.disconnect()
       window.clearTimeout(lost)
       window.clearTimeout(release)
       gsap.ticker.remove(tick)

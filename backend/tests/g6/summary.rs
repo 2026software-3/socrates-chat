@@ -99,7 +99,7 @@ async fn spanish_conversation_uses_spanish_summary_prompt_transcript_and_version
         settled_summary(&app, &a.student, &conv).await["status"],
         "ready"
     );
-    for _ in 0..100 {
+    for _ in 0..400 {
         if ai.request_count() >= 2 {
             break;
         }

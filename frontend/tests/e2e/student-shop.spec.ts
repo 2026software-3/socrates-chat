@@ -132,9 +132,10 @@ test('tries on parts of different categories before unlocking them', async ({ pa
   await expect(hat.getByRole('button', { name: '卸下' })).toBeFocused()
   await expect(page.getByText('試穿中：休閒西裝和草帽')).toBeVisible()
   await expect(figure).toBeInViewport()
+  // 先捲回頂端：頁籤被頂部固定列遮住一半時，axe 會誤判成觸控範圍太小。
+  await page.evaluate(() => window.scrollTo(0, 0))
   await expectNoA11yViolations(page)
   await hat.getByRole('button', { name: '卸下' }).blur()
-  await page.evaluate(() => window.scrollTo(0, 0))
   await expectScreenshot(page, 'student-shop-try-on.png')
 
   await page.getByRole('button', { name: '結束試穿' }).click()

@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Badge } from '@/components/ui/badge'
 
@@ -7,6 +8,19 @@ const tones = {
   inactive: 'border-ink-faint bg-transparent text-ink-soft',
 }
 
-export function StatusChip({ tone, children }: { tone: keyof typeof tones; children: string }) {
-  return <Badge variant="outline" className={cn('vedute-status-chip', tones[tone])}>{children}</Badge>
+export function StatusChip({
+  tone,
+  icon: Icon,
+  children,
+}: {
+  tone: keyof typeof tones
+  icon?: LucideIcon
+  children: string
+}) {
+  return (
+    <Badge variant="outline" className={cn('vedute-status-chip', Icon && 'inline-flex items-center gap-1.5', tones[tone])}>
+      {Icon && <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
+      {children}
+    </Badge>
+  )
 }

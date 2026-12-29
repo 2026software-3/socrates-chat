@@ -26,7 +26,8 @@ function photographPart(slot: Slot, id: string, studio: Studio) {
   const camera = new PerspectiveCamera(24, 1, 0.1, 50)
   // Shoes and the flat board of the graduation cap only read from above.
   const height = slot === 'shoes' || id === 'mortarboard' ? 0.55 : 0.16
-  const direction = new Vector3(0.32, height, 1).normalize()
+  // The brush points forward, so it only reads from the side.
+  const direction = (id === 'ear_brush' ? new Vector3(-1, 0.25, 0.25) : new Vector3(0.32, height, 1)).normalize()
   camera.position.copy(center).addScaledVector(direction, (radius * 1.04) / Math.sin((12 * Math.PI) / 180))
   camera.lookAt(center)
   studio.light.set(-0.4, 1, 0.9).normalize()
@@ -47,12 +48,18 @@ export function photograph(only: string[]) {
   const studio = { light: new Vector3(), color: (token: string) => styles.getPropertyValue(`--${token}`).trim() }
   const images: Record<string, string> = {}
   const wanted = (id: string) => !only.length || only.includes(id)
-  if (wanted('default')) {
+  if (wanted('default') || wanted('dialogue')) {
     const canvas = document.createElement('canvas')
     const view = createView(canvas)
     view.equip(defaultOutfit)
-    view.draw(512, 768, 0)
-    images['companion-default.webp'] = webp(canvas)
+    if (wanted('default')) {
+      view.draw(512, 768, 0)
+      images['companion-default.webp'] = webp(canvas)
+    }
+    if (wanted('dialogue')) {
+      view.draw(480, 660, 0, { portrait: true })
+      images['companion-default-dialogue.webp'] = webp(canvas)
+    }
     view.dispose()
   }
   for (const slot of slots) {

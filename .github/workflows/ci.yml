@@ -67,6 +67,17 @@ jobs:
             echo "scripts=$scripts"
           } >> "$GITHUB_OUTPUT"
 
+  pattern-lint:
+    name: Pattern lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node --test scripts/pattern-lint/lint.test.mjs
+      - run: node scripts/pattern-lint/lint.mjs
+
   backend-lint:
     name: Backend (fmt, clippy)
     needs: changes
@@ -301,6 +312,7 @@ jobs:
       - run: .github/scripts/maintainers.test.sh
       - run: .github/scripts/report-nightly.test.sh
       - run: .github/scripts/codeql-scan-needed.test.sh
+      - run: .github/scripts/approval.test.sh
       - run: bash scripts/db-access/test-db-access.sh
       - run: python3 -m unittest discover -s scripts/security-scan
 
@@ -309,12 +321,13 @@ jobs:
   gate:
     name: CI Gate
     runs-on: ubuntu-latest
-    needs: [changes, backend-lint, backend-audit, backend, frontend, frontend-e2e, scripts]
+    needs: [changes, pattern-lint, backend-lint, backend-audit, backend, frontend, frontend-e2e, scripts]
     if: always()
     steps:
       - name: Verify all triggered CI jobs succeeded
         env:
           CHANGES: ${{ needs.changes.result }}
+          PATTERN_LINT: ${{ needs.pattern-lint.result }}
           BACKEND_LINT: ${{ needs.backend-lint.result }}
           BACKEND_AUDIT: ${{ needs.backend-audit.result }}
           BACKEND: ${{ needs.backend.result }}
@@ -325,6 +338,7 @@ jobs:
           failed=0
           for pair in \
             "changes=$CHANGES" \
+            "pattern-lint=$PATTERN_LINT" \
             "backend-lint=$BACKEND_LINT" \
             "backend-audit=$BACKEND_AUDIT" \
             "backend=$BACKEND" \

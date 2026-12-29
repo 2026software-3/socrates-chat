@@ -27,7 +27,7 @@ function mockHealth(build: (days: string) => HealthView | Response = () => healt
   const periods: string[] = []
   server.use(
     http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [] })),
-    http.get('/api/dashboard/class', () => HttpResponse.json({ masked: false, students_total: 0, students_participating: 0, completed: 0, activities: [] })),
+    http.get('/api/dashboard/class', () => HttpResponse.json({ masked: true, students_total: 0, students_participating: 0, activities: [] })),
     http.get('/api/topics', () => HttpResponse.json([])),
     http.get('/api/admin/status', () =>
       HttpResponse.json({
@@ -49,9 +49,8 @@ function mockHealth(build: (days: string) => HealthView | Response = () => healt
   return periods
 }
 
-function block(): HTMLElement {
-  return screen.getByRole('region', { name: '服務健康度' })
-}
+const block = () => screen.getByRole('region', { name: '整體狀態' })
+const details = () => screen.getByText('系統細節').closest('details')!
 
 describe('service health block on the admin home page', () => {
   it('shows the overall status and every indicator for the last 24 hours', async () => {
@@ -59,22 +58,25 @@ describe('service health block on the admin home page', () => {
     const periods = mockHealth()
     renderApp(<AdminHome />)
 
-    expect(await within(block()).findByText('4 個中 3 個正常')).toBeInTheDocument()
+    const b = within(await screen.findByRole('region', { name: '整體狀態' }))
     expect(periods).toEqual(['1'])
-    const b = within(block())
     expect(b.getByTestId('overall-status')).toHaveTextContent('正常')
-    expect(b.getByText('回應 3 毫秒')).toBeInTheDocument()
-    expect(b.getByRole('link', { name: '查看服務' })).toHaveAttribute('href', '/admin/services')
-    expect(b.getByText('使用中 1／閒置 3／上限 10')).toBeInTheDocument()
-    expect(b.getByText('已運行 3 天 4 小時')).toBeInTheDocument()
-    expect(b.getByText('版本 abc1234')).toBeInTheDocument()
-    expect(b.getByText('關閉')).toBeInTheDocument()
     expect(b.getByText('12,345')).toBeInTheDocument()
     expect(b.getByText('1.23%')).toBeInTheDocument()
     expect(b.getByText('480 毫秒')).toBeInTheDocument()
-    expect(b.getByRole('link', { name: '3' })).toHaveAttribute('href', '/admin/complaints?status=open')
-    expect(b.getByRole('link', { name: '2' })).toHaveAttribute('href', '/admin/diagnostics/fingerprints')
-    expect(b.getByRole('link', { name: /關閉/ })).toHaveAttribute('href', '/admin/announcements')
+    expect(b.getByRole('link', { name: /周邊服務異常/ })).toHaveAttribute('href', '/admin/services')
+    expect(b.getByRole('link', { name: /未處理客訴/ })).toHaveAttribute('href', '/admin/complaints?status=open')
+    expect(b.getByRole('link', { name: /錯誤指紋數/ })).toHaveAttribute('href', '/admin/diagnostics/fingerprints')
+
+    expect(details()).not.toHaveAttribute('open')
+    const d = within(details())
+    expect(d.getByText('回應 3 毫秒')).toBeInTheDocument()
+    expect(d.getByText('4 個中 3 個正常')).toBeInTheDocument()
+    expect(d.getByText('查看服務').closest('a')).toHaveAttribute('href', '/admin/services')
+    expect(d.getByText('使用中 1／閒置 3／上限 10')).toBeInTheDocument()
+    expect(d.getByText('已運行 3 天 4 小時')).toBeInTheDocument()
+    expect(d.getByText('版本 abc1234')).toBeInTheDocument()
+    expect(d.getByText('關閉').closest('a')).toHaveAttribute('href', '/admin/announcements')
   })
 
   it.each([
@@ -84,7 +86,22 @@ describe('service health block on the admin home page', () => {
     mockMe(makeMe({ admin: true }))
     mockHealth(() => health({ status }))
     renderApp(<AdminHome />)
-    await waitFor(() => expect(within(block()).getByTestId('overall-status')).toHaveTextContent(label))
+    expect(await screen.findByTestId('overall-status')).toHaveTextContent(label)
+  })
+
+  it('says why the overall status is degraded', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockHealth(() => health({ status: 'degraded', requests: { total: 100, error_5xx_ratio: 0, p95_ms: 5000 } }))
+    renderApp(<AdminHome />)
+    expect(await screen.findByText('4 個周邊服務中有 1 個異常')).toBeInTheDocument()
+    expect(within(block()).getByText('p95 耗時超過 3 秒')).toBeInTheDocument()
+  })
+
+  it('shows an open maintenance mode without opening the details', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockHealth(() => health({ maintenance: true }))
+    renderApp(<AdminHome />)
+    expect(await screen.findByRole('link', { name: '維護模式開啟中' })).toHaveAttribute('href', '/admin/announcements')
   })
 
   it('follows the existing period selector', async () => {
@@ -92,7 +109,7 @@ describe('service health block on the admin home page', () => {
     const periods = mockHealth((days) => health({ period_days: Number(days) }))
     const user = userEvent.setup()
     renderApp(<AdminHome />)
-    await within(block()).findByText('已運行 3 天 4 小時')
+    await screen.findByText('已運行 3 天 4 小時')
     await user.click(screen.getByRole('button', { name: '最近 7 天' }))
     await user.click(screen.getByRole('button', { name: '最近 30 天' }))
     await waitFor(() => expect(periods).toEqual(['1', '7', '30']))
@@ -102,16 +119,17 @@ describe('service health block on the admin home page', () => {
     mockMe(makeMe({ admin: true }))
     mockHealth(() => health({ requests: null }))
     renderApp(<AdminHome />)
-    await within(block()).findByText('已運行 3 天 4 小時')
+    await screen.findByText('已運行 3 天 4 小時')
     expect(within(block()).getAllByText('尚無資料')).toHaveLength(3)
   })
 
   it('keeps the block usable when statistics cannot be read', async () => {
     mockMe(makeMe({ admin: true }))
-    mockHealth(() => health({ stats_available: false, requests: null, database: { status: 'unhealthy', response_time_ms: null } }))
+    mockHealth(() => health({ status: 'unhealthy', stats_available: false, requests: null, database: { status: 'unhealthy', response_time_ms: null } }))
     renderApp(<AdminHome />)
-    expect(await within(block()).findByText('統計資料暫時無法讀取。')).toBeInTheDocument()
+    expect(await screen.findByText('統計資料暫時無法讀取。')).toBeInTheDocument()
     expect(within(block()).getAllByText('異常').length).toBeGreaterThan(0)
+    expect(within(block()).getByText('資料庫連不上')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '系統概況' })).toBeInTheDocument()
   })
 
@@ -125,10 +143,10 @@ describe('service health block on the admin home page', () => {
     )
     const user = userEvent.setup()
     renderApp(<AdminHome />)
-    expect(await within(block()).findByRole('alert')).toBeInTheDocument()
-    expect(await within(block()).findByText('無法讀取服務健康度；以下是公開健康檢查的結果。')).toBeInTheDocument()
-    await user.click(within(block()).getByRole('button', { name: '重試' }))
-    expect(await within(block()).findByText('已運行 3 天 4 小時')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(await screen.findByText('無法讀取服務健康度；以下是公開健康檢查的結果。')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重試' }))
+    expect(await screen.findByText('已運行 3 天 4 小時')).toBeInTheDocument()
   })
 
   it('shows a loading state while waiting', async () => {
@@ -141,6 +159,6 @@ describe('service health block on the admin home page', () => {
       }),
     )
     renderApp(<AdminHome />)
-    expect(await within(block()).findByRole('status')).toBeInTheDocument()
+    expect(await within(await screen.findByRole('region', { name: '系統概況' })).findByRole('status')).toBeInTheDocument()
   })
 })

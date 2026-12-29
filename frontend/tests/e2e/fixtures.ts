@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { test as base, expect, type Page } from '@playwright/test'
+import { test as base, expect, type Locator, type Page } from '@playwright/test'
 import { E2E_ACCOUNTS, E2E_PASSWORD, type E2eRole } from '../../src/test/e2e-accounts'
 
 export { expect }
@@ -29,9 +29,10 @@ export const test = base.extend<Fixtures>({
     await run(async (role) => {
       await page.goto('/login')
       await page.getByLabel('學號或電子郵件').fill(E2E_ACCOUNTS[role])
-      await page.getByLabel('密碼').fill(E2E_PASSWORD)
+      await page.getByLabel('密碼', { exact: true }).fill(E2E_PASSWORD)
       await page.getByRole('button', { name: '登入', exact: true }).click()
       await page.waitForURL((url) => url.pathname !== '/login')
+      await page.mouse.move(0, 0) // 滑鼠還停在剛才的登入按鈕上，內頁同一個位置的按鈕會變成滑過的樣子
     })
   },
 })
@@ -64,8 +65,18 @@ async function settleSelectText(page: Page) {
   })
 }
 
-/** 整頁（或視窗覆蓋層）截圖比對：先等字型載入完成，避免字型還在下載時截到後備字型。 */
-export async function expectScreenshot(page: Page, name: string, { fullPage = true }: { fullPage?: boolean } = {}) {
-  await settleSelectText(page)
-  await expect(page).toHaveScreenshot(name, { fullPage })
+/** 整頁、視窗覆蓋層或單一元件的截圖比對：先等字型載入完成，避免字型還在下載時截到後備字型。 */
+export async function expectScreenshot(target: Page | Locator, name: string, { fullPage = true }: { fullPage?: boolean } = {}) {
+  if ('goto' in target) {
+    await settleSelectText(target)
+    // A dialogue portrait can still be loading its renderer when the rest of the page is ready.
+    const portrait = target.locator('.dialogue-portrait')
+    if (await portrait.count()) {
+      await portrait.locator('img').evaluate(img => (img as HTMLImageElement).decode(), undefined, { timeout: 20_000 })
+    }
+    await expect(target).toHaveScreenshot(name, { fullPage })
+  } else {
+    await settleSelectText(target.page())
+    await expect(target).toHaveScreenshot(name)
+  }
 }
