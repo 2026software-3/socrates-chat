@@ -36,9 +36,11 @@ const accountBlock = () => localStorage.getItem(E2E_ACCOUNT_BLOCK_KEY) as E2eAcc
 
 function me(role: E2eRole): Me {
   const pending = accountBlock() === 'pending'
-  const previewLocale = role === 'teacher' && location.pathname.startsWith('/teacher/classrooms/') && location.pathname.includes('/conversations/')
+  const previewLocale = role === 'teacher' && (location.pathname === '/teacher/summaries' ||
+    (location.pathname.startsWith('/teacher/classrooms/') && (location.pathname.includes('/conversations/') ||
+      sessionStorage.getItem(TRANSCRIPT_SCENARIO)?.startsWith('summaries'))))
     ? sessionStorage.getItem('e2e-transcript-locale')
-    : /^\/conversations\/dialogue-(en|es)$/.exec(location.pathname)?.[1]
+    : /^\/conversations\/(?:dialogue|explore)-(en|es)$/.exec(location.pathname)?.[1]
   return {
     id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
     email: E2E_ACCOUNTS[role],

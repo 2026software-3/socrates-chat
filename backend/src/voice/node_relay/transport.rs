@@ -14,6 +14,7 @@ use tokio_tungstenite::{
         self, Message as NodeFrame,
         client::IntoClientRequest,
         http::{HeaderValue, StatusCode, header},
+        protocol::WebSocketConfig,
     },
 };
 
@@ -28,6 +29,14 @@ pub type NodeSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// 連上節點後等 `session.ready` 的時間。
 const READY_TIMEOUT: Duration = Duration::from_secs(3);
+/// 節點單則事件的上限；語音分塊與逐字稿事件都遠小於此值。
+const MAX_NODE_EVENT_BYTES: usize = 4 * 1024 * 1024;
+
+fn socket_limits() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_NODE_EVENT_BYTES))
+        .max_frame_size(Some(MAX_NODE_EVENT_BYTES))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[doc(hidden)]
@@ -89,7 +98,12 @@ pub async fn connect(
     // 關閉 Nagle：語音事件是小封包，否則每次都會多停頓約 40 ms（與節點端的 TCP_NODELAY 配對）
     let connected = tokio::time::timeout(
         CONNECT_TIMEOUT,
-        tokio_tungstenite::connect_async_tls_with_config(request, None, true, tls_connector()),
+        tokio_tungstenite::connect_async_tls_with_config(
+            request,
+            Some(socket_limits()),
+            true,
+            tls_connector(),
+        ),
     )
     .await;
     let (mut socket, _) = match connected {

@@ -159,7 +159,7 @@ export function AreaSubTabs({ tabs, pathname, className }: AreaSubTabsProps) {
     <nav
       aria-label={t('shell.nav.subPages')}
       className={cn(
-        'flex gap-7 overflow-x-auto border-b border-ink-faint px-4 md:px-7 lg:px-10',
+        'flex gap-7 overflow-x-auto overflow-y-hidden border-b border-ink-faint px-4 md:px-7 lg:px-10',
         className,
       )}
     >
