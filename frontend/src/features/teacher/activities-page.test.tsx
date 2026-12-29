@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { classroom, mockClassrooms, ROOM_A, renderTeacherPage } from '@/features/teacher/test-helpers'
 import type { Activity, ListedActivity, Topic } from '@/lib/types'
@@ -162,7 +162,9 @@ describe('Vedute classroom activity management', () => {
     const rooms: (string | null)[] = []
     mockList([])
     server.use(http.get('/api/activities', ({ request }) => {
-      rooms.push(new URL(request.url).searchParams.get('classroom_id'))
+      const query = new URL(request.url).searchParams
+      if (query.has('closes_before')) return pageOf([])
+      rooms.push(query.get('classroom_id'))
       return rooms.length === 1 ? apiError(500, 'internal') : pageOf([act()])
     }))
     setupInClassroom()
@@ -1049,6 +1051,23 @@ describe('ActivitiesPanel', () => {
     expect(await within(screen.getByRole('list', { name: '所有活動' })).findByText('進行中')).toBeInTheDocument()
   })
 
+  it('rechecks the deadline if the teacher waits before confirming reopening', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-02T01:00:00Z'), toFake: ['Date'] })
+    try {
+      const deadline = '2026-11-02T02:00:00Z'
+      mockList([act({ status: 'closed', closes_at: deadline })])
+      setup()
+      await userEvent.click(await screen.findByRole('button', { name: '重新開放' }))
+      await screen.findByRole('button', { name: '確認重新開放' })
+      vi.setSystemTime(new Date(deadline))
+      await confirmAs('確認重新開放')
+      const warning = await screen.findByRole('alertdialog', { name: '截止時間已過' })
+      expect(within(warning).getByRole('button', { name: '取消' })).toHaveFocus()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it.each([
     { status: 'closed' as const, button: '重新開放' },
     { status: 'draft' as const, button: '發布' },
@@ -1077,6 +1096,7 @@ describe('ActivitiesPanel', () => {
     await userEvent.click(within(warning).getByRole('button', { name: '修改時間' }))
 
     const editor = await screen.findByRole('dialog', { name: '編輯活動' })
+    expect(within(editor).getByLabelText('結束時間（選填）')).toHaveFocus()
     fireEvent.change(within(editor).getByLabelText('結束時間（選填）'), { target: { value: '' } })
     await userEvent.click(within(editor).getByRole('button', { name: '儲存' }))
     await waitFor(() => expect(body).toMatchObject({ closes_at: null }))

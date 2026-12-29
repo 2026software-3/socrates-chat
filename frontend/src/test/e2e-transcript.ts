@@ -40,11 +40,29 @@ export function mockTranscript(worker: SetupWorker, scenario: string, admin: boo
       created_at: `2026-11-01T08:0${index}:00Z`,
     })),
   }
+  if (scenario.startsWith('summaries')) {
+    worker.use(http.get('/api/topics', () => HttpResponse.json([
+      { id: summary.topic_id, title: summary.title, description: '', is_active: true, title_pending: false, pending_questions: [] },
+    ])))
+  }
   worker.use(
     http.get('/api/summaries', ({ request }) => {
       const { searchParams } = new URL(request.url)
       const inScope = searchParams.get('classroom_id') === ROSTER_ROOM && searchParams.get('student') === ROSTER_STUDENT
       const row = admin ? { ...summary, stance: 'message', reasons: 'message' } : summary
+      if (scenario.startsWith('summaries')) {
+        if (scenario === 'summaries-error' && !sessionStorage.getItem('e2e-summary-retry')) {
+          return HttpResponse.json({ error: { code: 'internal', request_id: 'e2e-summaries' } }, { status: 500 })
+        }
+        const visible = (inScope || !searchParams.has('student'))
+          && (!searchParams.has('classroom_id') || searchParams.get('classroom_id') === ROSTER_ROOM)
+          && (!searchParams.has('topic') || searchParams.get('topic') === row.title)
+          && (!searchParams.has('q') || [row.student_name, row.student_email, row.title].some(value => value?.includes(searchParams.get('q')!)))
+        const items = visible && scenario !== 'summaries-empty'
+          ? [{ ...row, student_number: '41147001', claim: admin ? 'message' : '合成最終主張' }]
+          : []
+        return HttpResponse.json({ items, next_cursor: null })
+      }
       return HttpResponse.json({ items: inScope ? [row] : [], next_cursor: null })
     }),
     http.get(`/api/summaries/${TRANSCRIPT_ID}/insights`, () => {

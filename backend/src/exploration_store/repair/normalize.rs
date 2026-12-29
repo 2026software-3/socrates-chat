@@ -16,7 +16,7 @@ use crate::{
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.20";
+pub(crate) const LEDGER_VERSION: &str = "R3.24";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
 const NEGATIONS: &str = "不沒没別别未無无非";
@@ -52,6 +52,7 @@ pub(crate) fn normalize(raw: &Value, c: &Context) -> Normalized {
     lines_repeating_an_event(&mut out);
     invalidated_events(&mut out, &ledger);
     question_complained_about(&mut out, &ledger, &c.student_text);
+    let merged = message_without_a_view(&mut out, &c.student_text, &ledger) || merged;
     let merged = resolved_without_an_answer(&mut out, &ledger) || merged;
     question_on_closed_debt(&mut out, &ledger);
     source_events(&mut out, &ledger);
@@ -141,6 +142,26 @@ fn exact_evidence(out: &mut Normalized, c: &Context) {
             out.note("evidence_punctuation", format!("/events/{j}/evidence"));
         }
     }
+}
+
+/// The student said 「我不會說」, the quote is 「會說」 and the claim made from it says that they would.
+/// 「會不會說」 and a double negative such as 「不是不會說」 are no such case, and neither is a quote
+/// that also stands somewhere without the negation.
+pub(super) fn loses_negation(student: &str, quote: &str, claim: &str) -> bool {
+    const RIGHT_BEFORE: [char; 6] = ['不', '沒', '没', '未', '無', '无'];
+    let Some(first) = quote.chars().next() else {
+        return false;
+    };
+    if claim.chars().any(|c| NEGATIONS.contains(c)) || RIGHT_BEFORE.contains(&first) {
+        return false;
+    }
+    let mut found = student.match_indices(quote).peekable();
+    found.peek().is_some()
+        && found.all(|(at, _)| {
+            let mut before = student[..at].chars().rev();
+            before.next().is_some_and(|c| RIGHT_BEFORE.contains(&c))
+                && !before.take(3).any(|c| c == first || NEGATIONS.contains(c))
+        })
 }
 
 fn is_mark(c: char) -> bool {
@@ -424,6 +445,38 @@ pub(super) fn without_question(b: &Value) -> Option<Value> {
     }
     b["next_question"] = Value::Null;
     Some(b)
+}
+
+/// Whether each event of the first recording is still there in the second one: on the same line,
+/// unless it is a new one, with a quote that covers it or is part of it.
+pub(super) fn keeps_events(first: &Value, second: &Value) -> bool {
+    let mut left: Vec<&Value> = list(second, "events").iter().collect();
+    list(first, "events").iter().all(|event| {
+        let quote = event["evidence"].as_str().unwrap_or_default();
+        let found = left.iter().position(|other| {
+            // Recorded lines are B1, B2…; a new line has a name of its own in each recording.
+            let recorded = [event, *other].iter().all(|e| {
+                let number = e["branch"].as_str().and_then(|b| b.strip_prefix('B'));
+                number.is_some_and(|n| n.parse::<u32>().is_ok())
+            });
+            let words = other["evidence"].as_str().unwrap_or_default();
+            (!recorded || event["branch"] == other["branch"])
+                && !words.is_empty()
+                && (words.contains(quote) || quote.contains(words))
+        });
+        found.map(|i| left.remove(i)).is_some()
+    })
+}
+
+/// The first recording with the question of the second. The question does not point to a debt:
+/// those are numbered per recording.
+pub(super) fn with_question_of(first: &Value, second: &Value) -> Value {
+    let mut joined = first.clone();
+    joined["next_question"] = second["next_question"].clone();
+    if joined["next_question"].is_object() {
+        joined["next_question"]["debt"] = Value::Null;
+    }
+    joined
 }
 
 /// What a background recording may do to the claims the ledger holds. Seeing them does not stop a
@@ -723,6 +776,77 @@ fn question_on_closed_debt(out: &mut Normalized, ledger: &Registry) {
     };
     out.value["next_question"]["debt"] = debt;
     out.note(rule, "/next_question/debt".into());
+}
+
+/// The whole message only asks for a summary or to go on: that is no lack of progress.
+const REQUESTS: [&str; 24] = [
+    "摘要",
+    "請摘要",
+    "幫我摘要",
+    "请摘要",
+    "帮我摘要",
+    "總結",
+    "請總結",
+    "幫我總結",
+    "总结",
+    "请总结",
+    "帮我总结",
+    "繼續",
+    "繼續聊",
+    "想繼續",
+    "想繼續聊",
+    "我想繼續",
+    "我想繼續聊",
+    "继续",
+    "继续聊",
+    "想继续",
+    "想继续聊",
+    "summary",
+    "continue",
+    "go on",
+];
+/// The whole message says only that the student does not know: that answers no case.
+const UNKNOWN: [&str; 10] = [
+    "我不知道",
+    "不知道",
+    "我不清楚",
+    "不清楚",
+    "我不知道耶",
+    "不知道耶",
+    "i don't know",
+    "i dont know",
+    "no sé",
+    "no lo sé",
+];
+
+/// Returns whether events were removed.
+fn message_without_a_view(out: &mut Normalized, student: &str, ledger: &Registry) -> bool {
+    if !ledger.parameters.guidance {
+        return false;
+    }
+    let said = core(student).to_lowercase();
+    if REQUESTS.contains(&said.as_str())
+        && list(&out.value, "events").is_empty()
+        && out.value["student_added"] == "nothing_new"
+    {
+        out.value["student_added"] = json!("other");
+        out.note("request_is_no_answer", "/student_added".into());
+    }
+    if !UNKNOWN.contains(&said.as_str()) {
+        return false;
+    }
+    // A line opened with these words has no claim to stand on; that is left to validation.
+    if list(&out.value, "events").is_empty() || !list(&out.value, "branch_operations").is_empty() {
+        return false;
+    }
+    // A debt opened or closed this turn has only these words to rest on.
+    for i in (0..list(&out.value, "debt_operations").len()).rev() {
+        remove_debt(&mut out.value, i);
+    }
+    out.value["events"] = json!([]);
+    out.value["student_added"] = json!("nothing_new");
+    out.note("unknown_is_no_answer", "/events".into());
+    true
 }
 
 /// With no pending question there is nothing to answer. If the ledger already holds the same
@@ -1365,6 +1489,45 @@ mod tests {
         }
     }
 
+    /// 需求方 2026-12-29 試 G6.9.2：「我不知道」被記成答過案例，「摘要」與「想繼續聊」算成停滯。
+    #[test]
+    fn a_message_without_a_view_neither_answers_nor_stalls() {
+        let mut c = asked_about_a_premise("我不知道。");
+        c.registry.parameters.guidance = true;
+        let mut b = reason("我不知道");
+        b["events"][0]["kind"] = json!("COUNTEREXAMPLE_ANSWERED");
+        b["student_added"] = json!("nothing_new");
+        // 模型順手結清這一題、又為下一題開一筆，都只靠「我不知道」（2026-12-29 試 G6.10.0）
+        let mut next = open("event:0");
+        next["branch"] = json!("B1");
+        next["evidence"] = json!("我不知道");
+        b["debt_operations"] = json!([{"op":"RESOLVE","debt":"D1","evidence":"我不知道"}, next]);
+        b["next_question"] = json!({"text":"換個角度？","branch":"B1","debt":"debt:1",
+            "opens_topic":false,"pending_label":null});
+        let n = normalize(&b, &c);
+        assert_eq!(n.value["events"], json!([]));
+        assert_eq!(n.value["progress_class"], "NO_PROGRESS");
+        assert_eq!(n.value["debt_operations"], json!([]));
+        let r = validate(&c, &n.value, "換個角度？").unwrap();
+        assert_eq!((r.debts.len(), r.debts[0].status.as_str()), (1, "open"));
+
+        b["debt_operations"] = json!([]);
+        b["next_question"] = Value::Null;
+        c.student_text = "我不知道，可能要看規則".into();
+        assert_eq!(normalize(&b, &c).value["events"], b["events"]);
+
+        b["events"] = json!([]);
+        b["progress_class"] = json!("NO_PROGRESS");
+        for (said, added) in [
+            ("摘要", "other"),
+            ("想繼續聊！", "other"),
+            ("摘要。我覺得還是要看規則", "nothing_new"),
+        ] {
+            c.student_text = said.into();
+            assert_eq!(normalize(&b, &c).value["student_added"], added, "{said}");
+        }
+    }
+
     #[test]
     fn removing_an_event_never_redirects_a_reference_to_it() {
         let mut c = second_turn("為什麼？", "對，我會檢舉，因為公平");
@@ -1631,6 +1794,23 @@ mod tests {
         ] {
             assert!(!is_bare_answer(full), "{full}");
         }
+    }
+
+    #[test]
+    fn a_quote_without_its_negation_turns_the_view_around() {
+        let lost = |student, quote| super::loses_negation(student, quote, "會告訴老師");
+        assert!(lost("我不會告訴老師", "會告訴老師"));
+        assert!(!lost("我會告訴老師", "會告訴老師"));
+        assert!(!lost("我不會告訴老師", "不會告訴老師"));
+        assert!(!lost("我會不會告訴老師要看情況", "會告訴老師"));
+        assert!(!lost("我不是不會告訴老師", "會告訴老師"));
+        assert!(!lost("本來不會告訴老師，後來會告訴老師", "會告訴老師"));
+        assert!(!super::loses_negation(
+            "我不會告訴老師",
+            "會告訴老師",
+            "不告訴老師"
+        ));
+        assert!(!lost("I would not tell", "tell"));
     }
 
     #[test]

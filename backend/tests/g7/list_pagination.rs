@@ -715,6 +715,173 @@ async fn activities_validate_input_default_and_authorization(pool: PgPool) {
     }
 }
 
+/// 「待處理」卡（#1111）：進行中且在 `closes_before` 之前截止的活動，依截止時間由近到遠。
+#[sqlx::test]
+async fn activities_closing_soon_lists_only_open_activities_by_deadline(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let topic = create_topic(&app, &a, "Synthetic topic").await;
+    let archived_room = create_classroom(&app, &a.teacher, "已封存").await;
+    // 建立時間與截止時間的順序相反，證明不是沿用列表的排序
+    let day = |n: u128| format!("2026-01-{n:02}T00:00:00Z");
+    let days: Vec<(u128, String)> = (1..=11).map(|n| (n, day(n))).collect();
+    let specs: Vec<(u128, &str)> = days.iter().map(|(n, d)| (*n, d.as_str())).collect();
+    seed_activities(&pool, &a.classroom, &topic, &specs).await;
+    seed_activities(
+        &pool,
+        &archived_room,
+        &topic,
+        &[(12, "2026-01-12T00:00:00Z")],
+    )
+    .await;
+    // (id, 狀態, 封存, 開放, 截止)；時間是相對於截止界線 2100-01-04 的固定值或相對於現在的界線
+    for (id, status, archived, opens, closes) in [
+        (1, "published", false, None, Some("2100-01-01T00:00:00Z")),
+        (2, "published", false, None, Some("2100-01-02T00:00:00Z")),
+        (
+            3,
+            "published",
+            false,
+            Some("2026-01-01T00:00:00Z"),
+            Some("2100-01-02T00:00:00Z"),
+        ),
+        (4, "published", false, None, Some("2100-01-03T23:59:59Z")),
+        // 剛好在界線上不算
+        (5, "published", false, None, Some("2100-01-04T00:00:00Z")),
+        // 已過期、沒有截止時間、尚未開放、草稿、已結束、已封存
+        (6, "published", false, None, Some("2026-01-02T00:00:00Z")),
+        (7, "published", false, None, None),
+        (
+            8,
+            "published",
+            false,
+            Some("2099-12-31T00:00:00Z"),
+            Some("2100-01-01T00:00:00Z"),
+        ),
+        (9, "draft", false, None, Some("2100-01-01T00:00:00Z")),
+        (10, "closed", false, None, Some("2100-01-01T00:00:00Z")),
+        (11, "published", true, None, Some("2100-01-01T00:00:00Z")),
+        (12, "published", false, None, Some("2100-01-01T00:00:00Z")),
+    ] {
+        sqlx::query(
+            "UPDATE activities SET status = $2, is_archived = $3,
+                    opens_at = $4::timestamptz, closes_at = $5::timestamptz WHERE id = $1",
+        )
+        .bind(Uuid::from_u128(id))
+        .bind(status)
+        .bind(archived)
+        .bind(opens)
+        .bind(closes)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE classrooms SET is_archived = true WHERE id = $1::uuid")
+        .bind(&archived_room)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let ids =
+        |n: &[u128]| -> Vec<String> { n.iter().map(|n| Uuid::from_u128(*n).to_string()).collect() };
+    let base = "/api/activities?closes_before=2100-01-04T00:00:00Z";
+    for cookie in [&a.teacher, &a.admin] {
+        let top = json_body(send(&app, get(&format!("{base}&limit=3"), Some(cookie))).await).await;
+        assert_eq!(field(&[top], "id"), ids(&[1, 2, 3]));
+        // 截止時間相同時以 id 排序，翻頁不重複也不漏
+        let pages = all_pages(&app, &format!("{base}&limit=1"), cookie).await;
+        assert_eq!(field(&pages, "id"), ids(&[1, 2, 3, 4]));
+    }
+    for (query, expected) in [
+        (
+            format!("{base}&classroom_id={}", a.classroom),
+            vec![1, 2, 3, 4],
+        ),
+        (format!("{base}&classroom_id={archived_room}"), vec![]),
+        (format!("{base}&status=draft"), vec![]),
+        (format!("{base}&archived=true"), vec![]),
+    ] {
+        let pages = all_pages(&app, &query, &a.teacher).await;
+        assert_eq!(field(&pages, "id"), ids(&expected), "{query}");
+    }
+
+    let first =
+        json_body(send(&app, get(&format!("{base}&limit=1"), Some(&a.teacher))).await).await;
+    let cursor = first["next_cursor"].as_str().unwrap();
+    // 兩種排序的游標不能混用
+    let (status, code) = error_code(
+        &app,
+        &format!("/api/activities?cursor={cursor}"),
+        &a.teacher,
+    )
+    .await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_cursor")
+    );
+    for bad in ["", "soon", "2100-01-04", "-9999-01-01T00:00:00Z"] {
+        let (status, code) = error_code(
+            &app,
+            &format!("/api/activities?closes_before={bad}"),
+            &a.teacher,
+        )
+        .await;
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::BAD_REQUEST, "validation"),
+            "{bad}"
+        );
+    }
+}
+
+#[sqlx::test]
+async fn activities_closing_soon_keeps_authorization_and_participation(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let topic = seed_topic("測試題目").await;
+    let activity = publish_activity(&app, &a, "快截止", &topic).await;
+    sqlx::query("UPDATE activities SET closes_at = '2100-01-01T00:00:00Z' WHERE id = $1::uuid")
+        .bind(&activity)
+        .execute(&pool)
+        .await
+        .unwrap();
+    start_from_activity(&app, &a.student, &activity).await;
+    let added = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/admin/teachers",
+            Some(&a.admin),
+            Some(json!({"email": "teacher2@example.com"})),
+        ),
+    )
+    .await;
+    assert!(added.status().is_success());
+    let other_teacher = login_as(&app, "sub-teacher2", "teacher2@example.com").await;
+
+    let base = "/api/activities?closes_before=2100-01-02T00:00:00Z&limit=3";
+    let scoped = format!("{base}&classroom_id={}", a.classroom);
+    for (cookie, status) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(&a.student), StatusCode::FORBIDDEN),
+        (Some(&a.outsider), StatusCode::FORBIDDEN),
+        (Some(&other_teacher), StatusCode::NOT_FOUND),
+        (Some(&a.teacher), StatusCode::OK),
+        (Some(&a.admin), StatusCode::OK),
+    ] {
+        let res = send(&app, get(&scoped, cookie.map(String::as_str))).await;
+        assert_eq!(res.status(), status);
+        if status == StatusCode::OK {
+            let page = json_body(res).await;
+            assert_eq!(page["items"][0]["id"], activity.as_str());
+            assert_eq!(page["items"][0]["students_participating"], 1);
+            assert_eq!(page["items"][0]["students_total"], 1);
+        }
+    }
+    let theirs = json_body(send(&app, get(base, Some(&other_teacher))).await).await;
+    assert_eq!(theirs["items"], json!([]));
+}
+
 #[sqlx::test]
 async fn roster_and_student_pages_are_stable_when_an_email_is_added(pool: PgPool) {
     let app = test_app(pool.clone());

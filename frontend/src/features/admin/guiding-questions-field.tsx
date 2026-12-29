@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { Button } from '@/components/vedute/button'
 import { LengthNote } from '@/components/vedute/length-note'
 import { useT } from '@/i18n'
 import { charCount, LIMITS, overLimit } from '@/lib/limits'
@@ -42,7 +42,7 @@ export function GuidingQuestionsField({
           <Label htmlFor={`${idPrefix}-gq-${i}`} className="sr-only">
             {t('admin.topics.guiding.item', { n: i + 1 })}
           </Label>
-          <div className="flex items-start gap-1">
+          <div className="flex flex-wrap items-start justify-end gap-1 md:flex-nowrap">
             <Textarea
               id={`${idPrefix}-gq-${i}`}
               rows={2}
@@ -50,13 +50,13 @@ export function GuidingQuestionsField({
               value={q}
               onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))}
             />
-            <Button type="button" variant="ghost" size="icon" className="size-8" disabled={i === 0} aria-label={t('admin.topics.guiding.up', { n: i + 1 })} onClick={() => move(i, -1)}>
+            <Button variant="icon" disabled={i === 0} aria-label={t('admin.topics.guiding.up', { n: i + 1 })} onClick={() => move(i, -1)}>
               <ArrowUp aria-hidden />
             </Button>
-            <Button type="button" variant="ghost" size="icon" className="size-8" disabled={i === value.length - 1} aria-label={t('admin.topics.guiding.down', { n: i + 1 })} onClick={() => move(i, 1)}>
+            <Button variant="icon" disabled={i === value.length - 1} aria-label={t('admin.topics.guiding.down', { n: i + 1 })} onClick={() => move(i, 1)}>
               <ArrowDown aria-hidden />
             </Button>
-            <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={t('admin.topics.guiding.remove', { n: i + 1 })} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+            <Button variant="icon" aria-label={t('admin.topics.guiding.remove', { n: i + 1 })} onClick={() => onChange(value.filter((_, j) => j !== i))}>
               <X aria-hidden />
             </Button>
           </div>
@@ -65,7 +65,7 @@ export function GuidingQuestionsField({
             : <p className="text-muted-foreground text-right text-xs">{`${charCount(q)} / ${LIMITS.guidingQuestion}`}</p>}
         </div>
       ))}
-      <Button type="button" variant="outline" disabled={full} onClick={() => onChange([...value, ''])}>
+      <Button variant="quiet" disabled={full} onClick={() => onChange([...value, ''])}>
         <Plus aria-hidden />
         {t('admin.topics.guiding.add')}
       </Button>

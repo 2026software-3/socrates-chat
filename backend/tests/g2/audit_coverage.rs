@@ -22,6 +22,11 @@ const PENDING: &str = "現行規格不要求，是否納入待 #970 決定";
 const READ_ONLY: &str = "不改變受管理的資料（#970 的 E 類）";
 
 const DECISIONS: &[(&str, &str, Decision)] = &[
+    (
+        "POST",
+        "/api/admin/students/{id}/points",
+        Audited(&[A::PointsGranted]),
+    ),
     // 帳號與登入
     ("POST", "/api/auth/login", Audited(&[A::Login])),
     ("POST", "/api/auth/logout", Exempt(OWN)),

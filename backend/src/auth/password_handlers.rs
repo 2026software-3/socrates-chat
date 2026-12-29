@@ -237,6 +237,7 @@ pub(crate) async fn change_password(
     )
     .await?;
     tx.commit().await?;
+    state.api_limiter.forget_user(cu.user.id, keep.as_ref());
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -328,10 +329,10 @@ pub(crate) async fn reset_password(
     let hash = hash_blocking(temporary_password.clone()).await?;
     let mut tx = state.pool.begin().await?;
     // 稽核對象：有電子郵件用信箱，沒有則用內部識別碼（不記學號，S-01.4）
-    let (email, audit_target) = match target {
+    let (user_id, email, audit_target) = match target {
         ResetTarget::Email(email) => {
-            store::reset_password(&mut tx, &email, &hash).await?;
-            (Some(email.clone()), email)
+            let user_id = store::reset_password(&mut tx, &email, &hash).await?;
+            (user_id, Some(email.clone()), email)
         }
         ResetTarget::StudentNumber(student_number) => {
             let (user_id, email) =
@@ -342,7 +343,7 @@ pub(crate) async fn reset_password(
                 ensure_can_reset_email(primary_admin, cu.user.email.as_deref(), resolved_email)?;
             }
             let audit_target = email.clone().unwrap_or_else(|| user_id.to_string());
-            (email, audit_target)
+            (user_id, email, audit_target)
         }
     };
     audit::record(
@@ -351,6 +352,7 @@ pub(crate) async fn reset_password(
     )
     .await?;
     tx.commit().await?;
+    state.api_limiter.forget_user(user_id, None);
     Ok(Json(ResetResponse {
         email,
         temporary_password,

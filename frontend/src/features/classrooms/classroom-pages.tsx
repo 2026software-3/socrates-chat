@@ -6,6 +6,7 @@ import { useAccountLanguage } from '@/auth/auth-context'
 import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
 import { LoadMore } from '@/components/load-more'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
@@ -18,7 +19,7 @@ import { ClaimGroups } from '@/features/dashboard/claim-groups'
 import { claimSegments } from '@/lib/claim-segments'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { ClassroomRoster } from '@/features/teacher/roster-page'
-import { SummaryCard } from '@/features/teacher/summaries-page'
+import { SummaryCard, SummaryFeedback } from '@/features/teacher/summaries-page'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
 import type { Activity, Classroom, ClassDashboard, Page as PageResult, TeacherSummary, Topic, TopicDistribution, TopicParticipation } from '@/lib/types'
@@ -381,6 +382,7 @@ export function ClassroomActivityPage() {
 function ActivityBody({ classroom, activityId }: { classroom: Classroom; activityId: string }) {
   const t = useT()
   const base = useClassroomsBase()
+  const isAdmin = base.startsWith('/admin')
   const { lang } = useI18n()
   const room = encodeURIComponent(classroom.id)
   const active = useFetch<PageResult<Activity>>(`/api/activities?classroom_id=${room}&limit=200`)
@@ -396,6 +398,8 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
   )
   const activity = [...(active.data?.items ?? []), ...(archived.data?.items ?? [])].find((a) => a.id === activityId)
   const distribution = dashboard.data?.masked === false ? dashboard.data.activities.find((a) => a.activity_id === activityId) : undefined
+  const topicOrder = activity?.topic_ids ?? []
+  const summaryGroups = groupByTopic(summaries.items ?? [], topicOrder)
   // 從論點分布頁籤的「查看主張與理由」進來時帶 #topic-<id>：資料到了再捲到那一題
   const { hash } = useLocation()
   useEffect(() => {
@@ -447,22 +451,58 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-lg font-medium">{t('classrooms.studentSummaries')}</h2>
-        <VeduteAlert>{t('teacher.summaries.privacyNote')}</VeduteAlert>
+        <div className="flex items-center gap-2">
+          <h2 className="type-h2 text-ink">{t('classrooms.studentSummaries')}</h2>
+          <InfoHint kind="ai" label={t('common.hint.about', { topic: t('classrooms.studentSummaries') })}>
+            {t(isAdmin ? 'teacher.summaries.aiNote' : 'teacher.summaries.privacyNote')}
+          </InfoHint>
+        </div>
         {summaries.loading && !summaries.items ? <LoadingBlock /> : null}
         {summaries.error ? <ErrorBlock error={summaries.error} onRetry={summaries.reload} /> : null}
         {summaries.items && summaries.items.length === 0 ? <EmptyBlock>{t('teacher.summaries.empty')}</EmptyBlock> : null}
         {summaries.items && summaries.items.length > 0 ? (
-          <ul className="space-y-3">
-            {summaries.items.map((r) => (
-              <SummaryCard key={r.conversation_id} row={r} />
-            ))}
-          </ul>
+          topicOrder.length > 1 || summaryGroups.length > 1 ? (
+            <div className="space-y-6">
+              {summaryGroups.map(({ id, title: topicTitle, rows }) => {
+                const heading = topicTitles.get(id) ?? topicTitle
+                return (
+                  <section key={id} aria-label={t('classrooms.studentSummariesOf', { title: heading })} className="space-y-3">
+                    <h3 className="type-h3 border-b border-ink pb-2 wrap-anywhere text-ink">{heading}</h3>
+                    <SummaryList rows={rows} showTopic={false} />
+                  </section>
+                )
+              })}
+            </div>
+          ) : <SummaryList rows={summaries.items} />
         ) : null}
         <LoadMore hasMore={summaries.hasMore} loading={summaries.loadingMore} error={summaries.moreError} onLoadMore={summaries.loadMore} />
       </section>
     </Page>
   )
+}
+
+function SummaryList({ rows, showTopic }: { rows: TeacherSummary[]; showTopic?: boolean }) {
+  return (
+    <ul className="space-y-3">
+      {rows.map((row) => <SummaryCard key={row.conversation_id} row={row} showTopic={showTopic} />)}
+    </ul>
+  )
+}
+
+/** 同一題的總結放在一起，依活動的題目順序；已刪除的題目排最後（S-04.7）。 */
+function groupByTopic(rows: TeacherSummary[], topicOrder: string[]) {
+  const groups = new Map<string, { id: string; title: string; rows: TeacherSummary[] }>()
+  for (const row of rows) {
+    const id = row.topic_id ?? row.title
+    const group = groups.get(id)
+    if (group) group.rows.push(row)
+    else groups.set(id, { id, title: row.title, rows: [row] })
+  }
+  const rank = (id: string) => {
+    const index = topicOrder.indexOf(id)
+    return index < 0 ? topicOrder.length : index
+  }
+  return [...groups.values()].sort((a, b) => rank(a.id) - rank(b.id))
 }
 
 export function ClassroomStudentPage() {
@@ -477,6 +517,8 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
   const base = useClassroomsBase()
   const isAdmin = base.startsWith('/admin')
   const { lang } = useI18n()
+  // 從學生總結列表進來時帶著列表的篩選與頁數，返回時交還
+  const { state } = useLocation()
   const summaries = usePagedFetch<TeacherSummary>(
     `/api/summaries?classroom_id=${encodeURIComponent(classroom.id)}&student=${encodeURIComponent(studentId)}&language=${lang}`,
   )
@@ -493,7 +535,11 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
               {t('admin.diag.viewRelated')}
             </Link>
           </VeduteButton>
-        ) : undefined
+        ) : (
+          <VeduteButton asChild variant="quiet">
+            <Link to="/teacher/summaries" state={state}>{t('teacher.summaries.back')}</Link>
+          </VeduteButton>
+        )
       }
       crumbs={[
         { label: t('classrooms.nav'), to: base },
@@ -502,18 +548,36 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
         { label: name },
       ]}
     >
-      <VeduteAlert>{t('teacher.summaries.privacyNote')}</VeduteAlert>
-      {summaries.loading && !summaries.items ? <LoadingBlock /> : null}
-      {summaries.error ? <ErrorBlock error={summaries.error} onRetry={summaries.reload} /> : null}
-      {summaries.items && summaries.items.length === 0 ? <EmptyBlock>{t('classrooms.studentEmpty')}</EmptyBlock> : null}
+      <p className="type-body wrap-anywhere text-ink-soft">
+        {classroom.name}{first?.student_number && <> · {first.student_number}</>}
+      </p>
+      <SummaryFeedback
+        loading={summaries.loading && !summaries.items}
+        error={summaries.error}
+        onRetry={summaries.reload}
+        empty={summaries.items?.length === 0 ? t('classrooms.studentEmpty') : undefined}
+      />
       {summaries.items && summaries.items.length > 0 ? (
-        <ul className="space-y-3">
-          {summaries.items.map((r) => (
-            <SummaryCard key={r.conversation_id} row={r} linkStudent={false} />
-          ))}
-        </ul>
+        <section aria-labelledby="student-learning" className="space-y-3">
+          <div className="flex items-center gap-2">
+            <h2 id="student-learning" className="type-h2 text-ink">{t('teacher.summaries.learning')}</h2>
+            <InfoHint kind="ai" label={t('common.hint.about', { topic: t('teacher.summaries.learning') })}>
+              {t(isAdmin ? 'teacher.summaries.aiNote' : 'teacher.summaries.privacyNote')}
+            </InfoHint>
+          </div>
+          <ul className="space-y-3">
+            {summaries.items.map((r) => (
+              <SummaryCard key={r.conversation_id} row={r} linkStudent={false} />
+            ))}
+          </ul>
+        </section>
       ) : null}
-      <LoadMore hasMore={summaries.hasMore} loading={summaries.loadingMore} error={summaries.moreError} onLoadMore={summaries.loadMore} />
+      <SummaryFeedback loading={summaries.loadingMore} error={summaries.moreError} onRetry={summaries.loadMore} />
+      {summaries.hasMore && !summaries.moreError && (
+        <VeduteButton variant="quiet" disabled={summaries.loadingMore} onClick={summaries.loadMore}>
+          {t('common.loadMore')}
+        </VeduteButton>
+      )}
     </Page>
   )
 }

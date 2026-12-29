@@ -119,11 +119,21 @@
             "schema": {
               "$ref": "#/components/schemas/ActivityStatus"
             }
+          },
+          {
+            "name": "closes_before",
+            "in": "query",
+            "description": "只列進行中（已發布、已開放、未截止，活動與教室都未封存）且在這個時間之前截止的活動，改依 closes_at ASC, id ASC 排序",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "活動分頁，依 created_at DESC, id ASC",
+            "description": "活動分頁，依 created_at DESC, id ASC；有 closes_before 時依 closes_at ASC, id ASC",
             "content": {
               "application/json": {
                 "schema": {
@@ -133,7 +143,7 @@
             }
           },
           "400": {
-            "description": "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status）",
+            "description": "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status 或 closes_before）",
             "content": {
               "application/json": {
                 "schema": {
@@ -3658,6 +3668,139 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/students/{id}/points": {
+      "post": {
+        "tags": [
+          "points"
+        ],
+        "summary": "管理者發放學生點數",
+        "description": "只限管理者，對已有學生帳號發放正整數點數。帳本與稽核一起提交。相同學生與 request_id 的重試不重複入帳；同一 request_id 改了點數或原因會衝突。不回傳學生餘額。",
+        "operationId": "grant",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "學生帳號 UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantPoints"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "已發放，或同一筆發放已完成"
+          },
+          "400": {
+            "description": "invalid_body / invalid_point_grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "not_a_student / point_grant_conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
                 }
               }
             }
@@ -14022,7 +14165,7 @@
           "parts"
         ],
         "summary": "購買部件",
-        "description": "本文帶學生確認的價格；與目前價格不同時回 `price_changed`，不扣點。過渡期可以不送本文（送 `null` 會回 422），此時照目前價格扣點；商店前端改為送出後，本文改為必填（#1038）。",
+        "description": "必須在 JSON 本文提供學生確認的價格 `expected_price`。與目前價格不同時回 `price_changed`，不扣點。",
         "operationId": "buy",
         "parameters": [
           {
@@ -14038,17 +14181,11 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/PurchaseRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/components/schemas/PurchaseRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -14061,7 +14198,7 @@
             }
           },
           "400": {
-            "description": "invalid_request：確認的價格為負數；bad_request：本文不是合法的 JSON",
+            "description": "invalid_request：確認的價格為負數；bad_request：缺少本文或本文不是合法的 JSON",
             "content": {
               "application/json": {
                 "schema": {
@@ -14111,7 +14248,7 @@
             }
           },
           "422": {
-            "description": "invalid_body：有本文但缺少 expected_price，或不是整數",
+            "description": "invalid_body：本文格式不符、缺少 expected_price 或價格不是整數",
             "content": {
               "application/json": {
                 "schema": {
@@ -20188,6 +20325,33 @@
           "provider": {
             "type": "string",
             "example": "deepseek"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GrantPoints": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "points",
+          "reason"
+        ],
+        "properties": {
+          "points": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "同一次發放與所有重試必須使用相同 UUID。"
           }
         },
         "additionalProperties": false

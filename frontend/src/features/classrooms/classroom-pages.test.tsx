@@ -118,6 +118,85 @@ async function openClassroomLink(name: string) {
   return within(card).getByRole('link', { name: '進入教室' })
 }
 
+describe('student summary detail', () => {
+  it('keeps each discussion separate and offers a return to the teacher summary list', async () => {
+    mockApi()
+    server.use(http.get('/api/summaries', () => pageOf([
+      summary, { ...summary, conversation_id: 'c2', title: '自由意志', claim: '保留選擇' },
+    ])))
+    renderAt(`/teacher/classrooms/${ROOM_A}/students/${STUDENT}`)
+    const list = await screen.findByRole('region', { name: '學習總結' })
+    expect(within(list).getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['電車難題', '自由意志'])
+    expect(screen.getByRole('link', { name: '返回學生總結' })).toHaveAttribute('href', '/teacher/summaries')
+    expect(screen.getByRole('link', { name: '返回學生總結' })).toHaveClass('vedute-button')
+    expect(screen.getByText('保留選擇')).toBeVisible()
+    expect(screen.getAllByRole('link', { name: '查看完整對話' }).map(link => link.getAttribute('href')))
+      .toEqual([`/teacher/classrooms/${ROOM_A}/conversations/c1`, `/teacher/classrooms/${ROOM_A}/conversations/c2`])
+  })
+
+  it.each([
+    ['teacher', `/teacher/classrooms/${ROOM_A}/students/${STUDENT}`, '學習總結說明', '總結由 AI 產生。已結束的活動對話可以打開看原文。'],
+    ['admin', `/admin/classrooms/${ROOM_A}/students/${STUDENT}`, '學習總結說明', '總結由 AI 產生。'],
+    ['teacher', `/teacher/classrooms/${ROOM_A}/activities/act-1`, '學生總結說明', '總結由 AI 產生。已結束的活動對話可以打開看原文。'],
+    ['admin', `/admin/classrooms/${ROOM_A}/activities/act-1`, '學生總結說明', '總結由 AI 產生。'],
+  ])('keeps the AI note behind an icon and never offers the original text to an administrator (%s %s)', async (role, route, name, note) => {
+    mockApi()
+    renderAt(route, { [role]: true })
+    const icon = await screen.findByRole('button', { name })
+    expect(icon).toHaveAttribute('data-vedute-info-hint', 'ai')
+    expect(screen.queryByText(/總結由 AI 產生/)).toBeNull()
+    await userEvent.click(icon)
+    expect((await screen.findByRole('tooltip')).textContent).toBe(note)
+  })
+
+  it('restores the filters and page of the summary list without putting them in the URL', async () => {
+    mockApi()
+    const queries: URLSearchParams[] = []
+    server.use(http.get('/api/summaries', ({ request }) => {
+      const params = new URL(request.url).searchParams
+      if (!params.has('student')) queries.push(params)
+      return HttpResponse.json({ items: [summary], next_cursor: params.has('cursor') ? null : 'next' })
+    }))
+    const { router } = renderAt('/teacher/summaries')
+    await userEvent.type(await screen.findByLabelText('搜尋學生或題目'), '小明{enter}')
+    await userEvent.click(await screen.findByRole('button', { name: '下一頁' }))
+    await waitFor(() => expect(queries.at(-1)?.get('cursor')).toBe('next'))
+    expect(router.state.location.search).toBe('')
+
+    const expectRestored = async () => {
+      expect(await screen.findByLabelText('搜尋學生或題目')).toHaveValue('小明')
+      await waitFor(() => expect(queries.at(-1)?.get('cursor')).toBe('next'))
+      expect(queries.at(-1)?.get('q')).toBe('小明')
+      expect(screen.getByRole('button', { name: '上一頁' })).toBeVisible()
+    }
+    const openStudent = async () => {
+      await userEvent.click(await screen.findByRole('link', { name: summary.student_name! }))
+      await screen.findByRole('link', { name: '返回學生總結' })
+      queries.length = 0
+    }
+    await openStudent()
+    await userEvent.click(screen.getByRole('link', { name: '返回學生總結' }))
+    await expectRestored()
+    await openStudent()
+    await act(() => router.navigate(-1))
+    await expectRestored()
+    expect(router.state.location.search).toBe('')
+  })
+
+  it('keeps a masked administrator view and its diagnostics link', async () => {
+    mockApi()
+    server.use(http.get('/api/summaries', () => pageOf([
+      { ...summary, stance: 'message', reasons: 'message', claim: 'message' },
+    ])))
+    renderAt(`/admin/classrooms/${ROOM_A}/students/${STUDENT}`, { admin: true })
+    expect(await screen.findAllByText('message')).toHaveLength(3)
+    expect(screen.queryByText('應該拉桿')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '查看完整對話' }))
+      .toHaveAttribute('href', `/admin/classrooms/${ROOM_A}/conversations/c1`)
+    expect(screen.getByRole('link', { name: '查看診斷紀錄' })).toBeVisible()
+  })
+})
+
 describe('classroom → activity → student navigation', () => {
   it('walks from the classroom list down to a student, keeping every request scoped', async () => {
     mockApi()
@@ -585,6 +664,53 @@ describe('activity claim distribution', () => {
     expect(screen.getByRole('heading', { name: '第一題' })).toBeInTheDocument()
     expect(within(screen.getByTestId('claim-group')).getByText('第二題主張')).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['第二題', '第一題'])
+  })
+
+  it('groups student summaries by topic in the order of the distribution when an activity has several topics', async () => {
+    mockApi({ ...dashboard, activities: [{ activity_id: ACT, title: '第一週討論', completed: 3, topics: [
+      { topic_id: 't1', title: '第一題', completed: 2, students_participating: 2, students_without_position: 0, claims: [group('甲', 2)], ungrouped: 0 },
+      { topic_id: 't2', title: '第二題', completed: 1, students_participating: 1, students_without_position: 0, claims: [group('乙', 1)], ungrouped: 0 },
+    ] }] })
+    const row = (id: string, topic: string, title: string, name: string) =>
+      ({ ...summary, conversation_id: id, topic_id: topic, title, student_name: name })
+    server.use(http.get('/api/summaries', () => pageOf([
+      row('c1', 't2', '第二題', '學生甲'),
+      row('c2', 't1', '第一題', '學生乙'),
+      row('c3', 't2', '第二題', '學生丙'),
+    ])))
+    renderAt(path)
+    const first = await screen.findByRole('region', { name: '學生總結：第一題' })
+    const second = screen.getByRole('region', { name: '學生總結：第二題' })
+    expect(within(first).getAllByRole('link', { name: /^學生[甲乙丙]$/ }).map((link) => link.textContent)).toEqual(['學生乙'])
+    expect(within(second).getAllByRole('link', { name: /^學生[甲乙丙]$/ }).map((link) => link.textContent)).toEqual(['學生甲', '學生丙'])
+    await screen.findAllByTestId('claim-group')
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('keeps the topic sections stable while loading more, and puts deleted topics last', async () => {
+    mockApi()
+    const row = (id: string, topic: string | null, title: string, name: string) =>
+      ({ ...summary, conversation_id: id, topic_id: topic, title, student_name: name })
+    server.use(
+      http.get('/api/activities', () => pageOf([{ ...activity, topic_ids: ['t1', 't2'] }])),
+      http.get('/api/summaries', ({ request }) => new URL(request.url).searchParams.has('cursor')
+        ? pageOf([row('c2', null, '已刪除的題目', '學生乙'), row('c3', 't1', '第一題', '學生丙')])
+        : pageOf([row('c1', 't2', '第二題', '學生甲')], 'next')),
+    )
+    renderAt(path)
+    const second = await screen.findByRole('region', { name: '學生總結：第二題' })
+    expect(within(second).getAllByText('第二題')).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: '載入更多' }))
+    await screen.findByText('學生丙')
+    expect(screen.getAllByRole('region', { name: /^學生總結：/ }).map((r) => r.getAttribute('aria-label')))
+      .toEqual(['學生總結：第一題', '學生總結：第二題', '學生總結：已刪除的題目'])
+  })
+
+  it('does not add topic sections to a single-topic activity', async () => {
+    mockApi()
+    renderAt(path)
+    expect(await screen.findByRole('link', { name: summary.student_name! })).toBeVisible()
+    expect(screen.queryByRole('region', { name: /^學生總結：/ })).not.toBeInTheDocument()
   })
 
   it('confirms and regroups only the selected topic when several topics have claims', async () => {

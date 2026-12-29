@@ -67,20 +67,6 @@ pub async fn pilot(state: &AppState) {
         );
         candidates.sort_by_key(|c| (!c.teacher_recommended, c.priority(&source.language)));
         let result = async {
-            let filter = trace::stage("embedding_filter");
-            embedding::filter(state, &source, &turns, &mut candidates).await;
-            drop(filter);
-            std::fs::write(
-                "candidates.json",
-                serde_json::to_vec(
-                    &candidates
-                        .iter()
-                        .map(|c| &c.editions[0].title)
-                        .collect::<Vec<_>>(),
-                )
-                .unwrap(),
-            )
-            .unwrap();
             let routing = trace::stage("search_key_routing");
             let plan = super::search_keys::Plan::load(state, None, source.classroom_id).await;
             let mut scoped = state.clone();
@@ -94,11 +80,22 @@ pub async fn pilot(state: &AppState) {
             drop(routing);
             plan.run(super::sources::with_volume_cache(
                 Some(&state.pool),
-                selection::generate(&scoped, &source, &turns, &candidates),
+                selection::generate(&scoped, &source, &turns, &mut candidates),
             ))
             .await
         }
         .await;
+        std::fs::write(
+            "candidates.json",
+            serde_json::to_vec(
+                &candidates
+                    .iter()
+                    .map(|c| &c.editions[0].title)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         match result {
             Ok(books) => {
                 trace::record(

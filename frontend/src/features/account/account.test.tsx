@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
@@ -563,4 +563,63 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(within(nav).queryByRole('link', { name: '我的儀表板' })).not.toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: /個人檔案/ })).toHaveAttribute('href', '/account')
   })
+})
+
+describe('the avatar (#865)', () => {
+  const wearing = (changes: object) => http.get('/api/outfits', () => HttpResponse.json([1, 2, 3].map((number) => (
+    { number, active: number === 2, clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null, ...(number === 2 && changes) }
+  ))))
+  const layers = (root: HTMLElement) => [...root.querySelectorAll('[data-slot="avatar"] img')].map((img) => img.getAttribute('src')!.replace(/.*\/|\.webp.*/g, ''))
+  const account = (name = 'Test User') => within(screen.getByRole('banner')).getByRole('button', { name })
+  const profile = () => screen.getByRole('region', { name: '個人檔案' })
+
+  it('shows the outfit in use in the topbar, the profile and the preview, with unchanged names', async () => {
+    server.use(wearing({ clothes: 'top_06', accessory: 'round', hat: 'straw_hat' }))
+    await openStudent()
+    const worn = ['figure', 'top_06', 'round', 'straw_hat']
+    await waitFor(() => expect(layers(account())).toEqual(worn))
+    // One for desktop and one for smaller screens.
+    expect(layers(profile())).toEqual([...worn, ...worn])
+    expect(within(profile()).queryByRole('img')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('tab', { name: '隱私設定' }))
+    expect(layers(screen.getByRole('region', { name: '同學看到的樣子（預覽）' }))).toEqual(worn)
+  })
+
+  it('leaves out parts this version does not know and dresses an empty slot in the plain shirt', async () => {
+    server.use(wearing({ clothes: null, hat: 'hat_of_the_future' }))
+    await openStudent()
+    await waitFor(() => expect(layers(account())).toEqual(['figure', 'no_clothes']))
+  })
+
+  it('waits without showing the letter', async () => {
+    server.use(http.get('/api/outfits', () => new Promise<never>(() => {})))
+    await openStudent()
+    expect(account().querySelector('[data-slot="avatar"] .vedute-skeleton')).toBeInTheDocument()
+    expect(account().querySelector('[data-slot="avatar"]')).toHaveTextContent('')
+  })
+
+  it('shows the letter when the outfit cannot be read', async () => {
+    server.use(http.get('/api/outfits', () => apiError(500, 'internal')))
+    await openStudent()
+    await waitFor(() => expect(account().querySelector('[data-slot="avatar"]')).toHaveTextContent('T'))
+    expect(layers(profile())).toEqual([])
+  })
+
+  it('shows the letter when a picture cannot be loaded', async () => {
+    await openStudent()
+    await waitFor(() => expect(layers(account())).toEqual(['figure', 'robe_classic']))
+    fireEvent.error(account().querySelector('[data-slot="avatar"] img')!)
+    expect(account().querySelector('[data-slot="avatar"]')).toHaveTextContent('T')
+  })
+
+  it.each<[string, Partial<Roles>]>([['a teacher', { teacher: true }], ['an admin', { admin: true }]])(
+    'shows the letter for %s and does not ask for outfits', async (_label, roles) => {
+      let asked = 0
+      server.use(http.get('/api/outfits', () => { asked++; return apiError(403, 'forbidden') }))
+      await openStaff(roles)
+      expect(account().querySelector('[data-slot="avatar"]')).toHaveTextContent('T')
+      expect(layers(document.body)).toEqual([])
+      expect(asked).toBe(0)
+    })
 })

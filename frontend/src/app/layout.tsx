@@ -3,6 +3,7 @@ import { cn } from 'cn'
 import { useLocation } from 'react-router'
 import { toast } from 'sonner'
 import { useAuth } from '@/auth/auth-context'
+import { useSignOut } from '@/auth/use-sign-out'
 import type { NavItem } from '@/app/feature'
 import { useOnboarding } from '@/app/onboarding'
 import {
@@ -26,8 +27,9 @@ import {
 } from '@/components/vedute/shell'
 import { arrive } from '@/components/vedute/entry/passage'
 import { sites } from '@/components/vedute/entry/plan'
+import type { Outfit } from '@/components/vedute/companion/parts-index'
 import { WorkspaceContext } from '@/components/page'
-import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
+import { StudentAvatarContext, StudentPointsContext } from '@/components/vedute/shell/shell-context'
 import { AiJobsIndicator } from '@/features/jobs/ai-jobs-indicator'
 import { AnnouncementBar } from '@/features/announcements/announcement-banner'
 import { NotificationBanner } from '@/features/notifications/notification-banner'
@@ -42,6 +44,7 @@ import { useFetch } from '@/lib/use-fetch'
 export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: ReactNode }) {
   const { lang, setLang, t } = useI18n()
   const auth = useAuth()
+  const signOut = useSignOut()
   const { pathname, hash, state } = useLocation()
 
   const role = resolveShellRole(pathname, me.roles)
@@ -93,6 +96,14 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const balance = useFetch<{ balance: number }>(
     role === 'student' && focusConfig === null ? '/api/points' : null,
   )
+
+  const { data: outfits, error: outfitsError, reload: reloadOutfits } = useFetch<(Outfit & { active: boolean })[]>(
+    me.roles.student && focusConfig === null ? '/api/outfits' : null,
+  )
+  const avatar = useMemo(() => ({
+    outfit: outfits?.find(({ active }) => active) ?? (me.roles.student && !outfits && !outfitsError ? 'loading' as const : null),
+    reload: reloadOutfits,
+  }), [me.roles.student, outfits, outfitsError, reloadOutfits])
 
   const handleOpenDrawer = useCallback(() => {
     setDrawerAt(locationKey)
@@ -219,6 +230,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             role={role}
             area={currentArea}
             points={balance.error ? null : balance.data?.balance}
+            outfit={avatar.outfit}
             drawerOpen={drawerOpen}
             sheetOpen={sheetOpen}
             onOpenDrawer={handleOpenDrawer}
@@ -226,7 +238,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             menuButtonRef={menuButtonRef}
             onSelectLanguage={(next) => void handleSelectLanguage(next)}
             languageDisabled={savingLang}
-            onLogout={() => void auth.logout()}
+            onLogout={() => void signOut()}
           />
 
           <div className="flex min-h-0 flex-1">
@@ -271,7 +283,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
 
                 <div className="w-full flex-1 px-4 py-6 md:px-7 md:py-8 lg:px-10">
                   <StudentPointsContext.Provider value={role === 'student' ? balance : null}>
-                    {children}
+                    <StudentAvatarContext.Provider value={avatar}>{children}</StudentAvatarContext.Provider>
                   </StudentPointsContext.Provider>
                 </div>
               </main>
