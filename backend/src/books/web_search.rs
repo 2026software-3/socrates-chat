@@ -37,7 +37,10 @@ impl WebBookPage {
 }
 
 #[derive(Debug)]
-pub struct BookSearchError;
+pub enum BookSearchError {
+    QuotaExhausted,
+    Unavailable,
+}
 
 #[async_trait]
 pub trait BookWebSearch: Send + Sync {
@@ -83,6 +86,11 @@ impl BookWebSearch for BraveBookSearch {
         query: &str,
         language: &str,
     ) -> Result<Vec<WebBookPage>, BookSearchError> {
+        let has_env = !self.key.trim().is_empty();
+        // A previous query may already have exhausted all managed keys.
+        if !has_env && super::search_keys::managed_brave_exhausted(false) {
+            return Err(BookSearchError::QuotaExhausted);
+        }
         let request = self.client.get(&self.url).query(&[
             ("q", query),
             ("count", "5"),
@@ -104,15 +112,26 @@ impl BookWebSearch for BraveBookSearch {
             self.backup.as_deref(),
         )
         .await
-        .map_err(|_| BookSearchError)?;
+        .map_err(|(_, failure)| {
+            if failure == crate::observability::diagnostics::Failure::QuotaExceeded
+                && super::search_keys::managed_brave_exhausted(has_env)
+            {
+                BookSearchError::QuotaExhausted
+            } else {
+                BookSearchError::Unavailable
+            }
+        })?;
         parse_brave(&body)
     }
 }
 fn parse_brave(body: &Value) -> Result<Vec<WebBookPage>, BookSearchError> {
     let results = match body.pointer("/web/results") {
-        Some(value) => value.as_array().ok_or(BookSearchError)?.as_slice(),
+        Some(value) => value
+            .as_array()
+            .ok_or(BookSearchError::Unavailable)?
+            .as_slice(),
         None if body.get("query").is_some() && body.get("error").is_none() => &[],
-        None => return Err(BookSearchError),
+        None => return Err(BookSearchError::Unavailable),
     };
     Ok(results
         .iter()
@@ -198,12 +217,12 @@ impl BookWebSearch for OpenAiBookSearch {
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|_| BookSearchError)?
+                .map_err(|_| BookSearchError::Unavailable)?
                 .error_for_status()
-                .map_err(|_| BookSearchError)?;
+                .map_err(|_| BookSearchError::Unavailable)?;
             super::http::read_json(response)
                 .await
-                .map_err(|_| BookSearchError)
+                .map_err(|_| BookSearchError::Unavailable)
         }
         .await;
         timer.finish(response.is_ok());
