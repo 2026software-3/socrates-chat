@@ -3,10 +3,10 @@ import { useState } from 'react'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from './book-states'
 import { Button } from '@/components/vedute/button'
 import { BookDialog, BookDialogActions } from '@/components/vedute/book-dialog'
-import { useT } from '@/i18n'
+import { useI18n } from '@/i18n'
 import { api } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
-import { normalizeBookLanguage } from './book-filtering'
+import { bookLanguage, languageLabel, normalizeBookLanguage } from './book-filtering'
 import { validBookLanguage, validPublicationYear, safeBookUrl } from './book-validation'
 import type { Book, BookCandidate, BookInput, BookWork } from './types'
 
@@ -25,7 +25,7 @@ export function RelatedEditions({
   close: () => void
   changed: (work: BookWork) => void
 }) {
-  const t = useT()
+  const { t, lang } = useI18n()
   const results = useFetch<RelatedEdition[]>(`/api/books/${encodeURIComponent(book.id)}/editions`)
   const [selected, setSelected] = useState<string[]>([])
   const [pending, setPending] = useState(false)
@@ -117,7 +117,7 @@ export function RelatedEditions({
                       ) : null}
                       <p>
                         {candidate.authors || t('books.authorMissing')} ·{' '}
-                        {candidate.language || t('books.languageMissing')} ·{' '}
+                        {languageLabel(t, bookLanguage(candidate.language), lang)} ·{' '}
                         {candidate.publication_year || t('books.yearMissing')}
                       </p>
                       <p>

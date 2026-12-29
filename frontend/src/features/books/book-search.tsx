@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
-import { useT } from '@/i18n'
+import { useI18n } from '@/i18n'
 import { api, isAbortError } from '@/lib/api'
 import { safeBookUrl } from './book-validation'
 import type { BookCandidate } from './types'
@@ -19,7 +19,7 @@ export function BookSearch({
   disabled: boolean
   choose: (book: BookCandidate, fillOnly: boolean) => void
 }) {
-  const t = useT()
+  const { t, lang } = useI18n()
   const id = useId()
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<BookCandidate[]>()
@@ -105,7 +105,7 @@ export function BookSearch({
                 meta={
                   <div className="type-note text-ink-soft">
                     <p className="type-note text-ink-soft">
-                      {book.authors || t('books.authorMissing')} · {languageLabel(t, bookLanguage(book.language))}{' '}
+                      {book.authors || t('books.authorMissing')} · {languageLabel(t, bookLanguage(book.language), lang)}{' '}
                       · {book.publication_year || t('books.yearMissing')}
                     </p>
                     {book.isbn ? <p className="type-note">ISBN: {book.isbn}</p> : null}
