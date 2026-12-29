@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { useWatchedJob } from '@/features/jobs/use-watched-job'
+import { useWatchedJob } from '@/lib/use-watched-job'
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { ErrorBlock, LoadingBlock } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'

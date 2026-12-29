@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
+import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { classroom, ROOM_A, ROOM_B, student } from '@/features/teacher/test-helpers'
 import type { Lang } from '@/i18n/define'
 import type { Roles, ListedActivity, ActivityDistribution, ClaimGroup, AdminClassDashboard, ClassDashboard, TeacherClassDashboard, TeacherSummary } from '@/lib/types'
@@ -734,6 +735,53 @@ describe('activity claim distribution', () => {
     expect(within(screen.getAllByTestId('claim-group')[0]!).getByText('甲')).toBeInTheDocument()
   })
 
+  it.each(['here', 'another tab'])('shows a failed regroup job and clears the error on retry from %s', async (source) => {
+    let attempts = 0
+    let failed = false
+    let ready = false
+    const job = () => ({
+      id: `regroup-${attempts}`, kind: 'regroup', status: failed ? 'failed' : ready ? 'ready' : 'pending', label_key: 'jobs.regroup',
+      scope: { classroom_id: ROOM_A, activity_id: ACT, topic_id: 't1' },
+      started_at: new Date().toISOString(), finished_at: failed || ready ? new Date().toISOString() : null, retryable: false,
+      error_code: failed ? 'ai_unavailable' : null,
+    })
+    mockApi()
+    server.use(
+      http.post('/api/dashboard/class/regroup', () => {
+        attempts += 1
+        failed = false
+        return HttpResponse.json({ job_id: job().id, status: 'pending' }, { status: 202 })
+      }),
+      http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: attempts ? [job()] : [] })),
+      http.get('/api/ai-jobs/:id', () => HttpResponse.json(job())),
+    )
+    renderAt(path)
+    async function submit() {
+      const button = await screen.findByRole('button', { name: '重新分組' })
+      expect(button).toBeEnabled()
+      await userEvent.click(button)
+      await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '重新分組' }))
+      expect(await screen.findByRole('button', { name: '分組中…' })).toBeDisabled()
+    }
+    await submit()
+    await screen.findByRole('button', { name: /AI 工作中/ })
+    failed = true
+    const message = 'AI 暫時無法回覆。'
+    expect(await screen.findByText(message, {}, { timeout: 6000 })).toBeVisible()
+    if (source === 'here') {
+      await submit()
+    } else {
+      attempts += 1
+      failed = false
+      wakeAiJobs()
+      await screen.findByRole('button', { name: '分組中…' })
+      ready = true
+      await screen.findByRole('button', { name: '重新分組' }, { timeout: 6000 })
+    }
+    expect(attempts).toBe(2)
+    expect(screen.queryByText(message)).toBeNull()
+  }, 15_000)
+
   it('regroups as a background job: shows it running until the job ends, then reloads (S-20)', async () => {
     let loads = 0
     let polls = 0
@@ -753,6 +801,7 @@ describe('activity claim distribution', () => {
         registered = true
         return HttpResponse.json({ job_id: 'j1', status: 'pending' }, { status: 202 })
       }),
+      http.get('/api/ai-jobs/j1', () => HttpResponse.json(job(polls < 2 ? 'pending' : 'ready'))),
       http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: !registered ? [] : polls++ < 2 ? [job('pending')] : [job('ready')] })),
     )
     renderAt(path)
