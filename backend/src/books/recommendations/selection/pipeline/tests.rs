@@ -221,3 +221,83 @@ fn google_inverted_author_keeps_the_probe_and_short_title() {
         "Translator: Example, F. M."
     ));
 }
+
+#[test]
+fn anthropic_selection_schema_avoids_unsupported_constraints() {
+    use genai::chat::{JsonSchemaDialect, sanitize_json_schema};
+    use serde_json::Value;
+
+    fn check(schema: &Value) {
+        match schema {
+            Value::Object(fields) => {
+                for (key, child) in fields {
+                    assert!(
+                        !matches!(key.as_str(), "minimum" | "maximum" | "maxItems"),
+                        "unsupported Anthropic keyword: {key}"
+                    );
+                    check(child);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(check),
+            _ => {}
+        }
+    }
+
+    let source = Source {
+        id: Uuid::nil(),
+        user_id: Uuid::nil(),
+        classroom_id: None,
+        activity_id: None,
+        topic_id: None,
+        title: "Synthetic question".into(),
+        guiding_questions: Vec::new(),
+        language: "en".into(),
+        stance: None,
+        reasons: None,
+        claim: None,
+        eligible: true,
+    };
+    let description = "Synthetic book description. ".repeat(60);
+    let books = [fixture_book("Synthetic book", Some(&description), "en")];
+    for phase in [Phase::Catalog, Phase::Proposals, Phase::External] {
+        let mut req = make_request(&source, &[], &books, phase, ProposalMode::Parallel).unwrap();
+        if phase == Phase::External {
+            offer_passages(&mut req);
+            assert_eq!(
+                req.schema["properties"]["picks"]["items"]["properties"]["passage_ids"]["items"]["type"],
+                "integer"
+            );
+        }
+        let schema = sanitize_json_schema(&req.schema, JsonSchemaDialect::AnthropicStructured);
+        check(&schema);
+    }
+}
+
+#[test]
+fn selection_bounds_are_still_enforced_after_deserialization() {
+    let description = "Synthetic full description with more than four passages";
+    let mut books = (0..6)
+        .map(|i| fixture_book(&format!("Book {i}"), Some(description), "en"))
+        .collect::<Vec<_>>();
+    assert!(
+        serde_json::from_value::<Choices>(json!({"picks":[{"id":"0","score":-1}],"proposals":[]}))
+            .is_err()
+    );
+    for invalid in [
+        json!({"picks":[{"id":"0","score":101}],"proposals":[]}),
+        json!({"picks":[],"proposals":[],"content_requests":["0","1","2","3","4","5"]}),
+    ] {
+        let choices: Choices = serde_json::from_value(invalid).unwrap();
+        assert!(matches!(materialize(choices, &books), Err(INVALID_OUTPUT)));
+    }
+    let choices: Choices = serde_json::from_value(json!({
+        "picks":[{"id":"0","score":100,"passage_ids":[0,1,2,3]}],"proposals":[]
+    }))
+    .unwrap();
+    use_passages(&choices, &[vec!["x".to_owned(); 5]], &mut books);
+    assert_eq!(
+        books[0].editions[0].description.as_deref(),
+        Some(description)
+    );
+    assert_eq!(materialize(choices, &books).unwrap().0.len(), 1);
+}
