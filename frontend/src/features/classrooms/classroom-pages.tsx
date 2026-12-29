@@ -18,7 +18,7 @@ import { ClaimGroups } from '@/features/dashboard/claim-groups'
 import { claimSegments } from '@/lib/claim-segments'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { ClassroomRoster } from '@/features/teacher/roster-page'
-import { SummaryCard } from '@/features/teacher/summaries-page'
+import { SummaryCard, SummaryFeedback } from '@/features/teacher/summaries-page'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
 import type { Activity, Classroom, ClassDashboard, Page as PageResult, TeacherSummary, Topic, TopicDistribution, TopicParticipation } from '@/lib/types'
@@ -477,6 +477,8 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
   const base = useClassroomsBase()
   const isAdmin = base.startsWith('/admin')
   const { lang } = useI18n()
+  // 從學生總結列表進來時帶著列表的篩選與頁數，返回時交還
+  const { state } = useLocation()
   const summaries = usePagedFetch<TeacherSummary>(
     `/api/summaries?classroom_id=${encodeURIComponent(classroom.id)}&student=${encodeURIComponent(studentId)}&language=${lang}`,
   )
@@ -493,7 +495,11 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
               {t('admin.diag.viewRelated')}
             </Link>
           </VeduteButton>
-        ) : undefined
+        ) : (
+          <VeduteButton asChild variant="quiet">
+            <Link to="/teacher/summaries" state={state}>{t('teacher.summaries.back')}</Link>
+          </VeduteButton>
+        )
       }
       crumbs={[
         { label: t('classrooms.nav'), to: base },
@@ -502,18 +508,32 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
         { label: name },
       ]}
     >
-      <VeduteAlert>{t('teacher.summaries.privacyNote')}</VeduteAlert>
-      {summaries.loading && !summaries.items ? <LoadingBlock /> : null}
-      {summaries.error ? <ErrorBlock error={summaries.error} onRetry={summaries.reload} /> : null}
-      {summaries.items && summaries.items.length === 0 ? <EmptyBlock>{t('classrooms.studentEmpty')}</EmptyBlock> : null}
+      <p className="type-body wrap-anywhere text-ink-soft">
+        {classroom.name}{first?.student_number && <> · {first.student_number}</>}
+      </p>
+      <p className="type-note border border-ink-faint bg-paper px-3 py-2 text-ink">{t('teacher.summaries.privacyNote')}</p>
+      <SummaryFeedback
+        loading={summaries.loading && !summaries.items}
+        error={summaries.error}
+        onRetry={summaries.reload}
+        empty={summaries.items?.length === 0 ? t('classrooms.studentEmpty') : undefined}
+      />
       {summaries.items && summaries.items.length > 0 ? (
-        <ul className="space-y-3">
-          {summaries.items.map((r) => (
-            <SummaryCard key={r.conversation_id} row={r} linkStudent={false} />
-          ))}
-        </ul>
+        <section aria-labelledby="student-learning" className="space-y-3">
+          <h2 id="student-learning" className="type-h2 text-ink">{t('teacher.summaries.learning')}</h2>
+          <ul className="space-y-3">
+            {summaries.items.map((r) => (
+              <SummaryCard key={r.conversation_id} row={r} linkStudent={false} />
+            ))}
+          </ul>
+        </section>
       ) : null}
-      <LoadMore hasMore={summaries.hasMore} loading={summaries.loadingMore} error={summaries.moreError} onLoadMore={summaries.loadMore} />
+      <SummaryFeedback loading={summaries.loadingMore} error={summaries.moreError} onRetry={summaries.loadMore} />
+      {summaries.hasMore && !summaries.moreError && (
+        <VeduteButton variant="quiet" disabled={summaries.loadingMore} onClick={summaries.loadMore}>
+          {t('common.loadMore')}
+        </VeduteButton>
+      )}
     </Page>
   )
 }
