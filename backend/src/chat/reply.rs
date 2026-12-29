@@ -306,6 +306,15 @@ fn answers_while_closing(meta: &mut TurnMeta) {
     }
 }
 
+/// 學生要的摘要：不提問，也不是學生要結束（那時模型自己會提按鈕）。
+fn sums_up(meta: &TurnMeta) -> bool {
+    meta.question_type.as_deref() == Some("wrap_up")
+        && meta
+            .exploration
+            .as_ref()
+            .is_some_and(|e| e["wrapup_intent"] == "closing" && e["engagement"] != "end")
+}
+
 /// 這回合的狀態後面再接已問過的問題、第一次回答的提醒與題目，離模型寫回覆的地方最近。
 fn with_reminders(
     inputs: &RequestInputs<'_>,
@@ -752,17 +761,21 @@ async fn generate(
         )
         .await;
     }
-    if let Some(context) = exploration.as_ref().filter(|_| local)
-        && closes_now(&repair_mode, turn_hints(state, context, &history))
-    {
+    let closing = exploration
+        .as_ref()
+        .filter(|_| local)
+        .is_some_and(|c| closes_now(&repair_mode, turn_hints(state, c, &history)));
+    if closing {
         answers_while_closing(&mut meta);
-        if !meta.subject.is_care()
-            && let Some(line) = control::how_to_end(&conv.language, &text)
-        {
-            let line = format!("\n\n{line}");
-            reply.delta(&line);
-            text.push_str(&line);
-        }
+    }
+    let summed_up = !matches!(repair_mode, repair::Mode::Original) && sums_up(&meta);
+    if (closing || summed_up)
+        && !meta.subject.is_care()
+        && let Some(line) = control::how_to_end(&conv.language, &text)
+    {
+        let line = format!("\n\n{line}");
+        reply.delta(&line);
+        text.push_str(&line);
     }
     // 求助電話不能只靠模型記得寫
     if meta.subject == Subject::OwnSafety && !helpline_shown && !crate::care::names_helpline(&text)

@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.6.0";
+const DIALOGUE_VERSION: &str = "G6.6.1";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -206,7 +206,7 @@ mod tests {
         ]);
     }
 
-    /// 需求方 2026-12-29：「我有破綻不抓，不爽」。也不能反過來到處挑錯。
+    /// 需求方 2026-12-29：學生自己露出矛盾時要先問。也不能反過來到處挑錯。
     #[test]
     fn a_slip_of_the_student_is_asked_about_once_and_without_blame() {
         assert_rules(&[

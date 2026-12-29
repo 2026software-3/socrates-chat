@@ -119,8 +119,9 @@ fn button(language: &str) -> &'static str {
     }
 }
 
-/// 收尾的回覆後面空一行固定接這一句（需求方 2026-12-29）。模型自己寫時把意思寫反過：「想繼續的話，
-/// 可以按『結束討論』」。沒有回覆文字、回覆裡還有問題，或已經提到按鈕時不接。
+/// 收尾和學生要的摘要後面空一行固定接這一句（需求方 2026-12-29）。摘要後什麼都不說，學生不知道接下來能做什麼；
+/// 模型自己寫時把意思寫反過：「想繼續的話，可以按『結束討論』」。
+/// 沒有回覆文字、回覆裡還有問題，或已經提到按鈕時不接。
 pub(crate) fn how_to_end(language: &str, reply: &str) -> Option<String> {
     let button = button(language);
     if reply.trim().is_empty()
@@ -279,7 +280,8 @@ mod tests {
             assert!(note.contains("go deeper immediately"));
             assert!(note.contains("Tone alone never signals an exit"));
             assert!(note.contains("even alongside an answer"));
-            assert!(note.contains("They only ask for a summary"));
+            assert!(note.contains("They ask for a summary, also when the same message answers"));
+            assert!(note.contains("What this message adds belongs in the summary"));
             assert!(note.contains("Leave the repeated issue"));
         }
     }
