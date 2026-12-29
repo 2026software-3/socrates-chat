@@ -1847,6 +1847,30 @@ async fn a_summary_the_student_asked_for_goes_on_with_a_question(pool: PgPool) {
     assert_eq!(last, "You began with pulling. Why does it still hold?");
 }
 
+/// 需求方 2026-12-29：摘要說了一個情境就停了。問題寫在 `next_question`，回覆裡沒有。
+#[sqlx::test]
+async fn a_question_the_reply_left_out_is_added_and_the_answer_kept(pool: PgPool) {
+    let said = "rare things feel like dreams";
+    let with_question = |engagement: &str| {
+        let mut b = rebuilt(said);
+        b["student_added"] = json!("something_new");
+        b["engagement"] = json!(engagement);
+        b["current_topic_status"] = json!("open");
+        b["next_question"] = json!({"text":"小宇怎麼知道？","branch":"B1","debt":null,"opens_topic":false,"pending_label":null});
+        about("discussion", "你說少見的事像做夢。", b)
+    };
+    let scripts = vec![asks_why(), with_question("answer")];
+    let (shown, r, ai) = structured_talk(&pool, scripts, &["I prefer pulling", said]).await;
+    assert_eq!(shown[1], "你說少見的事像做夢。\n\n小宇怎麼知道？");
+    assert!(facts(&r).contains(&said));
+    assert_eq!(r.pending_question.unwrap().text, "小宇怎麼知道？");
+    assert_eq!(
+        ai.requests.lock().unwrap().len(),
+        2,
+        "nothing is recorded again"
+    );
+}
+
 const LEFT_OUT: &str = "The teacher is responsible too";
 
 /// The student gives a first position, then says `text`, which the reply records as `live`.
