@@ -28,10 +28,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 type Db<T> = Result<T, sqlx::Error>;
 
 pub(super) fn eligible(c: &Context) -> bool {
-    c.registry.local_autonomy
-        && c.registry.strategy.is_none()
-        && c.registry.strategy_ab.is_none()
-        && c.prompt_version == LOCAL_PROMPT_VERSION
+    c.registry.local_autonomy && c.prompt_version == LOCAL_PROMPT_VERSION
 }
 
 /// Editing the student message at `seq`: put the ledger back to what it was before that
@@ -65,7 +62,7 @@ pub(crate) async fn rewind(
     )
     .bind(id)
     .bind(seq)
-    .bind(super::local_rule_version(&old))
+    .bind(super::LOCAL_RULE_VERSION)
     .fetch_optional(&mut **tx)
     .await?;
     let restored = match kept {
@@ -76,10 +73,6 @@ pub(crate) async fn rewind(
             let mut fresh = Registry::new(old.parameters.clone())
                 .map_err(|_| sqlx::Error::Protocol("invalid rewind parameters".into()))?;
             fresh.local_autonomy = true;
-            fresh.strategy = old
-                .strategy
-                .map(|s| crate::exploration_strategy::State::new(s.policy));
-            fresh.strategy_ab = old.strategy_ab;
             if let Some((revision, _)) = unknown {
                 fresh.revision = revision as u64;
                 fresh.partial = true;
@@ -368,9 +361,7 @@ pub(crate) async fn mode(pool: &PgPool, id: Uuid, context: Option<&Context>) -> 
 
 impl Mode {
     pub(crate) fn reply_schema(&self, context: Option<&Context>) -> crate::ai::ReplySchema {
-        let mut schema = crate::exploration_structured::reply_schema(
-            context.is_some_and(|c| c.registry.strategy.is_some()),
-        );
+        let mut schema = crate::exploration_structured::reply_schema();
         if matches!(self, Self::Original) {
             return schema;
         }
@@ -665,7 +656,7 @@ impl Work {
         }
         let stale = self.initial_reason == "waiting_for_previous"
             || self.base_revision != context.registry.revision as i64;
-        let mut schema = crate::exploration_structured::reply_schema(false).schema;
+        let mut schema = crate::exploration_structured::reply_schema().schema;
         policy::constrain(&mut schema, &socratic::ledger(context));
         slim(&mut schema, context);
         let exploration = &mut schema["properties"]["exploration"];
@@ -797,7 +788,7 @@ async fn finish(
     )
     .bind(job.conversation_id)
     .bind(&c.prompt_version)
-    .bind(super::local_rule_version(&c.registry))
+    .bind(super::LOCAL_RULE_VERSION)
     .fetch_optional(&mut *tx)
     .await?;
     let own: Option<bool> = sqlx::query_scalar(
@@ -821,7 +812,7 @@ async fn finish(
     )
     .bind(job.conversation_id)
     .bind(job.student_message_id)
-    .bind(super::local_rule_version(&c.registry))
+    .bind(super::LOCAL_RULE_VERSION)
     .fetch_one(&mut *tx)
     .await?;
     if duplicate || version != Some(c.registry.revision as i64) {
@@ -867,7 +858,7 @@ async fn finish(
     sqlx::query("UPDATE exploration_evaluations SET debug=coalesce(debug,'{}'::jsonb) || $4::jsonb
         WHERE conversation_id=$1 AND student_message_id=$2 AND ai_message_id=$3 AND rule_version=$5")
         .bind(job.conversation_id).bind(job.student_message_id).bind(job.ai_message_id)
-        .bind(Json(audit)).bind(super::local_rule_version(&c.registry)).execute(&mut *tx).await?;
+        .bind(Json(audit)).bind(super::LOCAL_RULE_VERSION).execute(&mut *tx).await?;
     mark(
         &mut tx,
         job,
@@ -1111,7 +1102,7 @@ mod tests {
 
     #[test]
     fn restrict_actual_schema() {
-        let mut v = crate::exploration_structured::reply_schema(false).schema;
+        let mut v = crate::exploration_structured::reply_schema().schema;
         policy::constrain(&mut v, &json!({"lines":[{"id":"B2"}]}));
         let e = &v["properties"]["exploration"]["properties"];
         let ids = json!(["B2", "NEW1", "NEW2", "NEW3", "NEW4"]);

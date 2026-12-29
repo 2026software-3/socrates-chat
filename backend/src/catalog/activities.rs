@@ -170,6 +170,7 @@ pub(crate) struct ActivityQuery {
     classroom: ClassroomFilter,
     archived: Option<String>,
     status: Option<ActivityStatus>,
+    closes_before: Option<DbTime>,
 }
 
 #[utoipa::path(
@@ -183,8 +184,9 @@ pub(crate) struct ActivityQuery {
         ("classroom_id" = Option<Uuid>, Query, description = "只看這間教室；不是自己管理的教室回 404"),
         ("archived" = Option<bool>, Query, description = "true 只列已封存的活動；預設只列未封存的"),
         ("status" = Option<ActivityStatus>, Query, description = "依活動狀態篩選，與開放時間無關"),
+        ("closes_before" = Option<DateTime<Utc>>, Query, description = "只列進行中（已發布、已開放、未截止，活動與教室都未封存）且在這個時間之前截止的活動，改依 closes_at ASC, id ASC 排序"),
     ),
-    responses((status = 200, description = "活動分頁，依 created_at DESC, id ASC", body = ActivityPage), (status = 400, description = "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status）", body = crate::error::ErrorBody), crate::error::CommonErrors)
+    responses((status = 200, description = "活動分頁，依 created_at DESC, id ASC；有 closes_before 時依 closes_at ASC, id ASC", body = ActivityPage), (status = 400, description = "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status 或 closes_before）", body = crate::error::ErrorBody), crate::error::CommonErrors)
 )]
 pub(crate) async fn list_activities(
     RequireTeacher(cu): RequireTeacher,
@@ -194,7 +196,12 @@ pub(crate) async fn list_activities(
     let Query(query) =
         query.map_err(|_| ApiError::bad_request("validation", "活動篩選條件不正確"))?;
     let limit = query.page.limit()?;
-    let after: Option<(DbTime, Uuid)> = query.page.cursor("activities")?;
+    // 兩種排序的游標時間意義不同，用不同的資源名稱避免混用
+    let resource = match query.closes_before {
+        Some(_) => "activities-closing",
+        None => "activities",
+    };
+    let after: Option<(DbTime, Uuid)> = query.page.cursor(resource)?;
     let classroom = filtered_classroom(&state, &cu, &query.classroom).await?;
     let rows = activity_store::list(
         &state.pool,
@@ -204,13 +211,19 @@ pub(crate) async fn list_activities(
             classroom,
             archived: pagination::parse_archived(query.archived.as_deref())?,
             status: query.status,
+            closes_before: query.closes_before,
         },
         after,
         (limit + 1) as i64,
     )
     .await?;
-    Ok(Json(pagination::page(rows, limit, "activities", |row| {
-        (row.activity.created_at, row.activity.id)
+    Ok(Json(pagination::page(rows, limit, resource, |row| {
+        let activity = &row.activity;
+        let time = match query.closes_before {
+            Some(_) => activity.closes_at,
+            None => Some(activity.created_at),
+        };
+        (time, activity.id)
     })?))
 }
 

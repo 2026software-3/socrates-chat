@@ -37,10 +37,27 @@ fn title_variants(title: &str) -> Vec<String> {
 }
 
 fn colon_variants(title: &str) -> Vec<String> {
-    let Some((main, sub)) = title.split_once([':', '：']) else {
+    let Some((main, sub)) = title
+        .split_once([':', '：'])
+        .or_else(|| title.split_once(" — "))
+        .or_else(|| title.split_once(" – "))
+        .or_else(|| {
+            title
+                .split_once(". ")
+                .filter(|(head, _)| head.chars().count() >= 2)
+        })
+    else {
         return vec![title.to_owned()];
     };
     let mut titles = vec![title.to_owned()];
+    for separator in [". ", " — ", " – "] {
+        titles.push(format!(
+            "{}{}{}",
+            main.trim_end(),
+            separator,
+            sub.trim_start()
+        ));
+    }
     for colon in [":", "："] {
         for left in ["", " "] {
             for right in ["", " "] {
@@ -121,6 +138,10 @@ pub fn surname_only(stored: &str, query: &str) -> bool {
 
 // Use only full names attested by this edition. Do not split a Latin name at
 // a comma or take a contributor listed after a translator/editor credit.
+pub(super) fn matches_credit(names: &str, author: &str) -> bool {
+    edition_author(names, &author_key(&normalize(author)))
+}
+
 #[doc(hidden)]
 pub fn edition_author(names: &str, query: &str) -> bool {
     let names = normalize(names);
@@ -354,6 +375,28 @@ pub async fn find(
         });
         row.entry
     }))
+}
+
+// Reuse the public edition under the attested original name as well as its
+// translated title. Do not attach other editions from the provider's batch.
+pub(super) async fn remember_translation(
+    pool: &PgPool,
+    language: &str,
+    original: &Proposal,
+    resolution: &Resolution,
+    edition: &RecommendationEdition,
+) -> Result<(), sqlx::Error> {
+    if find(pool, language, original).await?.is_none() {
+        remember(
+            pool,
+            language,
+            original,
+            resolution,
+            std::slice::from_ref(edition),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 #[doc(hidden)]

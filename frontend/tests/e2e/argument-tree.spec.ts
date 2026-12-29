@@ -451,3 +451,26 @@ test('a round far down a long conversation is brought into view', async ({ page 
   await expect(thought).toBeFocused()
   await expect(thought).toBeInViewport({ ratio: 1 })
 })
+
+test('a change of mind points from the first claim to the current one, with its summary, quote and round', async ({ page }) => {
+  await page.goto('/conversations/dialogue-tree-trolley/argument-tree')
+  const turn = page.locator('button[data-card="turn"]')
+  await expect(turn).toContainText('從起初的主張轉到目前的主張')
+  await expect(turn).toContainText('重新衡量減少死亡與避免額外致命風險後，改為不拉桿')
+  // 箭頭從起初的主張上緣，畫到目前的主張下緣
+  await expect.poll(() => page.locator('svg [data-turn]').evaluate((arrow) => {
+    const drawn = arrow.getBoundingClientRect()
+    const box = (key: string) => document.querySelector(`button[data-card="${key}"]`)!.getBoundingClientRect()
+    return Math.max(Math.abs(drawn.top - box('current').bottom), Math.abs(drawn.bottom - box('original').top))
+  })).toBeLessThan(4)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'turn.png')
+  await turn.click()
+  await expect(turn).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('blockquote')).toContainText('我改變立場了')
+  await expect(page.getByRole('link', { name: '回到第 4 回合的對話' })).toBeVisible()
+  // 清單裡兩棵樹分開列，各自的想法留在自己的主張底下
+  await showList(page)
+  await expect(page.getByRole('region', { name: '目前的主張' }).locator('summary')).toHaveCount(3)
+  await expect(page.getByRole('region', { name: '起初的主張' }).locator('summary')).toHaveCount(6)
+})

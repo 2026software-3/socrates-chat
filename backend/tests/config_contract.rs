@@ -546,9 +546,6 @@ fn core_config_env_vars_are_documented_in_env_example() {
 
     // Internal, test-only, or direct-voice-orchestrator variables intentionally omitted from .env.example.
     let internal_or_optional: HashSet<&str> = [
-        "EXPLORATION_STRATEGY_MAX_CANDIDATES",
-        "EXPLORATION_STRATEGY_TEST_LANGUAGE",
-        "EXPLORATION_STRUCTURED_OUTPUT",
         "GOOGLE_REDIRECT_URL",
         "LISTEN_ADDR",
         "OPENAI_TTS_FALLBACK_MODEL",

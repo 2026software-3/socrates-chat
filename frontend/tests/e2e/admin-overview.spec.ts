@@ -97,18 +97,17 @@ test('a count that cannot be read becomes a dash and its area stays reachable', 
   await expect(area(page, '共用書庫')).toBeVisible()
 })
 
-test('an admin sees the class size but no participation while it is masked', async ({ page }) => {
-  await useScenario(page, 'masked')
+test('a classroom without activities shows zero participants and says so', async ({ page }) => {
+  await useScenario(page, 'no-activities')
   await page.goto(`${ROOM}?tab=distribution`)
-  await expect(page.getByText('教室學生總數')).toBeVisible()
-  await expect(page.getByText('參與學生總數')).toHaveCount(0)
-  await expect(page.getByRole('tab', { name: '參與概況' })).toHaveCount(0)
-  await expect(page.getByRole('tab', { name: '討論活動' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByText('參與學生總數')).toBeVisible()
+  await expect(page.getByRole('tab', { name: '參與概況' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tabpanel').getByText('這間教室還沒有活動。')).toBeVisible()
   await expectNoA11yViolations(page)
-  await expectScreenshot(page, 'admin-classroom-masked.png')
+  await expectScreenshot(page, 'admin-participation-empty.png')
 })
 
-test('unmasked participation shows a bar per topic and no claims', async ({ page }) => {
+test('participation shows a bar per topic and no claims', async ({ page }) => {
   await useScenario(page, 'participation')
   await page.goto(ROOM)
   await page.getByRole('tab', { name: '參與概況' }).click()

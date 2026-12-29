@@ -1,7 +1,9 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useContext, useState, type FormEvent, type ReactNode } from 'react'
 import { Check, KeyRound, Mail, Pencil, ShieldCheck, User, X, type LucideIcon } from 'lucide-react'
+import { Avatar } from '@/components/vedute/avatar'
 import { Button } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
+import { StudentAvatarContext } from '@/components/vedute/shell/shell-context'
 import type { ToastNotification } from '@/components/vedute/toast'
 import { usePasswordChange } from '@/features/dashboard/use-password-change'
 import { errorText, useT } from '@/i18n'
@@ -10,17 +12,6 @@ import { charCount, LIMITS } from '@/lib/limits'
 import type { Me, Roles } from '@/lib/types'
 
 export type ShowToast = (kind: ToastNotification['kind'], message: string) => void
-
-export function Avatar({ name, className }: { name: string | null; className: string }) {
-  return (
-    <div
-      aria-hidden="true"
-      className={`flex shrink-0 items-center justify-center rounded-full border border-ink bg-paper-deep font-serif font-bold text-ink ${className}`}
-    >
-      {[...(name ?? '')][0]?.toUpperCase() ?? '?'}
-    </div>
-  )
-}
 
 export function ProfileCard({
   me,
@@ -38,6 +29,7 @@ export function ProfileCard({
   extraRows?: ReactNode
 }) {
   const t = useT()
+  const { outfit } = useContext(StudentAvatarContext)
   const name = me.display_name?.trim() || null
   const roles = roleOrder
     .filter((r) => me.roles[r])
@@ -50,7 +42,7 @@ export function ProfileCard({
       className="flex gap-7 rounded-sm border border-ink-faint bg-paper p-4 md:p-7"
     >
       <div className="hidden w-30 shrink-0 flex-col items-center lg:flex">
-        <Avatar name={name} className="size-24 text-4xl" />
+        <Avatar name={name} outfit={outfit} className="size-24 font-serif text-4xl font-bold" />
       </div>
       <div className="min-w-0 flex-1 divide-y divide-ink-faint">
         <DisplayNameRow name={name} update={update} showToast={showToast} />
@@ -95,6 +87,7 @@ function DisplayNameRow({
   showToast: ShowToast
 }) {
   const t = useT()
+  const { outfit } = useContext(StudentAvatarContext)
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState('')
   const [touched, setTouched] = useState(false)
@@ -131,7 +124,7 @@ function DisplayNameRow({
     }
   }
 
-  const mobileAvatar = <Avatar name={name} className="size-14 text-2xl lg:hidden" />
+  const mobileAvatar = <Avatar name={name} outfit={outfit} className="size-14 font-serif text-2xl font-bold lg:hidden" />
 
   if (!editing) {
     return (

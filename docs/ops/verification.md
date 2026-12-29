@@ -43,6 +43,8 @@ GitHub 的 secret scanning（含 push protection）與 Dependabot 警示也已�
 
 新增端點後測試失敗時：
 
+管理者發放學生點數 `POST /api/admin/students/{id}/points` 只有 admin 可用；對學生、教師、名單外帳號均為 403，未登入為 401。交易、輸入、稽核及並行防重複由 `backend/tests/g2/admin_points.rs` 驗證。
+
 | 訊息 | 處理 |
 | --- | --- |
 | 角色權限與 `authz_matrix.tsv` 不同 | 執行 `UPDATE_AUTHZ_MATRIX=1 cargo test --test g7 authz_matrix`，在 PR 逐行確認差異 |

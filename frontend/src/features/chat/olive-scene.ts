@@ -1,7 +1,7 @@
 import type { KeyedNode, ReadTree } from '@/features/chat/argument-tree'
 import {
-  addLeavesAlong, addSprig, buds, emptyFoliage, ground, knot, limb, rope, round, seedShell,
-  type Foliage, type Limb, type Point, type Rect,
+  addLeavesAlong, addSprig, buds, emptyFoliage, ground, knot, limb, rope, round, seedShell, turnArrow,
+  type Foliage, type Limb, type Point, type Rect, type TurnArrow,
 } from '@/features/chat/olive-drawing'
 
 /** 「想法轉變」那張卡的編號；其他卡片用節點的 `key`。 */
@@ -33,6 +33,8 @@ export type Drawing = {
   budHeads: string
   soil: { y: number; line: string; grass: string }
   seed: string | null
+  /** 立場沒有改變時是 null。 */
+  turn: TurnArrow | null
 }
 /** 鏡頭的一步。原點是目前主張的下緣中央。 */
 export type Scene = Drawing & {
@@ -280,5 +282,6 @@ export function buildScene({ tree, focus, plan, heights, view }: {
     direction, branches, growing, leaves, faintLeaves, knots, ropes, rootlets, budStems, budHeads,
     soil: { y: soil, ...ground(left, right - left, soil) },
     seed: original ? seedShell(spot(original.key)) : null,
+    turn: original && spots.has(TURN) ? turnArrow(spot(TURN), spot(original.key), spot(current.key)) : null,
   }
 }

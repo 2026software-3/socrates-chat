@@ -67,11 +67,9 @@ export function ErrorFingerprintsPage() {
     <div className="space-y-6">
       <PageHeader
         title={t('admin.fp.title')}
-        description={t('admin.fp.intro')}
+        hint={t('admin.fp.intro')}
         actions={<AutoRefreshControl loading={list.loading} onRefresh={list.reload} />}
       />
-
-      <p className="type-note border-l border-caeruleum py-1 pl-3 text-ink-soft">{t('admin.fp.privacy')}</p>
 
       <nav aria-label={t('admin.diag.related')} className="flex flex-wrap gap-2">
         <Button asChild variant="quiet">

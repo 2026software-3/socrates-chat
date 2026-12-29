@@ -25,6 +25,12 @@ export const OliveTree = memo(function OliveTree({ scene }: { scene: Drawing }) 
           <path className="stroke-caeruleum" strokeWidth={1.3} d={scene.budStems} />
           <path className="fill-caeruleum-wash stroke-caeruleum" strokeWidth={1.2} d={scene.budHeads} />
         </g>
+        {scene.turn ? (
+          <g data-turn="" className={scene.turn.faint ? 'fill-ink-faint stroke-ink-faint' : 'fill-chalk stroke-chalk'}>
+            <path strokeWidth={3} strokeLinecap="round" d={scene.turn.shaft} />
+            <path strokeWidth={1.5} strokeLinejoin="round" d={scene.turn.head} />
+          </g>
+        ) : null}
       </g>
     </svg>
   )
