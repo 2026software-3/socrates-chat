@@ -62,3 +62,48 @@ it('shows uncapped axis evidence above 100 without a percentage denominator or c
   expect(screen.queryByText(/185 \/ 100/)).not.toBeInTheDocument()
   expect(screen.getByText(/不是得分上限/)).toBeInTheDocument()
 })
+
+it('shows a student no internal numbers or notes meant for developers', async () => {
+  const view = make(2)
+  view.termination_reason = 'LEGACY_OR_USER_END'
+  view.remaining_questions = [{ id: 'q1', branch_id: 'b0', question: '這適用於哪些情況？', critical: true }, { id: 'q2', branch_id: 'b1', question: '有沒有例外？', critical: false }]
+  renderApp(<ExplorationChart view={view} />)
+  expect(await screen.findByText('還可以想想：這適用於哪些情況？')).toBeInTheDocument()
+  expect(screen.getByText('有沒有例外？')).toBeInTheDocument()
+  expect(screen.getByText('核心論點1: 25 / 100')).toBeInTheDocument()
+  expect(screen.getByText('完整主張1')).toBeInTheDocument()
+  expect(screen.queryByText(/債務|實驗預覽|參數|既有對話規則|重要未解問題/)).not.toBeInTheDocument()
+})
+
+it.each([
+  ['不可以讓 AI 直接生成完整答案', '不可以讓 AI 直接生成完整答案。', '不可以讓 AI 直接生成完整答案'],
+  ['不可以直接生成完整答案', '不可以讓 AI 直接生成完整答案。', '不可以讓 AI 直接生成完整答案'],
+  ['說謊有時是對的', '我認為說謊有時是對的。', '我認為說謊有時是對的'],
+  ['Lying is sometimes right', 'I think that lying is sometimes right.', 'I think that lying is sometimes right'],
+  ['Mentir a veces es correcto', 'Creo que mentir a veces es correcto.', 'Creo que mentir a veces es correcto'],
+])('shows a label and a claim that say the same thing once (%s / %s)', async (label, claim, shown) => {
+  const view = make(1)
+  Object.assign(view.axes[0]!, { label, stance_summary: claim })
+  renderApp(<ExplorationChart view={view} />)
+  const axis = await screen.findByTestId('exploration-axis')
+  expect(axis.textContent).toBe(`${shown}: 0 / 100`)
+})
+
+it.each([
+  ['可以說謊', '不可以說謊'],
+  ['不可以說謊', '不，可以說謊'],
+  ['人有自由意志', '人有自由意志？'],
+  ['說謊是對的', '說謊有時是對的'],
+  ['我不寫答案', '我不讓 AI 寫答案'],
+  ['學生可以寫答案', '學生可以讓 AI 寫答案'],
+  ['不可以讓 AI 寫答案', '不可以寫答案'],
+  ['自由意志', '自由意志不存在'],
+  ['Lying is right', 'Lying is not right'],
+  ['公平', '每個人都該得到一樣的機會'],
+])('keeps both when a label and a claim may differ (%s / %s)', async (label, claim) => {
+  const view = make(1)
+  Object.assign(view.axes[0]!, { label, stance_summary: claim })
+  renderApp(<ExplorationChart view={view} />)
+  const axis = await screen.findByTestId('exploration-axis')
+  expect(axis.textContent).toBe(`${label}: 0 / 100${claim}`)
+})
