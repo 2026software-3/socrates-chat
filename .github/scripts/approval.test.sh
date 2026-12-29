@@ -32,7 +32,7 @@ GH
 chmod +x "$work/bin/gh"
 
 export WORK=$work PATH="$work/bin:$PATH"
-export GH_TOKEN=repo-token ORG=org REPO=org/repo PR=7 HEAD_SHA=abc123 RUN_URL=https://example.test/run MAINTAINERS="Ann Bob"
+export GH_TOKEN=repo-token ORG=org REPO=org/repo HEAD_SHA=abc123 RUN_URL=https://example.test/run MAINTAINERS="Ann Bob"
 
 expect() { # <說明> <期望最後的 state> <期望 exit code>；情境先寫進 $work
   local code=0 want
@@ -46,6 +46,7 @@ expect() { # <說明> <期望最後的 state> <期望 exit code>；情境先寫�
 }
 given() { # <審查> <label> <team 成員>
   rm -f "$work/reviews-broken"
+  echo 7 >"$work/pulls"
   printf '%b' "$1" >"$work/reviews"; printf '%b' "$2" >"$work/labels"; printf '%b' "$3" >"$work/members"
   export TEAM_READ_TOKEN=team-token
 }
@@ -75,10 +76,6 @@ expect "a refused team lookup is an error" error 1
 given "Ann APPROVED\n" "" ""
 touch "$work/reviews-broken"
 expect "an unreadable review list is an error and leaves no success behind" error 1
-given "Ann APPROVED\n" "" ""
-export PR=
-echo 7 >"$work/pulls"
-expect "a review event finds the open PR by its head commit" success 0
 : >"$work/pulls" >"$work/statuses"
 "$script" >"$work/out" 2>&1 || { echo "FAIL no open PR: exit $?"; cat "$work/out"; exit 1; }
 [[ ! -s "$work/statuses" ]] || { echo "FAIL no open PR: wrote a status"; exit 1; }
