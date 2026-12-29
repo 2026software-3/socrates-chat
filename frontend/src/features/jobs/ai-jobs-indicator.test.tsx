@@ -59,6 +59,23 @@ describe('AiJobsIndicator', () => {
     expect(link).toHaveAttribute('href', '/admin/achievements')
   })
 
+  it('replaces stale progress on disconnect and resumes on reconnect', async () => {
+    let calls = 0
+    server.use(http.get('/api/ai-jobs/active', () => {
+      calls += 1
+      if (calls === 2) return HttpResponse.error()
+      return HttpResponse.json({ jobs: [job('summary', C1, calls === 1 ? 'pending' : 'ready')] })
+    }))
+    renderApp(<AiJobsIndicator />)
+    await screen.findByRole('button', { name: /AI 工作中/ })
+    await wake()
+    await screen.findByRole('button', { name: /AI 工作狀態更新中斷/ })
+    expect(screen.queryByText(/AI 工作中/)).toBeNull()
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText(/AI 工作狀態更新中斷/)).toBeNull()
+  })
+
   it('shows nothing when no AI work is running', async () => {
     const s = serve([[]])
     renderApp(<AiJobsIndicator />)

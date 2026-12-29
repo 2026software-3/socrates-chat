@@ -9,7 +9,6 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
-    http::StatusCode,
     routing::{get, post},
 };
 use serde::Deserialize;
@@ -36,24 +35,7 @@ pub(crate) async fn related(
         state.book_source.related(&book),
     )
     .await
-    .map_err(|err| {
-        state
-            .metrics
-            .record_book_source_lookup(err.provider.as_str(), err.class.code());
-        crate::observability::diagnostics::book_source_failure(
-            &state,
-            "book_editions",
-            cu.user.id,
-            err.class,
-            StatusCode::SERVICE_UNAVAILABLE,
-            "book_source_unavailable",
-        );
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "book_source_unavailable",
-            "外部服務暫時無法使用",
-        )
-    })?;
+    .map_err(|err| super::book_source_unavailable(&state, "book_editions", cu.user.id, err))?;
     state
         .metrics
         .record_book_source_lookup("open_library", "ok");

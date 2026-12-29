@@ -3,13 +3,10 @@
 //! 用來分辨「回覆被取消」是 VAD 聽到聲音、瀏覽器主動取消，還是 cascade 自己結束；全部使用合成資料。
 
 mod common;
+#[path = "common/logs.rs"]
+mod logs;
 
-use std::{
-    io,
-    net::SocketAddr,
-    sync::{Arc, Mutex, OnceLock},
-    time::Duration,
-};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use common::*;
@@ -25,7 +22,6 @@ use tokio::time::{sleep, timeout};
 use tokio_tungstenite::tungstenite::{
     Message, client::IntoClientRequest, http::header as ws_header,
 };
-use tracing_subscriber::fmt::MakeWriter;
 
 fn trace(from_client: bool, event: serde_json::Value) -> Option<VoiceTrace> {
     voice_trace(from_client, &event)
@@ -137,52 +133,6 @@ fn audio_text_and_unknown_events_are_not_traced() {
 
 // ------------------------------------------------------- 經 relay 的整合測試
 
-#[derive(Clone, Default)]
-struct CapturedLogs(Arc<Mutex<Vec<u8>>>);
-
-struct LogSink(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for LogSink {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for CapturedLogs {
-    type Writer = LogSink;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        LogSink(self.0.clone())
-    }
-}
-
-fn logs() -> &'static CapturedLogs {
-    static LOGS: OnceLock<CapturedLogs> = OnceLock::new();
-    LOGS.get_or_init(|| {
-        let logs = CapturedLogs::default();
-        tracing::subscriber::set_global_default(
-            socrates_chat_backend::observability::logging::json_subscriber()
-                .with_writer(logs.clone())
-                .with_max_level(tracing::Level::INFO)
-                .finish(),
-        )
-        .expect("no other global tracing subscriber in this test binary");
-        logs
-    })
-}
-
-fn log_text() -> String {
-    String::from_utf8_lossy(&logs().0.lock().unwrap_or_else(|e| e.into_inner())).into_owned()
-}
-
 /// 假的 cascade：收到第一段音訊後，依序送出一輪「聽到聲音 → 辨識 → 回覆被取消」的事件，內含機密字串。
 async fn spawn_scripted_cascade() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -216,7 +166,12 @@ async fn spawn_scripted_cascade() -> String {
 
 #[sqlx::test]
 async fn the_relay_logs_control_events_in_order_and_never_their_content(pool: PgPool) {
-    logs();
+    let (logs, _guard) = logs::capture(|writer| {
+        socrates_chat_backend::observability::logging::json_subscriber()
+            .with_writer(writer)
+            .with_max_level(tracing::Level::INFO)
+            .finish()
+    });
     register_fixture_pool(&pool);
     let config = Config {
         cascade_realtime_url: Some(spawn_scripted_cascade().await),
@@ -267,8 +222,8 @@ async fn the_relay_logs_control_events_in_order_and_never_their_content(pool: Pg
 
     // 等到最後一個伺服器事件（response.done）被記下來
     timeout(Duration::from_secs(10), async {
-        while !(log_text().contains("response.done")
-            && log_text().contains("conversation.item.truncate"))
+        while !(logs.text().contains("response.done")
+            && logs.text().contains("conversation.item.truncate"))
         {
             sleep(Duration::from_millis(20)).await;
         }
@@ -282,7 +237,7 @@ async fn the_relay_logs_control_events_in_order_and_never_their_content(pool: Pg
         }
     }
 
-    let log = log_text();
+    let log = logs.text();
     let positions: Vec<usize> = [
         "input_audio_buffer.speech_started",
         "input_audio_buffer.speech_stopped",
@@ -307,13 +262,16 @@ async fn the_relay_logs_control_events_in_order_and_never_their_content(pool: Pg
         log.contains(&conv.to_string()),
         "the conversation id correlates the lines"
     );
-    for secret in [
+    for (i, secret) in [
         "SECRETAUDIO",
         &STANDARD.encode("SECRETAUDIO"),
         "SECRETTRANSCRIPT",
         "SECRETREPLY",
         "SECRETITEM",
-    ] {
-        assert!(!log.contains(secret), "the log must not contain {secret}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(!log.contains(secret), "secret [{i}] was logged");
     }
 }

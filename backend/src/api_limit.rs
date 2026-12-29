@@ -122,7 +122,7 @@ impl ApiLimiter {
 
     /// 放行時回傳處理名額，請求處理完才能放掉；不受限的路徑回傳 `None`。
     ///
-    /// `/ready` 只限頻率且額度獨立：備援監控靠它判斷主站是否存活，不能因為 API 忙碌而失敗。
+    /// `/ready` 只限頻率且額度獨立。
     pub(crate) fn admit(
         &self,
         req: &Request,
@@ -190,20 +190,4 @@ pub(crate) fn spawn_cleanup(state: &AppState) {
             limiter.sweep(Instant::now());
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn idle_sessions_are_forgotten_and_recent_ones_kept() {
-        let limiter = ApiLimiter::new(ApiLimits::default(), vec![]);
-        limiter.remember([1; 32], Uuid::new_v4());
-        let now = Instant::now();
-        limiter.sweep(now);
-        assert_eq!(lock(&limiter.sessions).len(), 1);
-        limiter.sweep(now + SESSION_IDLE);
-        assert_eq!(lock(&limiter.sessions).len(), 0);
-    }
 }

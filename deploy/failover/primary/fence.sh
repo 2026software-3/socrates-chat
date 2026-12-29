@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # msi_cubi：第二道保險（systemd timer 每分鐘）。Cloudflare 已改指向 VM 時停掉本機的 cloudflared 並寄信。
 # 只停、不會自己開回來；由 failback.sh 或人工切回後才重開。
-# 讀不到 Cloudflare 時什麼都不做：無法判斷時停掉會讓兩邊都離線。
+# 讀不到 Cloudflare 時什麼都不做。
 set -euo pipefail
 # shellcheck source=../lib/common.sh
 source "$(dirname "$(readlink -f "$0")")/../lib/common.sh"

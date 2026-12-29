@@ -37,6 +37,7 @@ export function useActiveJobs(pathname: string) {
     () => ({
       fetch: (signal) => api.get<ActiveJobs>('/api/ai-jobs/active', signal),
       next: (d) => (d.jobs.some((j) => j.status === 'pending') ? 'poll' : 'done'),
+      retryTransient: true,
       intervalMs: ACTIVE_POLL_MS,
       maxMs: Number.POSITIVE_INFINITY,
     }),
@@ -55,5 +56,5 @@ export function useActiveJobs(pathname: string) {
   useDebouncedWindowEvents(WAKE_EVENTS, refresh, WAKE_DELAY_MS)
 
   const jobs = useMemo(() => state.data?.jobs ?? [], [state.data])
-  return { jobs, refresh }
+  return { jobs, refresh, interrupted: state.error !== undefined }
 }

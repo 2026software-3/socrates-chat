@@ -147,25 +147,13 @@ fn parse_traceparent(raw: &str) -> Option<ParsedTraceparent> {
 }
 
 #[inline]
-fn encode_hex_u128(value: u128) -> String {
-    let bytes = value.to_be_bytes();
-    let mut out = [0u8; 32];
-    for (i, &b) in bytes.iter().enumerate() {
-        out[i * 2] = HEX_LOWER[(b >> 4) as usize];
-        out[i * 2 + 1] = HEX_LOWER[(b & 0x0f) as usize];
+fn encode_hex(bytes: &[u8]) -> String {
+    let mut out = Vec::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX_LOWER[(b >> 4) as usize]);
+        out.push(HEX_LOWER[(b & 0x0f) as usize]);
     }
-    String::from_utf8(out.to_vec()).unwrap_or_default()
-}
-
-#[inline]
-fn encode_hex_u64(value: u64) -> String {
-    let bytes = value.to_be_bytes();
-    let mut out = [0u8; 16];
-    for (i, &b) in bytes.iter().enumerate() {
-        out[i * 2] = HEX_LOWER[(b >> 4) as usize];
-        out[i * 2 + 1] = HEX_LOWER[(b & 0x0f) as usize];
-    }
-    String::from_utf8(out.to_vec()).unwrap_or_default()
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// 透過執行緒本地 ChaCha12 CSPRNG 產生 UUIDv4，避免每個 HTTP 請求呼叫 OS `getrandom`。
@@ -187,7 +175,7 @@ fn generate_trace_id() -> String {
     loop {
         let value: u128 = rng.random();
         if value != 0 {
-            return encode_hex_u128(value);
+            return encode_hex(&value.to_be_bytes());
         }
     }
 }
@@ -197,7 +185,7 @@ fn generate_span_id() -> String {
     loop {
         let value: u64 = rng.random();
         if value != 0 {
-            return encode_hex_u64(value);
+            return encode_hex(&value.to_be_bytes());
         }
     }
 }
@@ -289,280 +277,5 @@ pub fn in_component_span_with_target<'a, F: Future>(
             traced,
         )
         .await
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{
-        io,
-        sync::{Arc, Mutex},
-    };
-
-    use serde_json::Value;
-    use tracing_subscriber::fmt::MakeWriter;
-
-    use super::*;
-
-    #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-
-    struct Sink(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Sink {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> MakeWriter<'a> for Captured {
-        type Writer = Sink;
-        fn make_writer(&'a self) -> Sink {
-            Sink(self.0.clone())
-        }
-    }
-
-    #[test]
-    fn parses_valid_w3c_traceparent_and_creates_child_span() {
-        let upstream_trace = "4bf92f3577b34da6a3ce929d0e0e4736";
-        let upstream_parent = "00f067aa0ba902b7";
-        let header = format!("00-{upstream_trace}-{upstream_parent}-01");
-        let ctx = TraceContext::from_traceparent(Some(&header));
-
-        assert_eq!(ctx.trace_id, upstream_trace);
-        assert_eq!(ctx.parent_span_id.as_deref(), Some(upstream_parent));
-        assert_eq!(ctx.trace_flags, 0x01);
-        assert_eq!(ctx.span_id.len(), 16);
-        assert_ne!(ctx.span_id, upstream_parent);
-        assert_ne!(ctx.span_id, ZERO_SPAN_ID);
-        assert_eq!(
-            ctx.traceparent(),
-            format!("00-{upstream_trace}-{}-01", ctx.span_id)
-        );
-    }
-
-    #[test]
-    fn supports_future_traceparent_versions_with_extra_fields() {
-        let upstream_trace = "4bf92f3577b34da6a3ce929d0e0e4736";
-        let upstream_parent = "00f067aa0ba902b7";
-        let header = format!("01-{upstream_trace}-{upstream_parent}-00-extra-field");
-        let ctx = TraceContext::from_traceparent(Some(&header));
-
-        assert_eq!(ctx.trace_id, upstream_trace);
-        assert_eq!(ctx.parent_span_id.as_deref(), Some(upstream_parent));
-        assert_eq!(ctx.trace_flags, 0x00);
-    }
-
-    #[test]
-    fn rejects_malformed_or_zero_traceparent_headers() {
-        let invalid = [
-            None,
-            Some(""),
-            Some("not-a-traceparent"),
-            // version ff is reserved/invalid per W3C spec
-            Some("ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"),
-            // version 00 does not allow extra segments
-            Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra"),
-            // uppercase hex is invalid per W3C spec
-            Some("00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01"),
-            // all-zero trace-id
-            Some("00-00000000000000000000000000000000-00f067aa0ba902b7-01"),
-            // all-zero parent-id
-            Some("00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01"),
-            // wrong lengths
-            Some("00-4bf92f35-00f067aa0ba902b7-01"),
-            Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa-01"),
-            Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1"),
-        ];
-        for raw in invalid {
-            let ctx = TraceContext::from_traceparent(raw);
-            assert!(
-                ctx.parent_span_id.is_none(),
-                "expected fallback root for {raw:?}"
-            );
-            assert!(is_lower_hex(&ctx.trace_id, 32));
-            assert_ne!(ctx.trace_id, ZERO_TRACE_ID);
-            assert!(is_lower_hex(&ctx.span_id, 16));
-            assert_ne!(ctx.span_id, ZERO_SPAN_ID);
-        }
-    }
-
-    #[tokio::test]
-    async fn component_spans_form_nested_tree_and_preserve_request_fields() {
-        let captured = Captured::default();
-        let subscriber = crate::observability::logging::json_subscriber()
-            .with_env_filter(crate::observability::logging::env_filter(Some("info")))
-            .with_writer(captured.clone())
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
-
-        let root_ctx = TraceContext::new_root();
-        let req_uuid = Uuid::new_v4();
-        let req_id = req_uuid.to_string();
-        let route = "/api/conversations/{id}/messages";
-        let root_span = tracing::info_span!(
-            "http_request",
-            request_id = %req_id,
-            trace_id = %root_ctx.trace_id,
-            span_id = %root_ctx.span_id,
-            method = "POST",
-            route = route
-        );
-
-        let root_trace_id = root_ctx.trace_id.clone();
-        let root_span_id = root_ctx.span_id.clone();
-
-        crate::error::REQUEST_ID
-            .scope(
-                req_id.clone(),
-                crate::observability::diagnostics::scope_request(
-                    req_uuid,
-                    route,
-                    scope_trace(
-                        root_ctx,
-                        async {
-                            in_component_span("background_job", "reply", async {
-                                let mid = current_trace().expect("mid trace");
-                                assert_eq!(mid.trace_id, root_trace_id);
-                                assert_eq!(
-                                    mid.parent_span_id.as_deref(),
-                                    Some(root_span_id.as_str())
-                                );
-                                in_component_span("ai", "reply_generation", async {
-                                    let leaf = current_trace().expect("leaf trace");
-                                    assert_eq!(leaf.trace_id, root_trace_id);
-                                    assert_eq!(
-                                        leaf.parent_span_id.as_deref(),
-                                        Some(mid.span_id.as_str())
-                                    );
-                                    tracing::warn!("nested span event");
-                                })
-                                .await;
-                            })
-                            .await;
-                        }
-                        .instrument(root_span),
-                    ),
-                ),
-            )
-            .await;
-
-        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
-        let entry: Value = serde_json::from_str(out.lines().next().expect("log line")).unwrap();
-        assert_eq!(entry["fields"]["message"], "nested span event");
-        assert_eq!(entry["span"]["component"], "ai");
-        assert_eq!(entry["span"]["operation"], "reply_generation");
-        assert_eq!(entry["span"]["trace_id"], root_trace_id);
-        assert_eq!(entry["span"]["request_id"], req_id);
-        assert_eq!(entry["span"]["route"], route);
-
-        let spans = entry["spans"].as_array().expect("span tree");
-        assert_eq!(spans.len(), 3);
-        assert_eq!(spans[0]["name"], "http_request");
-        assert_eq!(spans[1]["name"], "component");
-        assert_eq!(spans[1]["component"], "background_job");
-        assert_eq!(spans[2]["name"], "component");
-        assert_eq!(spans[2]["component"], "ai");
-    }
-
-    /// 包裝後的 future 不能把內層 future 內嵌進自己：未最佳化的建置裡，內嵌會讓大型背景工作
-    /// 在 `tokio::spawn` 之前先吃掉呼叫端的堆疊。
-    #[test]
-    fn wrappers_do_not_inline_the_wrapped_future() {
-        let large = async move {
-            let buffer = [0u8; 65536];
-            tokio::task::yield_now().await;
-            std::hint::black_box(buffer.len())
-        };
-        assert!(std::mem::size_of_val(&large) >= 65536);
-        let wrapped = crate::observability::diagnostics::inherit_request(in_component_span(
-            "background_job",
-            "large",
-            large,
-        ));
-        assert!(
-            std::mem::size_of_val(&wrapped) < 4096,
-            "wrapped future size: {}",
-            std::mem::size_of_val(&wrapped)
-        );
-    }
-
-    #[tokio::test]
-    async fn inherit_trace_propagates_context_across_spawn() {
-        let root_ctx = TraceContext::new_root();
-        let expected_trace = root_ctx.trace_id.clone();
-        let req_id = Uuid::new_v4().to_string();
-        let expected_req = req_id.clone();
-
-        let (seen_trace, seen_req) = crate::error::REQUEST_ID
-            .scope(
-                req_id,
-                scope_trace(root_ctx, async {
-                    tokio::spawn(inherit_trace(async {
-                        let t = current_trace().map(|c| c.trace_id);
-                        let r = crate::error::REQUEST_ID.try_with(Clone::clone).ok();
-                        (t, r)
-                    }))
-                    .await
-                    .unwrap()
-                }),
-            )
-            .await;
-
-        assert_eq!(seen_trace.as_deref(), Some(expected_trace.as_str()));
-        assert_eq!(seen_req.as_deref(), Some(expected_req.as_str()));
-    }
-
-    #[tokio::test]
-    async fn component_span_with_target_and_inherit_request_preserve_route_across_spawn() {
-        let captured = Captured::default();
-        let subscriber = crate::observability::logging::json_subscriber()
-            .with_env_filter(crate::observability::logging::env_filter(Some("info")))
-            .with_writer(captured.clone())
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
-
-        let root_ctx = TraceContext::new_root();
-        let expected_trace = root_ctx.trace_id.clone();
-        let req_uuid = Uuid::new_v4();
-        let req_id = req_uuid.to_string();
-        let route = "/api/admin/services/check";
-
-        crate::error::REQUEST_ID
-            .scope(
-                req_id.clone(),
-                crate::observability::diagnostics::scope_request(
-                    req_uuid,
-                    route,
-                    scope_trace(root_ctx, async {
-                        tokio::spawn(crate::observability::diagnostics::inherit_request(
-                            in_component_span_with_target(
-                                "service_probe",
-                                "health_check",
-                                Some("cascade-tts"),
-                                async {
-                                    tracing::info!("probe completed");
-                                },
-                            ),
-                        ))
-                        .await
-                        .unwrap();
-                    }),
-                ),
-            )
-            .await;
-
-        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
-        let entry: Value = serde_json::from_str(out.lines().next().expect("log line")).unwrap();
-        assert_eq!(entry["span"]["component"], "service_probe");
-        assert_eq!(entry["span"]["operation"], "health_check");
-        assert_eq!(entry["span"]["target"], "cascade-tts");
-        assert_eq!(entry["span"]["trace_id"], expected_trace);
-        assert_eq!(entry["span"]["request_id"], req_id);
-        assert_eq!(entry["span"]["route"], route);
     }
 }

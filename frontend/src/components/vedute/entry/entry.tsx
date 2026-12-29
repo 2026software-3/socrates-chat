@@ -2,6 +2,7 @@ import { ArrowDown, Globe } from 'lucide-react'
 import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import agora from '@/assets/entry/agora.webp'
 import { useT } from '@/i18n'
+import { canMove } from './can-move'
 import './entry.css'
 import { modeOf } from './layout'
 import { places, sites, type Place } from './plan'
@@ -11,22 +12,6 @@ const LINES = [
   ['entry.you', 'entry.say1'], ['entry.socrates', 'entry.ask1'], ['entry.you', 'entry.say2'], ['entry.socrates', 'entry.ask2'],
   ['entry.you', 'entry.say3'], ['entry.socrates', 'entry.ask3'], ['entry.you', 'entry.say4'],
 ] as const
-
-/** 開啟減少動態、沒有 WebGL 2，或只能用 CPU 算圖（一秒畫不到幾格）：改用排好版的靜態版 */
-function canMove() {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false
-  try {
-    const context = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true })
-    if (!context) return false
-    // 瀏覽器不一定把軟體算圖當成效能不足，所以再看繪圖裝置的名稱
-    const info = context.getExtension('WEBGL_debug_renderer_info')
-    const renderer = String(context.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : context.RENDERER))
-    context.getExtension('WEBGL_lose_context')?.loseContext()
-    return !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer)
-  } catch {
-    return false
-  }
-}
 
 function Lines({ text }: { text: string }) {
   return text.split('\n').map((line, i) => <Fragment key={i}>{i > 0 && <br />}{line}</Fragment>)

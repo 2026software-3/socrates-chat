@@ -108,6 +108,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }),
                         student_id: row.student_message_id,
                         student_text: row.student_text.clone(),
+                        prompts:
+                            socrates_chat_backend::exploration_socratic::prompts::Prompts::built_in(
+                            ),
                         previous_question_heard: row.previous_question_heard,
                     },
                     &row.batch,

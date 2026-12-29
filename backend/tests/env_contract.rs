@@ -50,7 +50,9 @@ const ENV_MANIFEST: &[(&str, EnvKind)] = &[
     ("DATABASE_MAX_CONNECTIONS", EnvKind::Config),
     ("DEMO_MODE", EnvKind::Config),
     ("EXPLORATION_ACTIVE_CLASSROOMS", EnvKind::Config),
+    ("EXPLORATION_ASYNC_REPAIR", EnvKind::Config),
     ("EXPLORATION_DYNAMIC_ALL", EnvKind::Config),
+    ("EXPLORATION_LEDGER_MODEL", EnvKind::Config),
     ("EXPLORATION_MODE", EnvKind::Config),
     ("EXPLORATION_PARAMETERS_JSON", EnvKind::Config),
     ("EXPLORATION_STAGING_UNLOCK", EnvKind::Config),
@@ -158,6 +160,8 @@ const ENV_MANIFEST: &[(&str, EnvKind)] = &[
     ("OPENAI_FALLBACK_MODELS", EnvKind::OfflineOrRetired),
     ("OPENAI_MODEL", EnvKind::OfflineOrRetired),
     ("OPENAI_REASONING_EFFORT", EnvKind::OfflineOrRetired),
+    ("PARAMETERS", EnvKind::OfflineOrRetired),
+    ("R31_JOB", EnvKind::OfflineOrRetired),
 ];
 
 /// `.env.example` 中屬於 compose／外圍工具／離線評審、但後端執行期不會直接讀取的變數。
@@ -235,7 +239,7 @@ fn strip_cfg_test(src: &str) -> String {
 fn scan_env_vars_in_source(src: &str) -> BTreeSet<String> {
     let cleaned = strip_cfg_test(src);
     let call_re = Regex::new(
-        r#"(?s)\b(?:var|var_os|required|optional_env|parse_or|strategy_env|read|text)\s*(?:::<[^>]+>)?\s*\(\s*"([A-Z][A-Z0-9_]+)""#,
+        r#"(?s)\b(?:var|var_os|required|optional_env|non_empty_env|trimmed_env|utf8_env|parse_or|strategy_env|read|text|whole_number)\s*(?:::<[^>]+>)?\s*\(\s*"([A-Z][A-Z0-9_]+)""#,
     )
     .unwrap();
     let mut found = BTreeSet::new();

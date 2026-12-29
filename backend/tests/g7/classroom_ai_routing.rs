@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState, app,
     classrooms::ai_store::{self, ModelRef},
+    config::Config,
+    exploration_store::repair,
     system_ai::key_store,
     teacher_keys::crypto::KeyCipher,
     teacher_keys::store::{self as keys, KeyStatus},
@@ -135,6 +137,7 @@ async fn spawn_fake() -> (String, Fake) {
 
 struct World {
     app: Router,
+    state: AppState,
     a: Actors,
     pool: PgPool,
     fake: Fake,
@@ -145,6 +148,10 @@ struct World {
 }
 
 async fn world(pool: PgPool) -> World {
+    world_with(pool, |_| ()).await
+}
+
+async fn world_with(pool: PgPool, change: impl FnOnce(&mut Config)) -> World {
     let (endpoint, fake) = spawn_fake().await;
     register_fixture_pool(&pool);
     let mut config = test_config();
@@ -152,11 +159,11 @@ async fn world(pool: PgPool) -> World {
     config.classroom_ai_routing = true;
     config.ai_first_token_timeout = Duration::from_secs(5);
     config.ai_total_timeout = Duration::from_secs(10);
+    change(&mut config);
     let system = FakeAi::with((0..10).map(|_| Script::Reply(vec!["SYSTEM"])).collect());
-    let app = app(
-        AppState::new(pool.clone(), config, Arc::new(FakeIdentity), system.clone())
-            .with_route_endpoint(endpoint),
-    );
+    let state = AppState::new(pool.clone(), config, Arc::new(FakeIdentity), system.clone())
+        .with_route_endpoint(endpoint);
+    let app = app(state.clone());
     let a = seed_actors(&app).await;
     let classroom: Uuid = a.classroom.parse().unwrap();
     let owner: Uuid = sqlx::query_scalar("SELECT created_by FROM classrooms WHERE id=$1")
@@ -167,6 +174,7 @@ async fn world(pool: PgPool) -> World {
     let conv = start_conversation(&app, &a).await;
     World {
         app,
+        state,
         a,
         pool,
         fake,
@@ -1077,4 +1085,63 @@ async fn ordinary_system_failures_do_not_switch_to_the_system_fallback(pool: PgP
         "5xx 不換備援：{:?}",
         w.models_seen()
     );
+}
+
+/// 一則沒有帳本的動態維度回覆，再背景重記一次；回傳重記用的模型。
+async fn ledger_models(pool: PgPool, ledger: Option<&str>) -> Vec<String> {
+    let w = world_with(pool, |c| {
+        c.exploration_dynamic_all = true;
+        c.exploration_ledger_model = ledger.map(str::to_owned);
+    })
+    .await;
+    w.add_key(w.owner, "openai", KEY_1).await;
+    w.configure().await;
+    sqlx::query("UPDATE exploration_states SET repair_enabled=true")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(error_code(&w.say().await), None);
+    let replies = w.models_seen();
+    assert!(!replies.is_empty() && replies.iter().all(|m| m == MODEL));
+    assert!(repair::run_one(&w.state).await.unwrap());
+    assert!(
+        w.fake.keys_seen().iter().all(|k| k == KEY_1),
+        "同一把教師 key"
+    );
+    assert_eq!(w.system.request_count(), 0, "不得使用系統 key");
+    assert_eq!(w.position().await, 0, "重記不影響對話用哪個模型");
+    w.models_seen().split_off(replies.len())
+}
+
+#[sqlx::test]
+async fn background_ledger_calls_can_use_a_smaller_model(pool: PgPool) {
+    let models = ledger_models(pool, Some("ledger-model")).await;
+    assert_eq!(models, ["ledger-model"]);
+}
+
+#[sqlx::test]
+async fn background_ledger_calls_use_the_reply_model_by_default(pool: PgPool) {
+    assert_eq!(ledger_models(pool, None).await, [MODEL]);
+}
+
+#[sqlx::test]
+async fn a_failing_ledger_model_leaves_the_conversation_on_its_primary(pool: PgPool) {
+    let w = world_with(pool, |c| {
+        c.exploration_dynamic_all = true;
+        c.exploration_ledger_model = Some("ledger-model".into());
+    })
+    .await;
+    w.add_key(w.owner, "openai", KEY_1).await;
+    w.add_key(w.owner, "deepseek", KEY_2).await;
+    w.configure_with_fallback().await;
+    sqlx::query("UPDATE exploration_states SET repair_enabled=true")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(error_code(&w.say().await), None);
+    w.fake.set(KEY_1, Behavior::Status(429, "{}"));
+    assert!(repair::run_one(&w.state).await.unwrap());
+    let models = w.models_seen();
+    assert_eq!(models[models.len() - 2..], ["ledger-model", FALLBACK_MODEL]);
+    assert_eq!(w.position().await, 0);
 }

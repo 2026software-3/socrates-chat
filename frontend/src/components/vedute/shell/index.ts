@@ -2,7 +2,6 @@ export {
   AREAS_BY_ROLE,
   FREQUENT_AREA_IDS,
   HEADER_WASH,
-  ROLE_FOOTNOTE_KEY,
   ROLE_HOME,
   availableSwitchRoles,
   buildingNameKey,

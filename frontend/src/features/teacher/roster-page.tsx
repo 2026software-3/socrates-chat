@@ -33,8 +33,12 @@ import { CorrectStudentNumberDialog } from './correct-student-number-dialog'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { errorText, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
+import { LIMITS } from '@/lib/limits'
 import type { Classroom, RosterImportResult, StudentPage, StudentRow } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
+
+/** 檔案不是 UTF-8（例如 Excel 存的 Big5）時，讀不懂的字會變成這個字元。 */
+const GARBLED = '\uFFFD'
 
 /** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。Figma E04：放在彈出視窗，標題與說明由視窗提供。 */
 function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCredentials }: {
@@ -65,13 +69,22 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
   const copyLabel = t(isCopied && copiedCount === credentials.length ? 'teacher.roster.credsCopied' : 'teacher.roster.credsCopyAll')
 
   async function onFile(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
+    const input = e.target
+    const file = input.files?.[0]
     if (!file || readOnly) return
     try {
-      setText(await file.text())
+      const content = await file.text()
+      if (content.includes(GARBLED)) {
+        setError(t('teacher.roster.notUtf8'))
+        return
+      }
+      setText(content)
       setError(undefined)
     } catch {
       setError(t('teacher.roster.fileFailed'))
+    } finally {
+      // 同一個檔案改存編碼後再選一次，要能再觸發 change
+      input.value = ''
     }
   }
 
@@ -80,6 +93,14 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
     if (busy.current || readOnly) return
     if (!text.trim()) {
       setError(t('teacher.roster.textRequired'))
+      return
+    }
+    if (text.includes(GARBLED)) {
+      setError(t('teacher.roster.notUtf8'))
+      return
+    }
+    if (text.split('\n').filter((line) => line.trim()).length > LIMITS.importStudents) {
+      setError(t('error.roster_too_large'))
       return
     }
     busy.current = true
@@ -170,10 +191,10 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
                     count: result.existing,
                   })}
                 </li>
-                {result.invalid.length > 0 ? (
+                {result.errors > 0 ? (
                   <li>
                     {t('teacher.roster.resultInvalid', {
-                      count: result.invalid.length,
+                      count: result.errors,
                     })}
                   </li>
                 ) : null}
@@ -188,6 +209,9 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
                       })}
                     </li>
                   ))}
+                  {result.errors > result.invalid.length ? (
+                    <li>{t('teacher.roster.moreInvalid', { count: result.errors - result.invalid.length })}</li>
+                  ) : null}
                 </ul>
               ) : null}
             </section>
@@ -330,7 +354,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
   const [confirmText, setConfirmText] = useState('')
   const [pending, setPending] = useState(false)
   const [actionError, setActionError] = useState<string>()
-  // 換教室時清掉上一間的搜尋與錯誤；不用 key 重建整塊，教室下拉才留得住鍵盤焦點。
+  // 換教室時清掉上一間的搜尋與錯誤。
   const [shownId, setShownId] = useState(classroom.id)
   if (shownId !== classroom.id) {
     setShownId(classroom.id)
@@ -401,17 +425,17 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
     return (
       <div className="hidden items-center md:flex">
         {s.id && s.has_account ? (
-          <VeduteButton variant="icon" className="hidden lg:inline-flex" aria-label={correctLabel} title={correctLabel}
+          <VeduteButton variant="icon" className="hidden lg:inline-flex" aria-label={correctLabel}
             disabled={classroom.is_archived} onClick={() => openNumberCorrection(s)}>
             <IdCard aria-hidden="true" />
           </VeduteButton>
         ) : null}
         {target ? (
-          <VeduteButton variant="icon" aria-label={resetLabel} title={resetLabel} onClick={() => setToReset(target)}>
+          <VeduteButton variant="icon" aria-label={resetLabel} onClick={() => setToReset(target)}>
             <KeyRound aria-hidden="true" />
           </VeduteButton>
         ) : null}
-        <VeduteButton variant="icon" aria-label={removeLabel} title={removeLabel}
+        <VeduteButton variant="icon" aria-label={removeLabel}
           disabled={classroom.is_archived} onClick={() => open({ kind: 'remove', email: who, id: s.id })}>
           <UserMinus aria-hidden="true" />
         </VeduteButton>

@@ -28,9 +28,31 @@ jobs:
       attestations: write
     uses: ./.github/workflows/image.yml
 
+  # 第一個等核准的執行會占住下面的 concurrency，後面的新版本要等它；先讓位，核准的一定是目前的 head。
+  supersede:
+    name: Keep only the newest deployment waiting
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: .github/scripts/staging-supersede.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+
   deploy:
     name: Deploy staging to msi_cubi
-    needs: image
+    needs: [image, supersede]
     environment:
       name: staging-deploy
       url: https://staging.se3socrateschat.ntnu.cc

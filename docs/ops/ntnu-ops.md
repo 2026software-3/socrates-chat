@@ -136,6 +136,7 @@ AI 金鑰與系統模型：後端伺服器不讀 `.apikeylist`、也不讀 `OPEN
 
 推送到 `deploy/msi-cubi-staging` 後，GitHub Actions「Staging deploy (msi_cubi)」先建置並測試映像，再等待 environment `staging-deploy` 核准，然後 runner（`gha-runner`）執行 `sudo -n /usr/local/sbin/socrates-staging-deploy <sha>`：
 
+- 請求核准前，「Keep only the newest deployment waiting」會取消較舊、還在等核准的執行（結果是 cancelled，不是失敗），所以等核准的只會是目前的 head。
 - 同正式的檢查（SHA 格式、必須是分支目前的 head、`flock`）。
 - 切到該 commit（`/var/lib/socrates-staging`）；同正式的方式拉取並驗證 app 映像，標成 `socrates-ntnu-app:staging-<sha12>`；`STAGING_APP_IMAGE_TAG=… docker compose -f docker-compose.staging.yml up -d --no-build`。
 - 健康檢查：`127.0.0.1:3081/ready` 60 秒內要回 200。失敗時新版容器可能已經取代舊的，看 `docker logs socrates-staging-staging-app-1`，修好後推新 commit 或在 Actions 對該次執行按 Re-run。

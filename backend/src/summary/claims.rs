@@ -27,7 +27,7 @@ pub fn routes() -> Router<AppState> {
 /// 把一場對話的主張歸入群組（背景呼叫，盡力而為）。
 ///
 /// 群組名稱是給教師看的，而且同一活動的學生可能各用不同語言，所以名稱一律用教室擁有者
-/// （建立教室的教師）的語言，不用學生自己的對話語言；重新分組用的是按下按鈕的教師的語言，
+/// （建立教室的教師）的語言；重新分組用的是按下按鈕的教師的語言，
 /// 兩者在同一間教室內是同一個人。
 pub async fn assign_group(
     state: &AppState,
@@ -282,7 +282,11 @@ struct RegroupTask {
 async fn run_regroup(state: AppState, task: RegroupTask) {
     crate::observability::telemetry::in_component_span("background_job", "claims_regroup", async {
         let job_metric = state.metrics.track_background_job("claims_regroup");
-        let _ = job_store::mark_running(&state.pool, task.job).await;
+        if !job_store::try_start(&state.pool, task.job).await {
+            state.refund_ai(task.user, task.usage_slot);
+            job_metric.finish("failed");
+            return;
+        }
         let outcome = regroup_groups(&state, &task).await;
         let status = if outcome.is_ok() { "ok" } else { "failed" };
         let finished = match &outcome {

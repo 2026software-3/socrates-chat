@@ -41,7 +41,6 @@ async fn small_json_is_sent_as_is(pool: PgPool) {
     assert_eq!(json_body(res).await["error"]["code"], "unauthorized");
 }
 
-/// 壓縮會緩衝輸出，逐字回覆就不即時了。
 #[sqlx::test]
 async fn the_reply_stream_is_never_compressed(pool: PgPool) {
     let app = test_app_with_ai(
