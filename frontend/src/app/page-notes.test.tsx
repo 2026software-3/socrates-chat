@@ -57,6 +57,11 @@ it.each<[string, ComponentType, RegExp]>([
   expect(await screen.findByRole('tooltip')).toHaveTextContent(note)
 })
 
+it('marks the note about AI summaries with the AI icon', async () => {
+  open(SummariesPage)
+  expect(await screen.findByRole('button', { name: '學生總結說明' })).toHaveAttribute('data-vedute-info-hint', 'ai')
+})
+
 it.each<[string, ComponentType, RegExp]>([
   ['指標', MetricsPage, /traceparent/],
   ['我的對話', ConversationListPage, /可隨時回到原處繼續/],

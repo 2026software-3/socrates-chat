@@ -262,7 +262,7 @@ export function SummariesPage() {
   }
 
   return (
-    <Page title={t('teacher.summaries.title')} hint={t('teacher.summaries.privacyNote')}>
+    <Page title={t('teacher.summaries.title')} hint={t('teacher.summaries.privacyNote')} hintKind="ai">
       <SummaryFilters filters={filters} onChange={change} />
       <form role="search" onSubmit={submit} className="flex flex-wrap items-end gap-2">
         <div className="min-w-0 flex-1">

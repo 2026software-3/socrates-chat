@@ -113,7 +113,7 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
               <Users aria-hidden="true" />
               {pending || running ? t('dashboard.claims.regrouping') : t('dashboard.claims.regroup')}
             </Button>
-            <InfoHint label={t('common.hint.about', { topic: t('dashboard.claims.regroup') })}>{t('dashboard.claims.regroupHelp')}</InfoHint>
+            <InfoHint kind="ai" label={t('common.hint.about', { topic: t('dashboard.claims.regroup') })}>{t('dashboard.claims.regroupHelp')}</InfoHint>
           </div>
           <ConfirmDialog
             open={confirming}
