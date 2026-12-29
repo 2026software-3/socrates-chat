@@ -64,6 +64,15 @@ describe('privacy page', () => {
     expect(router.state.location).toMatchObject({ pathname: '/complaint', search: '?note=1', hash: '#form' })
   })
 
+  it('is reached from the login form and leads back to the form', async () => {
+    mockMe(null)
+    const { router } = renderApp(null, { route: '/login' })
+    await userEvent.click(await screen.findByRole('link', { name: '紀錄與隱私' }))
+    expect(await screen.findByRole('heading', title)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: '返回' }))
+    expect(router.state.location).toMatchObject({ pathname: '/login', search: '?login' })
+  })
+
   it('leads home when it was opened directly', () => {
     mockMe(null)
     renderApp(null, { route: '/privacy' })

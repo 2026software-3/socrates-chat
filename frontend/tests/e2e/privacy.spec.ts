@@ -33,6 +33,14 @@ test('從頁尾進來，返回與瀏覽器上一頁、下一頁都回得去', as
   await expect(page).toHaveURL(/\/practice$/)
 })
 
+test('從登入表單進來，返回時直接看到表單', async ({ page }) => {
+  await page.goto('/login')
+  await page.getByRole('link', { name: '紀錄與隱私' }).click()
+  await expect(heading(page)).toBeInViewport()
+  await page.getByRole('link', { name: '返回' }).click()
+  await expect(page.getByLabel('學號或電子郵件')).toBeInViewport()
+})
+
 for (const [lang, title] of [['zh-TW', '紀錄與隱私'], ['en', 'Records & privacy'], ['es', 'Registros y privacidad']] as const) {
   test(`${lang}：320 寬時文字不會超出畫面`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 })

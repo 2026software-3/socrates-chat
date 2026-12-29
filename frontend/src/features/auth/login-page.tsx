@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate, useNavigate, useSearchParams } from 'react-router'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { hasAnyRole, useAuth } from '@/auth/auth-context'
 import { LangSwitcher } from '@/components/lang-switcher'
 import { Alert } from '@/components/vedute/alert'
@@ -104,6 +104,11 @@ export function LoginPage() {
             setFormError(null)
           }}
         />
+        <p className="entry-privacy">
+          <Button variant="link" asChild>
+            <Link to="/privacy" state={{ from: '/login?login' }}>{t('shell.colophon.privacy')}</Link>
+          </Button>
+        </p>
       </form>
     </Entry>
   )
