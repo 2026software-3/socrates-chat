@@ -7,8 +7,6 @@
 
 mod clients;
 mod pool;
-#[cfg(test)]
-mod tests;
 
 use std::{net::IpAddr, sync::Arc};
 

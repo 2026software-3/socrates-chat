@@ -36,25 +36,3 @@ pub fn note(conversation: Uuid, questions: &[String]) -> Option<String> {
         serde_json::json!({ "opening_question": question })
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 對照值與 `conversation-page.test.tsx` 相同：任一邊改了挑選方式，那一邊的測試就會失敗。
-    #[test]
-    fn picks_the_same_question_as_the_frontend() {
-        let questions = ["Q1", "Q2", "Q3", "Q4", "Q5"].map(String::from);
-        for (id, of_five, of_three) in [
-            ("00000000-0000-0000-0000-000000000000", "Q3", "Q1"),
-            ("0b8f5c1e-3a52-4d0b-9c57-6f1de2a4b7c3", "Q3", "Q3"),
-            ("7d9a2f64-51be-4c0e-8f3a-c21b90e6d458", "Q1", "Q3"),
-            ("f47ac10b-58cc-4372-a567-0e02b2c3d479", "Q3", "Q2"),
-        ] {
-            let id = id.parse().unwrap();
-            assert_eq!(pick(id, &questions), Some(of_five));
-            assert_eq!(pick(id, &questions[..3]), Some(of_three));
-            assert_eq!(pick(id, &[]), None);
-        }
-    }
-}

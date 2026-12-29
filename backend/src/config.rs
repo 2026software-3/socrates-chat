@@ -9,18 +9,18 @@ use crate::ai::key_pool::KeyPool;
 
 mod exploration;
 mod keys;
-#[cfg(test)]
-mod tests;
 
 pub use exploration::{
     ExplorationMode, StrategyMode, exploration_mode, parse_classroom_list,
     research_parameters_allowed, strategy_mode, validate_dynamic_all, validate_local_exploration,
 };
+#[doc(hidden)]
+pub use keys::gather_keys;
 pub use keys::{
     load_openai_keys, resolve_google_api_key, retired_key_variables, teacher_key_cipher_from_env,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     pub exploration_shadow: bool,
     pub exploration_dynamic_experiment: bool,
@@ -39,6 +39,8 @@ pub struct Config {
     /// 帳本背景重記用的模型（`EXPLORATION_LEDGER_MODEL`），與教室的主模型同一家供應商、同一把 key。
     /// `None` 表示和回覆用同一個模型。回覆時順便記的帳本屬於同一次呼叫，不受影響。
     pub exploration_ledger_model: Option<String>,
+    /// 學生講到概念庫裡的名稱時，把那一條附給模型（試作，預設關閉）。
+    pub exploration_concepts: bool,
     pub database_url: String,
     /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`。
     /// 登入完成後導回此處，也是 CSRF `Origin` 檢查的比對對象。
@@ -140,6 +142,45 @@ pub struct Config {
     pub metrics_token: Option<String>,
     /// 追蹤 span 的保存取樣（`TRACE_SLOW_MS` 預設 2000、`TRACE_SAMPLE_PERCENT` 預設 1，S-09.3）。
     pub trace_capture: crate::observability::trace_spans::CaptureConfig,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("app_base_url", &self.app_base_url)
+            .field("listen_addr", &self.listen_addr)
+            .field("database_url", &"<redacted>")
+            .field("google_client_secret", &"<redacted>")
+            .field(
+                "google_translation_api_key",
+                &self.google_translation_api_key.as_ref().map(|_| "<set>"),
+            )
+            .field(
+                "google_books_api_key",
+                &self.google_books_api_key.as_ref().map(|_| "<set>"),
+            )
+            .field(
+                "brave_book_search_key",
+                &self.brave_book_search_key.as_ref().map(|_| "<set>"),
+            )
+            .field(
+                "admin_initial_password",
+                &self.admin_initial_password.as_ref().map(|_| "<set>"),
+            )
+            .field(
+                "cascade_llm_token",
+                &self.cascade_llm_token.as_ref().map(|_| "<set>"),
+            )
+            .field(
+                "metrics_token",
+                &self.metrics_token.as_ref().map(|_| "<set>"),
+            )
+            .field("smtp", &self.smtp)
+            .field("openai_model", &self.openai_model)
+            .field("request_timeout", &self.request_timeout)
+            .field("database_max_connections", &self.database_max_connections)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -272,7 +313,8 @@ pub fn parse_admin_emails(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn parse_model_list(raw: &str) -> Vec<String> {
+#[doc(hidden)]
+pub fn parse_model_list(raw: &str) -> Vec<String> {
     raw.split(',')
         .map(str::trim)
         .filter(|m| !m.is_empty())
@@ -280,7 +322,8 @@ fn parse_model_list(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn api_limits() -> Result<crate::api_limit::ApiLimits, ConfigError> {
+#[doc(hidden)]
+pub fn api_limits() -> Result<crate::api_limit::ApiLimits, ConfigError> {
     let default = crate::api_limit::ApiLimits::default();
     let limits = crate::api_limit::ApiLimits {
         ip_burst: parse_or("API_RATE_IP_BURST", default.ip_burst)?,
@@ -523,6 +566,7 @@ impl Config {
             exploration_active_classrooms: exploration.active_classrooms,
             exploration_dynamic_all: exploration.dynamic_all,
             exploration_ledger_model: exploration.ledger_model,
+            exploration_concepts: parse_or("EXPLORATION_CONCEPTS", false)?,
             database_url: required("DATABASE_URL")?,
             app_base_url,
             google_client_id: required("GOOGLE_CLIENT_ID")?,

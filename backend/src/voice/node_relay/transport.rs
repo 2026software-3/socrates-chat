@@ -23,13 +23,15 @@ use crate::voice::{
     service_nodes::{NODE_PROTOCOL_VERSION, NodeToken, ServiceNode},
 };
 
-pub(crate) type NodeSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+#[doc(hidden)]
+pub type NodeSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// 連上節點後等 `session.ready` 的時間。
 const READY_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ConnectError {
+#[doc(hidden)]
+pub enum ConnectError {
     /// 連不上或握手失敗：計入這個節點的不健康
     Unreachable,
     /// 節點回 503（場次已滿）：換一個，不影響健康判斷
@@ -65,7 +67,8 @@ fn tls_connector() -> Option<Connector> {
 }
 
 /// 連上節點並完成 `session.start`／`session.ready`。`token` 為 `Some` 時以 bearer 標頭送出。
-pub(super) async fn connect(
+#[doc(hidden)]
+pub async fn connect(
     node: &ServiceNode,
     iso_lang: &str,
     token: Option<&NodeToken>,
@@ -127,66 +130,5 @@ pub(super) async fn connect(
     match ready {
         Ok(true) => Ok(socket),
         _ => Err(ConnectError::Unreachable),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use tokio::io::AsyncReadExt;
-
-    use crate::voice::{
-        nodes::{NodeId, NodeStatus},
-        service_nodes::Kind,
-    };
-
-    use super::*;
-
-    #[test]
-    fn the_node_events_that_count_toward_the_funnel_map_to_their_stages() {
-        assert_eq!(
-            funnel_stage_for("speech.started"),
-            Some(funnel::SPEECH_DETECTED)
-        );
-        assert_eq!(
-            funnel_stage_for("speech.stopped"),
-            Some(funnel::ASR_REQUESTED)
-        );
-        assert_eq!(
-            funnel_stage_for("utterance.too_short"),
-            Some(funnel::TOO_SHORT)
-        );
-        // 辨識結果與丟棄有各自的條件，不由這張表記錄；其他事件不計入漏斗
-        assert_eq!(funnel_stage_for("utterance.transcribed"), None);
-        assert_eq!(funnel_stage_for("reply.done"), None);
-    }
-
-    #[tokio::test]
-    async fn an_https_node_is_dialled_with_tls() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("https://{}", listener.local_addr().unwrap());
-        let node = ServiceNode {
-            id: NodeId::Env,
-            kind: Kind::Session,
-            name: "tls".into(),
-            url,
-            status: NodeStatus::Active,
-            token: None,
-        };
-        let dial = connect(&node, "zh", None, false);
-        tokio::pin!(dial);
-        let (mut socket, _) = tokio::select! {
-            biased;
-            accepted = listener.accept() => accepted.unwrap(),
-            _ = &mut dial => panic!("gave up without dialling the node"),
-        };
-        let first_byte = async move {
-            let mut first = [0_u8; 1];
-            let read = socket.read(&mut first).await.unwrap();
-            (read == 1).then_some(first[0])
-        };
-        let (first, connected) = tokio::join!(first_byte, &mut dial);
-        // 0x16 是 TLS handshake record：密鑰與語音不會以明文送出
-        assert_eq!(first, Some(0x16));
-        assert!(connected.is_err(), "the listener does not speak TLS");
     }
 }

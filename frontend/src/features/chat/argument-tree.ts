@@ -63,6 +63,8 @@ export function readTree(tree: ArgumentTree) {
   }
 }
 
+export type ReadTree = ReturnType<typeof readTree>
+
 /** 想看什麼：全部、什麼支撐目前的主張、想法在哪裡改變、還沒想清楚的。 */
 export const LENSES = ['all', 'support', 'change', 'open'] as const
 export type Lens = (typeof LENSES)[number]

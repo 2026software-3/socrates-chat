@@ -4,7 +4,8 @@ use std::{collections::HashMap, future::Future, time::Duration};
 
 use chrono::{DateTime, DurationRound, TimeDelta, Utc};
 
-pub(crate) mod access_log;
+#[doc(hidden)]
+pub mod access_log;
 pub mod audit;
 pub mod diagnostics;
 pub mod error_fingerprints;

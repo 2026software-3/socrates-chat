@@ -1,0 +1,496 @@
+[
+  {
+    "id": "laplace_demon",
+    "name": "拉普拉斯妖",
+    "names": [
+      "拉普拉斯妖",
+      "拉普拉斯惡魔",
+      "拉普拉斯的惡魔",
+      "拉普拉斯之魔",
+      "Laplace's Demon"
+    ],
+    "description": "掌握完整宇宙狀態、定律與足夠算力的假想智慧體，在設定下能推算未來。",
+    "misconceptions": [
+      "預知就等於操控。"
+    ],
+    "not_when": [
+      "只談推薦準確率"
+    ],
+    "source": "https://plato.stanford.edu/entries/determinism-causal/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "determinism",
+    "name": "因果決定論",
+    "names": [
+      "決定論",
+      "determinism"
+    ],
+    "description": "給定某一刻的完整狀態與自然法則，後續發展只有一種可能。",
+    "misconceptions": [
+      "受到影響就代表完全被決定。"
+    ],
+    "not_when": [
+      "僅說家庭影響很大"
+    ],
+    "source": "https://plato.stanford.edu/entries/determinism-causal/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "compatibilism",
+    "name": "相容論",
+    "names": [
+      "相容論",
+      "兼容論",
+      "相容主義",
+      "compatibilism"
+    ],
+    "description": "自由意志與因果決定論可以同時成立。",
+    "misconceptions": [
+      "相容論已經證明決定論是真的。"
+    ],
+    "not_when": [
+      "只說自己動手做"
+    ],
+    "source": "https://plato.stanford.edu/entries/compatibilism/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "alternatives",
+    "name": "其他可能性原則",
+    "names": [
+      "其他可能性原則",
+      "替代可能性原則",
+      "Principle of Alternative Possibilities",
+      "PAP"
+    ],
+    "description": "一個人要對行為負道德責任，必須本來可以做出不同的行動。",
+    "misconceptions": [
+      "能做別的就必須負責。"
+    ],
+    "not_when": [
+      "只是拒絕代價高"
+    ],
+    "source": "https://plato.stanford.edu/entries/compatibilism/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "moral_luck",
+    "name": "道德運氣",
+    "names": [
+      "道德運氣",
+      "道德幸運",
+      "moral luck"
+    ],
+    "description": "超出控制的因素也可能影響對一個人的道德評價。",
+    "misconceptions": [
+      "承認運氣就要免除所有責任。"
+    ],
+    "not_when": [
+      "只問補償金額"
+    ],
+    "source": "https://plato.stanford.edu/entries/moral-luck/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "bad_faith",
+    "name": "沙特的自欺",
+    "names": [
+      "沙特",
+      "存在與虛無",
+      "Sartre",
+      "mauvaise foi"
+    ],
+    "description": "人可能把自己完全等同於某種角色，否認仍有的選擇，或反過來否認處境的限制。",
+    "misconceptions": [
+      "只要說沒辦法就是自欺。"
+    ],
+    "not_when": [
+      "尚不清楚是否受強迫"
+    ],
+    "source": "https://plato.stanford.edu/entries/sartre/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "consequentialism",
+    "name": "後果論",
+    "names": [
+      "後果論",
+      "後果主義",
+      "結果主義",
+      "consequentialism"
+    ],
+    "description": "在行為評價上，行為的道德對錯完全取決於相關後果。",
+    "misconceptions": [
+      "只要考慮後果就是後果論。"
+    ],
+    "not_when": [
+      "只是提及後果之一"
+    ],
+    "source": "https://plato.stanford.edu/entries/consequentialism/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "utilitarianism",
+    "name": "古典功利主義",
+    "names": [
+      "功利主義",
+      "效益主義",
+      "邊沁",
+      "utilitarianism"
+    ],
+    "description": "古典形式把所有受影響者的快樂與痛苦一併考量，追求最大的整體淨幸福。",
+    "misconceptions": [
+      "多數贊成就是整體幸福最大。"
+    ],
+    "not_when": [
+      "只討論投票程序"
+    ],
+    "source": "https://plato.stanford.edu/entries/consequentialism/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "deontology",
+    "name": "義務論",
+    "names": [
+      "義務論",
+      "康德",
+      "deontology",
+      "Kant"
+    ],
+    "description": "有些義務或限制本身就能影響行為是否正當，不能只看結果。",
+    "misconceptions": [
+      "義務論要求服從任何規定。"
+    ],
+    "not_when": [
+      "僅因害怕受罰而守規則"
+    ],
+    "source": "https://plato.stanford.edu/entries/ethics-deontological/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "virtue",
+    "name": "德行倫理學",
+    "names": [
+      "德行倫理",
+      "德性倫理",
+      "美德倫理",
+      "virtue ethics"
+    ],
+    "description": "以品格與德行為核心，思考行動展現或培養了怎樣的人。",
+    "misconceptions": [
+      "做一次好事就證明品格高尚。"
+    ],
+    "not_when": [
+      "只問有沒有違規"
+    ],
+    "source": "https://plato.stanford.edu/entries/ethics-virtue/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "distribution",
+    "name": "分配正義",
+    "names": [
+      "分配正義",
+      "分配的正義",
+      "distributive justice"
+    ],
+    "description": "探討制度如何分配利益與負擔才公平。",
+    "misconceptions": [
+      "公平必定是一人一份。"
+    ],
+    "not_when": [
+      "單純計算比例"
+    ],
+    "source": "https://plato.stanford.edu/entries/justice-distributive/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "difference",
+    "name": "差異原則",
+    "names": [
+      "差異原則",
+      "羅爾斯",
+      "difference principle",
+      "Rawls"
+    ],
+    "description": "在羅爾斯的自由與公平機會等條件下，社經不平等須使最不利者的處境獲得最大改善。",
+    "misconceptions": [
+      "弱勢得到一點好處就符合。"
+    ],
+    "not_when": [
+      "單次私人施捨"
+    ],
+    "source": "https://plato.stanford.edu/entries/justice-distributive/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "opportunity",
+    "name": "機會平等",
+    "names": [
+      "機會平等",
+      "機會均等",
+      "equality of opportunity"
+    ],
+    "description": "比較人們取得職位或資源的機會，尤其關注形式開放和實際可及的差距。",
+    "misconceptions": [
+      "機會平等必然要求結果相同。"
+    ],
+    "not_when": [
+      "只比較最終名次"
+    ],
+    "source": "https://plato.stanford.edu/entries/justice-distributive/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "straw",
+    "name": "稻草人謬誤",
+    "names": [
+      "稻草人謬誤",
+      "稻草人論證",
+      "打稻草人",
+      "straw man"
+    ],
+    "description": "把對方的主張改成更容易反駁的版本，再攻擊改寫後的說法。",
+    "misconceptions": [
+      "任何轉述失準都代表故意扭曲。"
+    ],
+    "not_when": [
+      "沒有原話可供比對"
+    ],
+    "source": "https://plato.stanford.edu/entries/fallacies/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "relevance",
+    "name": "不相干的結論",
+    "names": [
+      "不相干的結論",
+      "ignoratio elenchi"
+    ],
+    "description": "提出的理由即使成功，也只支持另一個結論。",
+    "misconceptions": [
+      "結論偏離就代表所有事實都錯。"
+    ],
+    "not_when": [
+      "學生已提出兩者的連結"
+    ],
+    "source": "https://plato.stanford.edu/entries/fallacies/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "ad_hominem",
+    "name": "人身攻擊謬誤",
+    "names": [
+      "人身攻擊謬誤",
+      "訴諸人身",
+      "ad hominem"
+    ],
+    "description": "以說話者無關的缺點取代對主張的檢驗。",
+    "misconceptions": [
+      "討論證人可信度一定不合理。"
+    ],
+    "not_when": [
+      "可靠性直接影響證言"
+    ],
+    "source": "https://plato.stanford.edu/entries/fallacies/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "circular",
+    "name": "循環論證",
+    "names": [
+      "循環論證",
+      "circular reasoning"
+    ],
+    "description": "用待證結論本身或依賴該結論的說法支持它。",
+    "misconceptions": [
+      "重複措辭一定是循環。"
+    ],
+    "not_when": [
+      "另有獨立證據"
+    ],
+    "source": "https://plato.stanford.edu/entries/fallacies/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "justified",
+    "name": "有正當理由的真信念",
+    "names": [
+      "有正當理由的真信念",
+      "證成的真信念",
+      "justified true belief",
+      "JTB"
+    ],
+    "description": "傳統知識分析要求相信命題、命題為真且信念有正當理由，三者是否已足夠仍有爭議。",
+    "misconceptions": [
+      "猜對答案就構成知識。"
+    ],
+    "not_when": [
+      "單純對答案"
+    ],
+    "source": "https://plato.stanford.edu/entries/knowledge-analysis/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "gettier",
+    "name": "蓋提爾問題",
+    "names": [
+      "蓋提爾",
+      "葛梯爾",
+      "葛提爾",
+      "Gettier"
+    ],
+    "description": "有些信念為真且有合理依據，卻靠意外巧合才為真，令人懷疑是否算知識。",
+    "misconceptions": [
+      "隨便猜中的答案就是標準案例。"
+    ],
+    "not_when": [
+      "純粹亂猜"
+    ],
+    "source": "https://plato.stanford.edu/entries/knowledge-analysis/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "confirmation",
+    "name": "確認偏誤",
+    "names": [
+      "確認偏誤",
+      "確證偏誤",
+      "確認偏差",
+      "confirmation bias"
+    ],
+    "description": "偏向尋找或重視支持原有預期的資料，忽略相反證據。",
+    "misconceptions": [
+      "持有堅定看法就有偏誤。"
+    ],
+    "not_when": [
+      "只是暫時負責正方蒐證"
+    ],
+    "source": "https://dictionary.apa.org/confirmation-bias",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "dissonance",
+    "name": "認知失調",
+    "names": [
+      "認知失調",
+      "cognitive dissonance"
+    ],
+    "description": "彼此不一致的認知可能帶來不舒服的心理狀態。",
+    "misconceptions": [
+      "不同意別人就是認知失調。"
+    ],
+    "not_when": [
+      "只有外人指出不一致"
+    ],
+    "source": "https://dictionary.apa.org/cognitive-dissonance",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "conformity",
+    "name": "從眾",
+    "names": [
+      "從眾效應",
+      "從眾心理"
+    ],
+    "description": "調整自己的判斷或行為，使它更接近他人或群體規範。",
+    "misconceptions": [
+      "做法相同就一定是盲從。"
+    ],
+    "not_when": [
+      "僅在討論評分公平性"
+    ],
+    "source": "https://dictionary.apa.org/conformity",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "sunk",
+    "name": "沉沒成本",
+    "names": [
+      "沉沒成本",
+      "沈沒成本",
+      "sunk cost"
+    ],
+    "description": "已經付出且無法因現在的選擇而收回的成本。",
+    "misconceptions": [
+      "過去投入帶來的未來好處也應忽略。"
+    ],
+    "not_when": [
+      "學分抵免等未來影響還沒釐清"
+    ],
+    "source": "https://openstax.org/books/principles-economics-3e/pages/2-1-how-individuals-make-choices-based-on-their-budget-constraint",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "cost",
+    "name": "機會成本",
+    "names": [
+      "機會成本",
+      "opportunity cost"
+    ],
+    "description": "做選擇時放棄的最佳可行替代方案的價值。",
+    "misconceptions": [
+      "應把所有沒選的方案價值加總。"
+    ],
+    "not_when": [
+      "替代方案根本不可行"
+    ],
+    "source": "https://openstax.org/books/principles-economics-3e/pages/2-1-how-individuals-make-choices-based-on-their-budget-constraint",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "marginal",
+    "name": "邊際分析",
+    "names": [
+      "邊際分析",
+      "marginal analysis"
+    ],
+    "description": "比較多做或少做一點所改變的成本與好處。",
+    "misconceptions": [
+      "整件事值得做就該一直追加投入。"
+    ],
+    "not_when": [
+      "只有不可拆分的選項"
+    ],
+    "source": "https://openstax.org/books/principles-economics-3e/pages/2-1-how-individuals-make-choices-based-on-their-budget-constraint",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "rider",
+    "name": "搭便車問題",
+    "names": [
+      "搭便車問題",
+      "搭便車困境",
+      "搭便車效應",
+      "free rider"
+    ],
+    "description": "即使不出力也能享有集體成果時，個人可能缺乏貢獻誘因，導致合作不足。",
+    "misconceptions": [
+      "貢獻少的人都故意偷懶。"
+    ],
+    "not_when": [
+      "只是分工不同或有參與障礙"
+    ],
+    "source": "https://plato.stanford.edu/entries/free-rider/",
+    "review": "human_review_pending"
+  },
+  {
+    "id": "dilemma",
+    "name": "囚徒困境",
+    "names": [
+      "囚徒困境",
+      "囚犯困境",
+      "prisoner's dilemma"
+    ],
+    "description": "在典型雙人單次設定中，無論對方怎麼做，個人都更有利於背離合作，但雙方背離比雙方合作更差。",
+    "misconceptions": [
+      "任何兩難或競爭都是囚徒困境。"
+    ],
+    "not_when": [
+      "合作也可能是個人最佳回應時先核對"
+    ],
+    "source": "https://plato.stanford.edu/entries/prisoner-dilemma/",
+    "review": "human_review_pending"
+  }
+]

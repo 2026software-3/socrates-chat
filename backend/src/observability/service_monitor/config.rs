@@ -10,7 +10,8 @@ use utoipa::ToSchema;
 
 use crate::config::ConfigError;
 
-pub(super) const DATABASE: &str = "database";
+#[doc(hidden)]
+pub const DATABASE: &str = "database";
 pub const DEFAULT_PROBE_INTERVAL: Duration = Duration::from_secs(30);
 const MIN_PROBE_INTERVAL_SECS: u64 = 10;
 const MAX_PROBE_INTERVAL_SECS: u64 = 300;

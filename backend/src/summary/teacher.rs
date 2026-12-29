@@ -338,6 +338,8 @@ pub(crate) struct ConversationTranscript {
     title: String,
     language: String,
     ended_at: DateTime<Utc>,
+    /// 對話實際回合數，語音接話可能同一回合有多則學生訊息。
+    turn_count: i32,
     /// 學生的使用者 UUID，不是學號
     student_user_id: Uuid,
     student_name: Option<String>,
@@ -350,6 +352,7 @@ struct TranscriptHead {
     title: String,
     language: String,
     ended_at: DateTime<Utc>,
+    turn_count: i32,
     student_user_id: Uuid,
     student_name: Option<String>,
 }
@@ -376,7 +379,7 @@ pub(crate) async fn transcript(
     let head: TranscriptHead = sqlx::query_as(concat!(
         "SELECT c.classroom_id,
                 COALESCE(topic.translations -> ($4::text) ->> 'title', c.title) AS title,
-                c.language, c.ended_at,
+                c.language, c.ended_at, c.turn_count,
                 u.id AS student_user_id, ",
         display_name_sql!("u"),
         " AS student_name
@@ -406,6 +409,7 @@ pub(crate) async fn transcript(
         title: head.title,
         language: head.language,
         ended_at: head.ended_at,
+        turn_count: head.turn_count,
         student_user_id: head.student_user_id,
         student_name: head.student_name,
         messages,

@@ -165,10 +165,7 @@ impl AiProvider for MaskingAi {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
-    use crate::ai::{ChatRole, ChatTurn};
 
     fn masked(text: &str) -> String {
         mask(text.to_string())
@@ -344,44 +341,5 @@ mod tests {
         ] {
             assert_eq!(masked(&prompt), prompt);
         }
-    }
-
-    #[derive(Default)]
-    struct Recorder(Mutex<Vec<AiRequest>>);
-
-    #[async_trait]
-    impl AiProvider for Recorder {
-        async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
-            self.0.lock().unwrap().push(req);
-            Ok(Box::pin(futures_util::stream::empty()))
-        }
-    }
-
-    fn request() -> AiRequest {
-        AiRequest {
-            system: "題目說明：聯絡 teacher@example.com".to_string(),
-            messages: vec![
-                ChatTurn {
-                    role: ChatRole::User,
-                    content: "我的手機是 0912345678".to_string(),
-                },
-                ChatTurn {
-                    role: ChatRole::Assistant,
-                    content: "為什麼？".to_string(),
-                },
-            ],
-        }
-    }
-
-    #[tokio::test]
-    async fn masking_ai_masks_the_system_prompt_and_every_message() {
-        let inner = Arc::new(Recorder::default());
-        let ai = MaskingAi::new(inner.clone());
-        assert!(ai.stream_chat(request()).await.is_ok());
-
-        let sent = inner.0.lock().unwrap();
-        assert_eq!(sent[0].system, "題目說明：聯絡 [EMAIL]");
-        assert_eq!(sent[0].messages[0].content, "我的手機是 [PHONE]");
-        assert_eq!(sent[0].messages[1].content, "為什麼？");
     }
 }

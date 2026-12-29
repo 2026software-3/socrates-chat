@@ -179,17 +179,27 @@ impl ModelVerifier for HttpModelVerifier {
         model: &str,
         key: &str,
     ) -> Result<Method, ModelCheckError> {
-        verify_off_topic_model_at(provider, provider.endpoint, model, key, MODEL_STEP_TIMEOUT).await
+        verify_off_topic_model_at(
+            provider,
+            provider.endpoint,
+            model,
+            key,
+            MODEL_STEP_TIMEOUT,
+            PROBE_RETRY_DELAY,
+        )
+        .await
     }
 }
 
 /// 供應商有決策 API 時先試它，不行再試一般模型的 JSON 輸出；送出的內容都是固定的探測字串。
-async fn verify_off_topic_model_at(
+#[doc(hidden)]
+pub async fn verify_off_topic_model_at(
     provider: &Provider,
     endpoint: &str,
     model: &str,
     key: &str,
     step_timeout: Duration,
+    retry_delay: Duration,
 ) -> Result<Method, ModelCheckError> {
     if decisions::supports(provider.id) {
         let probe = decisions::probability(provider.id, endpoint, key, model, Input::probe());
@@ -203,11 +213,12 @@ async fn verify_off_topic_model_at(
     }
     let client = GenaiClient::new().map_err(|_| ModelCheckError::Other)?;
     let target = client.provider(AiTarget::new(provider.adapter, endpoint, model, key));
-    retry_transient(|| probe_json(&target, step_timeout)).await?;
+    retry_transient(retry_delay, || probe_json(&target, step_timeout)).await?;
     Ok(Method::Json)
 }
 
-async fn verify_key_at(
+#[doc(hidden)]
+pub async fn verify_key_at(
     endpoint: &str,
     adapter: AdapterKind,
     key: &str,
@@ -284,7 +295,8 @@ impl ModelLister for HttpModelLister {
     }
 }
 
-async fn list_models_at(
+#[doc(hidden)]
+pub async fn list_models_at(
     endpoint: &str,
     adapter: AdapterKind,
     key: &str,
@@ -427,35 +439,40 @@ pub async fn verify_model(
         model,
         key,
         MODEL_STEP_TIMEOUT,
+        PROBE_RETRY_DELAY,
     )
     .await
 }
 
-async fn verify_model_at(
+#[doc(hidden)]
+pub async fn verify_model_at(
     endpoint: &str,
     adapter: AdapterKind,
     model: &str,
     key: &str,
     step_timeout: Duration,
+    retry_delay: Duration,
 ) -> Result<(), ModelCheckError> {
     let client = GenaiClient::new().map_err(|_| ModelCheckError::Other)?;
     let provider = client.provider(AiTarget::new(adapter, endpoint, model, key));
 
     // 供應商偶發的 503／429／連線中斷不代表模型不能用：每一步最多嘗試 `PROBE_ATTEMPTS` 次，
     // 認證失敗、模型不存在這類確定的結果不重試。
-    retry_transient(|| probe_stream(&provider, is_gateway(adapter), step_timeout)).await?;
+    retry_transient(retry_delay, || {
+        probe_stream(&provider, is_gateway(adapter), step_timeout)
+    })
+    .await?;
     if is_gateway(adapter) {
-        retry_transient(|| probe_structured_stream(&provider, step_timeout)).await?;
+        retry_transient(retry_delay, || {
+            probe_structured_stream(&provider, step_timeout)
+        })
+        .await?;
     }
-    retry_transient(|| probe_json(&provider, step_timeout)).await
+    retry_transient(retry_delay, || probe_json(&provider, step_timeout)).await
 }
 
 const PROBE_ATTEMPTS: usize = 3;
-const PROBE_RETRY_DELAY: Duration = if cfg!(test) {
-    Duration::ZERO
-} else {
-    Duration::from_millis(800)
-};
+const PROBE_RETRY_DELAY: Duration = Duration::from_millis(800);
 
 struct ProbeFailure {
     reason: ModelCheckError,
@@ -479,7 +496,10 @@ impl ProbeFailure {
     }
 }
 
-async fn retry_transient<F, Fut>(mut attempt: F) -> Result<(), ModelCheckError>
+async fn retry_transient<F, Fut>(
+    retry_delay: Duration,
+    mut attempt: F,
+) -> Result<(), ModelCheckError>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<(), ProbeFailure>>,
@@ -490,7 +510,9 @@ where
         match attempt().await {
             Ok(()) => return Ok(()),
             Err(f) if f.transient && tries < PROBE_ATTEMPTS => {
-                tokio::time::sleep(PROBE_RETRY_DELAY).await;
+                if !retry_delay.is_zero() {
+                    tokio::time::sleep(retry_delay).await;
+                }
             }
             Err(f) => return Err(f.reason),
         }
@@ -628,59 +650,5 @@ async fn probe_json(provider: &GenaiProvider, step_timeout: Duration) -> Result<
             ModelCheckError::StructuredOutputUnsupported,
             Some(ModelCheckError::StructuredOutputUnsupported),
         )),
-    }
-}
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod off_topic_model_tests {
-    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
-
-    use super::*;
-
-    async fn verify(decisions: StatusCode, chat: StatusCode) -> Result<Method, ModelCheckError> {
-        let answers = json!({"answers": [{"name": "off_topic", "probability": 0.1}]});
-        let completion = json!({
-            "id": "x", "object": "chat.completion", "model": "m",
-            "choices": [{"index": 0, "finish_reason": "stop",
-                         "message": {"role": "assistant", "content": "{\"ok\":true}"}}],
-        });
-        let app = Router::new()
-            .route(
-                "/v1/decisions",
-                post(move || async move { (decisions, Json(answers)).into_response() }),
-            )
-            .route(
-                "/v1/chat/completions",
-                post(move || async move { (chat, Json(completion)).into_response() }),
-            );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}/v1/", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        verify_off_topic_model_at(
-            find("openai").unwrap(),
-            &endpoint,
-            "m",
-            "synthetic-key",
-            MODEL_STEP_TIMEOUT,
-        )
-        .await
-    }
-
-    #[tokio::test]
-    async fn the_decision_api_is_preferred_and_json_output_is_the_fallback() {
-        let (ok, missing) = (StatusCode::OK, StatusCode::NOT_FOUND);
-        assert_eq!(verify(ok, missing).await, Ok(Method::Decisions));
-        assert_eq!(verify(missing, ok).await, Ok(Method::Json));
-        assert_eq!(
-            verify(missing, missing).await,
-            Err(ModelCheckError::ModelNotFound)
-        );
-        assert_eq!(
-            verify(StatusCode::UNAUTHORIZED, ok).await,
-            Err(ModelCheckError::AuthFailed)
-        );
     }
 }

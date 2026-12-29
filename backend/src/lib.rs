@@ -23,6 +23,7 @@ pub mod chat;
 pub mod classrooms;
 pub mod client_ip;
 pub mod complaints;
+mod concepts;
 pub mod config;
 pub mod dashboard;
 pub mod demo;

@@ -32,8 +32,6 @@ macro_rules! google_display_name_sql {
 mod oauth_state;
 mod passwords;
 mod sessions;
-#[cfg(test)]
-mod tests;
 mod users;
 
 pub use oauth_state::{

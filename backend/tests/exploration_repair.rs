@@ -1534,7 +1534,7 @@ async fn every_evaluation_names_the_prompt_files_it_used(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0]["prompt_files"].as_object().unwrap().len(), 6);
+    assert_eq!(rows[0]["prompt_files"].as_object().unwrap().len(), 7);
     assert_eq!(rows[0]["prompt_files"], rows[1]["repair_prompt_files"]);
     assert!(
         !rows[0]["dialogue_policy"]
@@ -1877,9 +1877,18 @@ async fn structured_talk(
     scripts: Vec<Script>,
     texts: &[&str],
 ) -> (Vec<String>, Registry, Arc<FakeAi>) {
+    structured_talk_with(pool, scripts, texts, config()).await
+}
+
+async fn structured_talk_with(
+    pool: &PgPool,
+    scripts: Vec<Script>,
+    texts: &[&str],
+    config: socrates_chat_backend::config::Config,
+) -> (Vec<String>, Registry, Arc<FakeAi>) {
     let actors = seed_actors(&test_app(pool.clone())).await;
     let ai = FakeAi::structured(scripts);
-    let app = test_app_with_config(pool.clone(), ai.clone(), config());
+    let app = test_app_with_config(pool.clone(), ai.clone(), config);
     let id = start_conversation(&app, &actors).await;
     sqlx::query("UPDATE exploration_states SET repair_enabled=true")
         .execute(pool)
@@ -2028,4 +2037,34 @@ async fn without_the_setting_a_closing_records_nothing_again(pool: PgPool) {
     )
     .await;
     assert!(!again);
+}
+
+/// Whether each of the two replies got an entry.
+async fn names_laplace_then_nothing(pool: &PgPool, on: bool) -> Vec<bool> {
+    let mut c = config();
+    c.exploration_concepts = on;
+    let scripts = vec![asks_why(), about("discussion", "Why?", batch())];
+    let texts = ["I prefer pulling, Laplace's demon knew it", "just because"];
+    let (_, _, ai) = structured_talk_with(pool, scripts, &texts, c).await;
+    let requests = ai.requests.lock().unwrap();
+    requests
+        .iter()
+        .map(|r| {
+            let last = &r.messages.last().unwrap().content;
+            assert!(!last.contains("laplace_demon"), "no internal id");
+            last.contains("THE STUDENT NAMED A REFERENCE") && last.contains("拉普拉斯妖")
+        })
+        .collect()
+}
+
+#[sqlx::test]
+async fn a_named_concept_reaches_the_model_on_that_turn_only(pool: PgPool) {
+    let noted = names_laplace_then_nothing(&pool, true).await;
+    assert_eq!(noted, [true, false]);
+}
+
+#[sqlx::test]
+async fn without_the_setting_no_concept_is_added(pool: PgPool) {
+    let noted = names_laplace_then_nothing(&pool, false).await;
+    assert_eq!(noted, [false, false]);
 }
