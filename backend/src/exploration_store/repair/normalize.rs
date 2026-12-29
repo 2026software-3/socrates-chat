@@ -16,7 +16,7 @@ use crate::{
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.21";
+pub(crate) const LEDGER_VERSION: &str = "R3.22";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
 const NEGATIONS: &str = "不沒没別别未無无非";
@@ -141,6 +141,26 @@ fn exact_evidence(out: &mut Normalized, c: &Context) {
             out.note("evidence_punctuation", format!("/events/{j}/evidence"));
         }
     }
+}
+
+/// The student said 「我不會說」, the quote is 「會說」 and the claim made from it says that they would.
+/// 「會不會說」 and a double negative such as 「不是不會說」 are no such case, and neither is a quote
+/// that also stands somewhere without the negation.
+pub(super) fn loses_negation(student: &str, quote: &str, claim: &str) -> bool {
+    const RIGHT_BEFORE: [char; 6] = ['不', '沒', '没', '未', '無', '无'];
+    let Some(first) = quote.chars().next() else {
+        return false;
+    };
+    if claim.chars().any(|c| NEGATIONS.contains(c)) || RIGHT_BEFORE.contains(&first) {
+        return false;
+    }
+    let mut found = student.match_indices(quote).peekable();
+    found.peek().is_some()
+        && found.all(|(at, _)| {
+            let mut before = student[..at].chars().rev();
+            before.next().is_some_and(|c| RIGHT_BEFORE.contains(&c))
+                && !before.take(3).any(|c| c == first || NEGATIONS.contains(c))
+        })
 }
 
 fn is_mark(c: char) -> bool {
@@ -1663,6 +1683,23 @@ mod tests {
         ] {
             assert!(!is_bare_answer(full), "{full}");
         }
+    }
+
+    #[test]
+    fn a_quote_without_its_negation_turns_the_view_around() {
+        let lost = |student, quote| super::loses_negation(student, quote, "會告訴老師");
+        assert!(lost("我不會告訴老師", "會告訴老師"));
+        assert!(!lost("我會告訴老師", "會告訴老師"));
+        assert!(!lost("我不會告訴老師", "不會告訴老師"));
+        assert!(!lost("我會不會告訴老師要看情況", "會告訴老師"));
+        assert!(!lost("我不是不會告訴老師", "會告訴老師"));
+        assert!(!lost("本來不會告訴老師，後來會告訴老師", "會告訴老師"));
+        assert!(!super::loses_negation(
+            "我不會告訴老師",
+            "會告訴老師",
+            "不告訴老師"
+        ));
+        assert!(!lost("I would not tell", "tell"));
     }
 
     #[test]

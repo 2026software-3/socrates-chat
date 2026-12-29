@@ -109,6 +109,8 @@ pub(super) enum Origin {
 const CLAIM_CHANGED: &str = "claim_changed_without_view";
 /// A recorded statement is only "可以" or "不行", which means nothing without the question.
 const BARE_PROPOSITION: &str = "proposition_without_content";
+/// The quote leaves out the 「不」 right before it, and the claim made from it has none either.
+const LOST_NEGATION: &str = "evidence_lost_negation";
 /// The pending debt is resolved, but the only new statements are on lines created this turn.
 /// Either the line or the resolution is wrong, and which one is a question of meaning.
 const ANSWER_ELSEWHERE: &str = "answer_on_another_line";
@@ -226,6 +228,13 @@ pub(super) fn apply(
         CLAIM_CHANGED
     } else if recoverable && has_bare_proposition(batch) {
         BARE_PROPOSITION
+    } else if recoverable
+        && batch
+            .events
+            .iter()
+            .any(|e| normalize::loses_negation(student, &e.evidence, &e.proposition))
+    {
+        LOST_NEGATION
     } else if live
         && outcome.as_ref().err() == Some(&"unsupported_debt_resolution")
         && answers_elsewhere(batch, &before)
@@ -318,6 +327,7 @@ pub(super) fn retryable(reason: &str) -> bool {
             | EARLIER_EVIDENCE
             | CLAIM_CHANGED
             | BARE_PROPOSITION
+            | LOST_NEGATION
             | "branch_without_student_claim"
             | ANSWER_ELSEWHERE
             | UNRECORDED_REQUEST
@@ -559,6 +569,7 @@ impl Work {
                     | EARLIER_EVIDENCE
                     | CLAIM_CHANGED
                     | BARE_PROPOSITION
+                    | LOST_NEGATION
                     | "branch_without_student_claim"
                     | ANSWER_ELSEWHERE
                     | UNRECORDED_REQUEST

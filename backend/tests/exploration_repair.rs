@@ -756,7 +756,7 @@ async fn keeps_the_evidence(pool: PgPool, repair: Script) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(debug["ledger_version"], "R3.21");
+    assert_eq!(debug["ledger_version"], "R3.22");
     assert_eq!(debug["repair_method"], "question_unconfirmed");
     assert_eq!(f.ai.request_count(), 2);
 }
@@ -2287,4 +2287,30 @@ async fn a_named_concept_reaches_the_model_on_that_turn_only(pool: PgPool) {
 async fn without_the_setting_no_concept_is_added(pool: PgPool) {
     let noted = names_laplace_then_nothing(&pool, false).await;
     assert_eq!(noted, [false, false]);
+}
+
+/// Codex 2026-12-29：學生說「不會」，引文只截到「會」，立場就記反了。
+#[sqlx::test]
+async fn a_view_recorded_without_its_negation_is_recorded_again(pool: PgPool) {
+    let answer = |quote: &str| {
+        let mut b = rebuilt(quote);
+        b["events"][0]["proposition"] = json!(quote);
+        b
+    };
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reply("I see.", answer("會告訴老師")),
+            Script::Reply(vec![fixed(answer("不會告訴老師"))]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("我不會告訴老師").await;
+    assert_eq!(first_reason(&pool).await, "evidence_lost_negation");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(facts(&r), ["Prefer pulling", "不會告訴老師"]);
 }
