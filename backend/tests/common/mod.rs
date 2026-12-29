@@ -98,8 +98,6 @@ pub fn test_config() -> Config {
         exploration_dynamic_experiment: false,
         exploration_view_enabled: false,
         exploration_parameters: Default::default(),
-        exploration_strategy: None,
-        exploration_strategy_ab: None,
         exploration_active_classrooms: Vec::new(),
         exploration_dynamic_all: false,
         exploration_ledger_model: None,
