@@ -61,6 +61,15 @@ test('wears the Lunar New Year parts', async ({ page }) => {
   await expectScreenshot(page, 'companion-lunar-new-year.png')
 })
 
+test('wears the painter parts', async ({ page }) => {
+  await page.goto('/__design/companion')
+  await page.getByRole('slider', { name: /蘇格拉底/ }).waitFor()
+  await wear(page, { 衣服: 'painter_smock', 配件: 'ear_brush', 帽子: 'beret' })
+  await page.getByRole('button', { name: '向右轉' }).click()
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'companion-painter.png')
+})
+
 test('shows a still picture without WebGL 2', async ({ page }) => {
   await page.addInitScript(() => {
     HTMLCanvasElement.prototype.getContext = () => null
