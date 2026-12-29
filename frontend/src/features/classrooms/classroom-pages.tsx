@@ -5,6 +5,7 @@ import { Link, useLocation, useMatch, useNavigate, useParams, useSearchParams } 
 import { useAccountLanguage } from '@/auth/auth-context'
 import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
 import { LoadMore } from '@/components/load-more'
+
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
@@ -18,7 +19,7 @@ import { ClaimGroups } from '@/features/dashboard/claim-groups'
 import { claimSegments } from '@/lib/claim-segments'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { ClassroomRoster } from '@/features/teacher/roster-page'
-import { SummaryCard } from '@/features/teacher/summaries-page'
+import { SummaryCard, SummaryFeedback } from '@/features/teacher/summaries-page'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
 import type { Activity, Classroom, ClassDashboard, Page as PageResult, TeacherSummary, Topic, TopicDistribution } from '@/lib/types'
@@ -499,7 +500,11 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
               {t('admin.diag.viewRelated')}
             </Link>
           </VeduteButton>
-        ) : undefined
+        ) : (
+          <VeduteButton asChild variant="quiet">
+            <Link to="/teacher/summaries">{t('teacher.summaries.back')}</Link>
+          </VeduteButton>
+        )
       }
       crumbs={[
         { label: t('classrooms.nav'), to: base },
@@ -508,10 +513,16 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
         { label: name },
       ]}
     >
-      <VeduteAlert>{t('teacher.summaries.privacyNote')}</VeduteAlert>
-      {summaries.loading && !summaries.items ? <LoadingBlock /> : null}
-      {summaries.error ? <ErrorBlock error={summaries.error} onRetry={summaries.reload} /> : null}
-      {summaries.items && summaries.items.length === 0 ? <EmptyBlock>{t('classrooms.studentEmpty')}</EmptyBlock> : null}
+      <p className="type-body wrap-anywhere text-ink-soft">
+        {classroom.name}{first?.student_number && <> · {first.student_number}</>}
+      </p>
+      <p className="type-note border border-ink-faint bg-paper px-3 py-2 text-ink">{t('teacher.summaries.privacyNote')}</p>
+      <SummaryFeedback
+        loading={summaries.loading && !summaries.items}
+        error={summaries.error}
+        onRetry={summaries.reload}
+        empty={summaries.items?.length === 0 ? t('classrooms.studentEmpty') : undefined}
+      />
       {summaries.items && summaries.items.length > 0 ? (
         <ul className="space-y-3">
           {summaries.items.map((r) => (
@@ -519,7 +530,12 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
           ))}
         </ul>
       ) : null}
-      <LoadMore hasMore={summaries.hasMore} loading={summaries.loadingMore} error={summaries.moreError} onLoadMore={summaries.loadMore} />
+      <SummaryFeedback loading={summaries.loadingMore} error={summaries.moreError} onRetry={summaries.loadMore} />
+      {summaries.hasMore && !summaries.moreError && (
+        <VeduteButton variant="quiet" disabled={summaries.loadingMore} onClick={summaries.loadMore}>
+          {t('common.loadMore')}
+        </VeduteButton>
+      )}
     </Page>
   )
 }

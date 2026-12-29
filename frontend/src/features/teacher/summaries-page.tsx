@@ -1,31 +1,63 @@
 import { useState, type FormEvent } from 'react'
+import { CalendarDays, Eye, IdCard, Lightbulb, ShieldCheck, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { useAccountLanguage } from '@/auth/auth-context'
-import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
-import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Page } from '@/components/page'
+import { Alert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
+import { Field } from '@/components/vedute/field'
+import { Meta } from '@/components/vedute/meta'
+import { Select } from '@/components/vedute/select'
+import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { useWatchedJob } from '@/features/jobs/use-watched-job'
-import { api, isInvalidCursor } from '@/lib/api'
+import { api, isApiError, isInvalidCursor } from '@/lib/api'
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { translateInBrowser } from '@/lib/browser-translator'
-import { LIMITS } from '@/lib/limits'
+import { LIMITS, overLimit } from '@/lib/limits'
 import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
-import type { Page as PageResult, SummaryTranslation, TeacherSummary } from '@/lib/types'
+import type { Classroom, Page as PageResult, SummaryTranslation, TeacherSummary, Topic } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
-function Field({ label, value }: { label: string; value: string | null }) {
+function SummaryField({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: string | null }) {
   const t = useT()
   return (
-    <div>
-      <dt className="text-muted-foreground text-xs font-medium">{label}</dt>
-      <dd className="text-sm break-words whitespace-pre-line">{value ? value : t('teacher.summaries.none')}</dd>
+    <div className="relative min-h-9 space-y-1 pl-12">
+      <dt className="type-body-strong text-ink">
+        <span className="absolute top-0 left-0 flex size-9 items-center justify-center border border-ink-faint bg-paper text-ink" aria-hidden="true">
+          <Icon size={18} strokeWidth={1.5} />
+        </span>
+        {label}
+      </dt>
+      <dd className="type-body whitespace-pre-line text-ink">{value || t('teacher.summaries.none')}</dd>
     </div>
   )
+}
+
+export function SummaryFeedback({ loading, error, onRetry, empty }: {
+  loading: boolean; error?: unknown; onRetry?: () => void; empty?: string
+}) {
+  const t = useT()
+  if (error) {
+    return (
+      <Alert kind="error" className="wrap-anywhere">
+        <p>{errorText(t, error)}</p>
+        {isApiError(error) && error.requestId ? <p>{t('common.requestId', { id: error.requestId })}</p> : null}
+        {onRetry && <Button variant="quiet" className="mt-2" onClick={onRetry}>{t('common.retry')}</Button>}
+      </Alert>
+    )
+  }
+  if (loading) {
+    return (
+      <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-4">
+        <Skeleton className="h-8 w-2/5" />
+        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-24 w-full" />
+      </SkeletonRegion>
+    )
+  }
+  return empty ? <p className="type-body border border-dashed border-ink-faint p-6 text-center text-ink-soft">{empty}</p> : null
 }
 
 export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; linkStudent?: boolean }) {
@@ -85,64 +117,92 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
   }
 
   return (
-    <li>
-      <Card>
-        <CardContent className="space-y-3">
-          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
-            <div className="min-w-0">
-              <p className="font-medium break-words">
-                {linkStudent ? (
-                  <Link to={`${base}/${row.classroom_id}/students/${row.student_user_id}`} className="decoration-chalk underline-offset-4 hover:underline">
-                    {row.student_name ?? t('teacher.summaries.unnamed')}
-                  </Link>
-                ) : (
-                  (row.student_name ?? t('teacher.summaries.unnamed'))
-                )}
-              </p>
-              <p className="text-muted-foreground text-sm break-all">{row.student_email}</p>
-            </div>
-            <div className="min-w-0 sm:text-right">
-              <p className="text-sm font-medium wrap-anywhere">{row.title}</p>
-              {row.ended_at ? (
-                <p className="text-muted-foreground text-xs">
-                  {t('teacher.summaries.endedAt', {
-                    date: formatDate(row.ended_at, lang),
-                  })}
-                </p>
-              ) : null}
-            </div>
-          </div>
-          {row.claim ? <p className="text-sm font-medium wrap-anywhere">{row.claim}</p> : null}
-          <dl className="space-y-2">
-            <Field label={t('teacher.summaries.stance')} value={visible.stance} />
-            <Field label={t('teacher.summaries.reasons')} value={visible.reasons} />
-          </dl>
-          {row.translation_pending && !current ? (
-            <p role="status" className="text-muted-foreground text-sm">{t('chat.summary.translationPending')}</p>
-          ) : null}
-          <Link
-            to={`${base}/${row.classroom_id}/conversations/${row.conversation_id}`}
-            className="text-sm decoration-chalk underline-offset-4 hover:underline"
-          >
-            {t('teacher.summaries.viewTranscript')}
+    <li className="min-w-0 space-y-3 border border-ink bg-surface px-4 py-5 wrap-anywhere sm:px-6">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 max-w-full space-y-1">
+          {linkStudent ? (
+            <Button asChild variant="link" className="max-w-full whitespace-normal px-0 text-left">
+              <Link to={`${base}/${row.classroom_id}/students/${row.student_user_id}`}>
+                {row.student_name ?? t('teacher.summaries.unnamed')}
+              </Link>
+            </Button>
+          ) : (
+            <h2 className="type-h2 text-ink">{t('teacher.summaries.learning')}</h2>
+          )}
+          {linkStudent && <p className="type-note text-ink-soft">{row.student_email}</p>}
+          {linkStudent && row.student_number && <Meta icon={IdCard} value={row.student_number} variant="bibliographic" />}
+        </div>
+        <div className="min-w-0 space-y-1 sm:text-right">
+          <p className="type-body-strong text-ink">{row.title}</p>
+          {row.ended_at && <Meta icon={CalendarDays} variant="bibliographic"
+            value={t('teacher.summaries.endedAt', { date: formatDate(row.ended_at, lang) })} />}
+        </div>
+      </div>
+      {row.claim && <p className="type-body-strong border-l-3 border-ink bg-paper p-4 text-ink">{row.claim}</p>}
+      <dl className="space-y-4">
+        <SummaryField icon={ShieldCheck} label={t('teacher.summaries.stance')} value={visible.stance} />
+        <SummaryField icon={Lightbulb} label={t('teacher.summaries.reasons')} value={visible.reasons} />
+      </dl>
+      {row.translation_pending && !current && (
+        <p role="status" className="type-note text-ink-soft">{t('chat.summary.translationPending')}</p>
+      )}
+      {translationError ? <Alert kind="error">{errorText(t, translationError)}</Alert> : null}
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+        {shown ? (
+          <Button type="button" variant="quiet" onClick={() => setShowOriginal(true)}>{t('teacher.summaries.showOriginal')}</Button>
+        ) : row.language !== lang && !masked ? (
+          <Button variant="quiet" disabled={waiting} onClick={() => current ? setShowOriginal(false) : void translate()}>
+            {waiting ? t('teacher.summaries.translating') : t('teacher.summaries.translate')}
+          </Button>
+        ) : null}
+        <Button asChild variant="quiet" className="whitespace-normal">
+          <Link to={`${base}/${row.classroom_id}/conversations/${row.conversation_id}`}>
+            <Eye aria-hidden />{t('teacher.summaries.viewTranscript')}
           </Link>
-          {translationError ? (
-            <p role="alert" className="text-destructive text-sm">
-              {errorText(t, translationError)}
-            </p>
-          ) : null}
-          {shown ? (
-            <Button type="button" variant="outline" size="sm" onClick={() => setShowOriginal(true)}>
-              {t('teacher.summaries.showOriginal')}
-            </Button>
-          ) : row.language !== lang && !masked ? (
-            <Button type="button" variant="outline" size="sm" disabled={waiting} onClick={() => current ? setShowOriginal(false) : void translate()}>
-              {waiting ? t('teacher.summaries.translating') : t('teacher.summaries.translate')}
-            </Button>
-          ) : null}
-        </CardContent>
-      </Card>
+        </Button>
+      </div>
     </li>
+  )
+}
+
+type Filters = { classroom: string; topic: string; search: string }
+const initialFilters: Filters = { classroom: '', topic: '', search: '' }
+
+function SummaryFilters({ filters, onChange }: { filters: Filters; onChange: (changes: Partial<Filters>) => void }) {
+  const t = useT()
+  const classrooms = useFetch<Classroom[]>('/api/classrooms')
+  const topics = useFetch<Topic[]>('/api/topics')
+  const titles = [...new Set((topics.data ?? []).map(topic => topic.title))]
+  const error = classrooms.error ?? topics.error
+  if (error) {
+    return <SummaryFeedback loading={false} error={error} onRetry={() => {
+      if (classrooms.error) classrooms.reload()
+      if (topics.error) topics.reload()
+    }} />
+  }
+  if (classrooms.loading || topics.loading) {
+    return (
+      <div aria-busy="true" className="grid gap-2 sm:grid-cols-2">
+        <Skeleton className="h-11" />
+        <Skeleton className="h-11" />
+      </div>
+    )
+  }
+  return (
+    <div className="grid gap-2 sm:grid-cols-2">
+      <Select label={t('teacher.summaries.filterClassroom')} value={filters.classroom || 'all'}
+        options={[
+          { value: 'all', label: t('teacher.summaries.allClassrooms') },
+          ...(classrooms.data ?? []).map(room => ({ value: room.id, label: room.name })),
+        ]}
+        onValueChange={value => onChange({ classroom: value === 'all' ? '' : value })} />
+      <Select label={t('teacher.summaries.filterTopic')} value={filters.topic ? `title:${filters.topic}` : 'all'}
+        options={[
+          { value: 'all', label: t('teacher.summaries.allTopics') },
+          ...titles.map(title => ({ value: `title:${title}`, label: title })),
+        ]}
+        onValueChange={value => onChange({ topic: value === 'all' ? '' : value.slice('title:'.length) })} />
+    </div>
   )
 }
 
@@ -151,47 +211,57 @@ export function SummariesPage() {
   const accountLanguage = useAccountLanguage()
   const { lang } = useI18n()
   const [draft, setDraft] = useState('')
-  const [search, setSearch] = useState('')
+  const [filters, setFilters] = useState(initialFilters)
+  const filtered = Boolean(filters.classroom || filters.topic || filters.search)
   const [cursors, setCursors] = useState<(string | null)[]>([null])
   const cursor = cursors.at(-1) ?? null
 
+  function change(changes: Partial<Filters>) {
+    setFilters(previous => ({ ...previous, ...changes }))
+    setCursors([null])
+  }
+
   function submit(e: FormEvent) {
     e.preventDefault()
-    setSearch(draft.trim())
-    setCursors([null])
+    if (!overLimit(draft, LIMITS.search)) change({ search: draft.trim() })
+  }
+
+  function clear() {
+    setDraft('')
+    change(initialFilters)
   }
 
   return (
     <Page title={t('teacher.summaries.title')}>
-      <Alert>
-        <AlertDescription>{t('teacher.summaries.privacyNote')}</AlertDescription>
-      </Alert>
-      <form role="search" onSubmit={submit} className="flex max-w-sm items-end gap-2">
-        <div className="flex-1 space-y-1.5">
-          <Label htmlFor="summaries-search">{t('teacher.summaries.searchLabel')}</Label>
-          <Input id="summaries-search" type="search" maxLength={LIMITS.search} value={draft} onChange={(e) => setDraft(e.target.value)} />
+      <p className="type-body text-ink-soft">{t('teacher.summaries.privacyNote')}</p>
+      <SummaryFilters filters={filters} onChange={change} />
+      <form role="search" onSubmit={submit} className="flex flex-wrap items-end gap-2">
+        <div className="min-w-0 flex-1">
+          <Field id="summaries-search" label={t('teacher.summaries.searchLabel')} type="search"
+            limit={LIMITS.search} value={draft} onChange={(e) => setDraft(e.target.value)} />
         </div>
-        <Button type="submit" variant="outline">
-          {t('teacher.summaries.search')}
-        </Button>
+        <Button type="submit" variant="quiet" disabled={overLimit(draft, LIMITS.search)}>{t('teacher.summaries.search')}</Button>
+        {filtered && <Button type="button" variant="quiet" onClick={clear}>{t('teacher.summaries.clearFilters')}</Button>}
       </form>
       {accountLanguage ? (
         <SummaryList
-          key={`${search}\n${cursor ?? ''}\n${accountLanguage}\n${lang}`}
-          search={search}
+          key={JSON.stringify([filters, cursor, accountLanguage, lang])}
+          filters={filters}
           cursor={cursor}
           language={lang}
           onNext={(next) => setCursors((previous) => [...previous, next])}
           onPrevious={cursors.length > 1 ? () => setCursors((previous) => previous.slice(0, -1)) : undefined}
           onRestart={() => setCursors([null])}
         />
-      ) : <LoadingBlock />}
+      ) : <SummaryFeedback loading />}
     </Page>
   )
 }
 
-function summariesPath(search: string, cursor: string | null, language: string): string {
+function summariesPath({ classroom, topic, search }: Filters, cursor: string | null, language: string): string {
   const params = new URLSearchParams({ language })
+  if (classroom) params.set('classroom_id', classroom)
+  if (topic) params.set('topic', topic)
   if (search) params.set('q', search)
   if (cursor) params.set('cursor', cursor)
   const query = params.toString()
@@ -199,14 +269,14 @@ function summariesPath(search: string, cursor: string | null, language: string):
 }
 
 function SummaryList({
-  search,
+  filters,
   cursor,
   language,
   onNext,
   onPrevious,
   onRestart,
 }: {
-  search: string
+  filters: Filters
   cursor: string | null
   language: string
   onNext: (cursor: string) => void
@@ -214,15 +284,19 @@ function SummaryList({
   onRestart: () => void
 }) {
   const t = useT()
-  const summaries = useFetch<PageResult<TeacherSummary>>(summariesPath(search, cursor, language))
+  const summaries = useFetch<PageResult<TeacherSummary>>(summariesPath(filters, cursor, language))
+  const invalidFilter = summaries.error?.code === 'invalid_filter'
   const data = summaries.data?.items
   const nextCursor = summaries.data?.next_cursor
 
   return (
     <>
-      {summaries.loading && !data ? <LoadingBlock /> : null}
-      {summaries.error ? <ErrorBlock error={summaries.error} onRetry={isInvalidCursor(summaries.error) ? onRestart : summaries.reload} /> : null}
-      {data && data.length === 0 ? <EmptyBlock>{search ? t('teacher.summaries.noMatch') : t('teacher.summaries.empty')}</EmptyBlock> : null}
+      <SummaryFeedback
+        loading={summaries.loading && !data}
+        error={summaries.error}
+        onRetry={invalidFilter ? undefined : isInvalidCursor(summaries.error) ? onRestart : summaries.reload}
+        empty={data?.length === 0 ? t(filters.classroom || filters.topic || filters.search ? 'teacher.summaries.noMatch' : 'teacher.summaries.empty') : undefined}
+      />
       {data && data.length > 0 ? (
         <ul className="space-y-3">
           {data.map((r) => (
@@ -233,12 +307,12 @@ function SummaryList({
       {onPrevious || nextCursor ? (
         <div className="flex gap-2">
           {onPrevious ? (
-            <Button type="button" variant="outline" onClick={onPrevious}>
+            <Button type="button" variant="quiet" onClick={onPrevious}>
               {t('teacher.summaries.previous')}
             </Button>
           ) : null}
           {nextCursor ? (
-            <Button type="button" variant="outline" disabled={summaries.loading} onClick={() => onNext(nextCursor)}>
+            <Button type="button" variant="quiet" disabled={summaries.loading} onClick={() => onNext(nextCursor)}>
               {t('teacher.summaries.next')}
             </Button>
           ) : null}

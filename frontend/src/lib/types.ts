@@ -219,6 +219,7 @@ export type TeacherSummary = {
   ended_at: string
   student_user_id: string
   student_name: string | null
+  student_number?: string | null
   student_email: string
   language: Lang
   stance: string | null

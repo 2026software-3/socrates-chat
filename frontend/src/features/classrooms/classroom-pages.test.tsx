@@ -110,6 +110,36 @@ async function openClassroomLink(name: string) {
   return within(card).getByRole('link', { name: '進入教室' })
 }
 
+describe('student summary detail', () => {
+  it('keeps each discussion separate and offers a return to the teacher summary list', async () => {
+    mockApi()
+    server.use(http.get('/api/summaries', () => pageOf([
+      summary, { ...summary, conversation_id: 'c2', title: '自由意志', claim: '保留選擇' },
+    ])))
+    renderAt(`/teacher/classrooms/${ROOM_A}/students/${STUDENT}`)
+    const cards = await screen.findAllByRole('heading', { name: '學習總結' })
+    expect(cards).toHaveLength(2)
+    expect(screen.getByRole('link', { name: '返回列表' })).toHaveAttribute('href', '/teacher/summaries')
+    expect(screen.getByRole('link', { name: '返回列表' })).toHaveClass('vedute-button')
+    expect(screen.getByText('保留選擇')).toBeVisible()
+    expect(screen.getAllByRole('link', { name: '查看完整對話' }).map(link => link.getAttribute('href')))
+      .toEqual([`/teacher/classrooms/${ROOM_A}/conversations/c1`, `/teacher/classrooms/${ROOM_A}/conversations/c2`])
+  })
+
+  it('keeps a masked administrator view and its diagnostics link', async () => {
+    mockApi()
+    server.use(http.get('/api/summaries', () => pageOf([
+      { ...summary, stance: 'message', reasons: 'message', claim: 'message' },
+    ])))
+    renderAt(`/admin/classrooms/${ROOM_A}/students/${STUDENT}`, { admin: true })
+    expect(await screen.findAllByText('message')).toHaveLength(3)
+    expect(screen.queryByText('應該拉桿')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '查看完整對話' }))
+      .toHaveAttribute('href', `/admin/classrooms/${ROOM_A}/conversations/c1`)
+    expect(screen.getByRole('link', { name: '查看診斷紀錄' })).toBeVisible()
+  })
+})
+
 describe('classroom → activity → student navigation', () => {
   it('walks from the classroom list down to a student, keeping every request scoped', async () => {
     mockApi()
