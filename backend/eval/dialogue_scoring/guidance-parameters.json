@@ -1,5 +1,5 @@
 {
-  "version": "addc-guidance-p1-settle-r85s90-nov150-1228",
+  "version": "addc-guidance-p1-settle-r90s90-nov150-1230",
   "event_weights": [
     5,
     10,
@@ -25,7 +25,7 @@
   "bias": -2,
   "tau_p": 40,
   "tau_d": 20,
-  "ready_threshold": 0.85,
+  "ready_threshold": 0.9,
   "exit_threshold": null,
   "uncapped_axes": false,
   "validated_evidence_updates": false,

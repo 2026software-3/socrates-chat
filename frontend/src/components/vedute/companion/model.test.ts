@@ -6,6 +6,7 @@ import { pigments, type Pigment } from './pigments'
 
 const everyId = (slot: Slot) => [...partIds[slot], null]
 const meshes = (root: Object3D) => root.getObjectsByProperty('isMesh', true) as Mesh<BufferGeometry>[]
+const withTrousers = ['top_06', 'painter_smock']
 const bounds = (root: Object3D) => new Box3().setFromObject(root, true)
 
 let companion: Companion
@@ -19,12 +20,12 @@ it('starts in the robe and sandals with the other slots empty', () => {
   expect(companion.slots.hat.children).toHaveLength(0)
 })
 
-it('offers the first twelve parts, three per slot, under stable identifiers', () => {
+it('offers every part under a stable identifier', () => {
   expect(partIds).toEqual({
-    clothes: ['robe_classic', 'robe_trim', 'top_06'],
-    shoes: ['sandals', 'sneakers', 'boots'],
-    accessory: ['round', 'sunglasses', 'hoop'],
-    hat: ['olive_wreath', 'mortarboard', 'straw_hat'],
+    clothes: ['robe_classic', 'robe_trim', 'top_06', 'lunar_gown', 'painter_smock'],
+    shoes: ['sandals', 'sneakers', 'boots', 'embroidered_shoes'],
+    accessory: ['round', 'sunglasses', 'hoop', 'ear_brush'],
+    hat: ['olive_wreath', 'mortarboard', 'straw_hat', 'fortune_hat', 'beret'],
   })
 })
 
@@ -55,6 +56,9 @@ it('wears one accessory at a time', () => {
   companion.equip('accessory', 'round')
   companion.equip('accessory', 'hoop')
   expect(companion.slots.accessory.children.map((part) => part.name)).toEqual(['hoop'])
+  companion.equip('accessory', 'round')
+  companion.equip('accessory', 'ear_brush')
+  expect(companion.slots.accessory.children.map((part) => part.name)).toEqual(['ear_brush'])
 })
 
 it('rejects unknown parts and parts of another slot without changing the outfit', () => {
@@ -82,36 +86,45 @@ it('keeps every clothes and shoes pair grounded and clear of each other', () => 
       const feet = bounds(companion.slots.shoes)
       expect(feet.min.y).toBeCloseTo(0.2, 2)
       // Boots reach under the hem; the next test keeps their shafts inside the cloth.
-      if (clothes !== 'top_06' && shoes !== 'boots') expect(bounds(companion.slots.clothes).min.y).toBeGreaterThan(feet.max.y)
+      if (!withTrousers.includes(clothes!) && shoes !== 'boots') expect(bounds(companion.slots.clothes).min.y).toBeGreaterThan(feet.max.y)
     }
   }
 })
 
-it('hides the boot shafts inside long clothes and tucks the trousers of the suit into them', () => {
+it('hides the boot shafts inside long clothes and tucks trousers into them', () => {
   companion.equip('shoes', 'boots')
   const intersects = (slot: Slot, y: number) => reach(companion.slots[slot], y)
-  for (const clothes of ['robe_classic', 'robe_trim', null]) {
+  for (const clothes of ['robe_classic', 'robe_trim', 'lunar_gown', null]) {
     companion.equip('clothes', clothes)
     const hem = bounds(companion.slots.clothes).min.y
     const top = bounds(companion.slots.shoes).max.y
     expect(top).toBeGreaterThan(hem)
     for (let y = hem + 0.08; y < top; y += 0.04) expect(intersects('shoes', y)).toBeLessThan(intersects('clothes', y))
   }
-  companion.equip('clothes', 'top_06')
-  const cuff = bounds(companion.slots.clothes).min.y
-  const top = bounds(companion.slots.shoes).max.y
-  for (let y = cuff + 0.02; y < top - 0.04; y += 0.04) expect(intersects('shoes', y)).toBeGreaterThan(intersects('clothes', y))
+  for (const clothes of withTrousers) {
+    companion.equip('clothes', clothes)
+    const cuff = bounds(companion.slots.clothes).min.y
+    const top = bounds(companion.slots.shoes).max.y
+    for (let y = cuff + 0.02; y < top - 0.04; y += 0.04) expect(intersects('shoes', y)).toBeGreaterThan(intersects('clothes', y))
+  }
 })
 
-it('keeps every hat above the glasses', () => {
-  for (const glasses of ['round', 'sunglasses']) {
-    companion.equip('accessory', glasses)
+it('keeps every hat above the glasses and the brush behind the ear', () => {
+  for (const accessory of ['round', 'sunglasses', 'ear_brush']) {
+    companion.equip('accessory', accessory)
     const top = bounds(companion.slots.accessory).max.y
     for (const hat of partIds.hat) {
       companion.equip('hat', hat)
       expect(bounds(companion.slots.hat).min.y).toBeGreaterThan(top)
     }
   }
+})
+
+it('keeps the wings of the fortune hat within the width of the plinth', () => {
+  companion.equip('hat', 'fortune_hat')
+  const { min, max } = bounds(companion.slots.hat)
+  // The plinth, 1.76 in radius, always fits the picture.
+  expect(Math.max(-min.x, max.x)).toBeLessThan(1.76)
 })
 
 it('tips the board of the graduation cap up over the face', () => {
@@ -149,6 +162,8 @@ it('draws the hem of each robe in the colour token of its pigment', () => {
   expect(hem('linenSageHem')).toBe('ff0000')
   painted.equip('clothes', 'robe_trim')
   expect(hem('linenGoldHem')).toBe('0000ff')
+  painted.equip('clothes', 'lunar_gown')
+  expect(hem('cinnabarHem')).toBe('0000ff')
   painted.dispose()
 })
 
