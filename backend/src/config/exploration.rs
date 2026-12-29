@@ -108,7 +108,7 @@ pub fn validate_dynamic_all(dynamic_all: bool, shadow: bool) -> Result<(), Confi
 pub enum ExplorationMode {
     Legacy,
     Shadow,
-    /// 所有新對話走動態維度，並開放語意策略與除錯端點。只要動態維度時用 `EXPLORATION_DYNAMIC_ALL`。
+    /// 所有新對話走動態維度，並開放除錯端點。只要動態維度時用 `EXPLORATION_DYNAMIC_ALL`。
     DynamicExperiment,
 }
 

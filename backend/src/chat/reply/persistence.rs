@@ -282,6 +282,8 @@ pub(super) async fn save_reply(
         || (local && farewell_to_stop(meta.exploration.as_ref(), text))
     {
         Some("wrap_up".to_owned())
+    } else if meta.subject.is_care() {
+        None
     } else {
         meta.question_type.clone()
     };
@@ -297,8 +299,14 @@ pub(super) async fn save_reply(
         question_type.as_deref() == Some("wrap_up"),
         ends_with_question(text),
     );
+    let audit = if meta.subject.is_care() {
+        Some(control::SET_ASIDE)
+    } else {
+        audit
+    };
     let managed_dialogue = decision != Decision::Continue;
-    let control_only = audit.is_some_and(control::unscored);
+    let last_answer = control::answer_before_stopping(audit, meta.exploration.as_ref());
+    let control_only = last_answer.is_none() && audit.is_some_and(control::unscored);
     let mut converge_ready = !local && (ready || (stage == 3 && meta.advance));
     let (covered, coverage_ready) = if local {
         (Vec::new(), true)
@@ -372,7 +380,7 @@ pub(super) async fn save_reply(
             if control_only {
                 None
             } else {
-                meta.exploration.as_ref()
+                last_answer.as_ref().or(meta.exploration.as_ref())
             },
             text,
         )

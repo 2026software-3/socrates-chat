@@ -35,6 +35,8 @@ pub struct Config {
     /// 帳本背景重記用的模型（`EXPLORATION_LEDGER_MODEL`），與教室的主模型同一家供應商、同一把 key。
     /// `None` 表示和回覆用同一個模型。回覆時順便記的帳本屬於同一次呼叫，不受影響。
     pub exploration_ledger_model: Option<String>,
+    /// 學生講到概念庫裡的名稱時，把那一條附給模型（試作，預設關閉）。
+    pub exploration_concepts: bool,
     pub database_url: String,
     /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`。
     /// 登入完成後導回此處，也是 CSRF `Origin` 檢查的比對對象。
@@ -558,6 +560,7 @@ impl Config {
             exploration_active_classrooms: exploration.active_classrooms,
             exploration_dynamic_all: exploration.dynamic_all,
             exploration_ledger_model: exploration.ledger_model,
+            exploration_concepts: parse_or("EXPLORATION_CONCEPTS", false)?,
             database_url: required("DATABASE_URL")?,
             app_base_url,
             google_client_id: required("GOOGLE_CLIENT_ID")?,

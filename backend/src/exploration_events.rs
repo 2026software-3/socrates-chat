@@ -177,6 +177,8 @@ pub enum StudentAdded {
     SomethingNew,
     NothingNew,
     DidNotUnderstand,
+    /// 學生說這一題問過、答過了，或不想答這一題。
+    AlreadyAsked,
     Complaint,
     Other,
 }
