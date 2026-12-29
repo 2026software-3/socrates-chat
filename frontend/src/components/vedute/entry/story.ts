@@ -78,9 +78,18 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
 
   // ---- 每一格 ----
 
-  /** 句點：跟著他，或停在定點；靜止時游標可以把它帶走，放開就回到原位 */
-  function moveDisc(guide: { x: number; y: number }, pointing: boolean) {
-    const home = { x: mix(v.x, guide.x, v.follow), y: mix(v.y, guide.y, v.follow) }
+  /** 他現在站在哪裡：地圖上的位置，與畫面上的像素 */
+  function standing({ project }: Veduta, way: Route) {
+    const step = way.at(man.at), x = worldX(step.x), z = worldZ(step.y)
+    return { x, z, feet: project(x, man.tall * 0.36, z) }
+  }
+
+  /** 句點的原位：跟著他，或停在定點 */
+  const homeOf = (feet: { x: number; y: number }) => ({ x: mix(v.x, feet.x, v.follow), y: mix(v.y, feet.y, v.follow) })
+
+  /** 句點：靜止時游標可以把它帶走，放開就回到原位 */
+  function moveDisc(feet: { x: number; y: number }, pointing: boolean) {
+    const home = homeOf(feet)
     let dx = 0, dy = 0
     if (v.roam > 0 && pointing) {
       dx = pointer.x - home.x
@@ -122,8 +131,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     }
     const { print, model, guide } = veduta
     veduta.setCamera(shot)
-    const step = route.at(man.at), x = worldX(step.x), z = worldZ(step.y)
-    const feet = veduta.project(x, man.tall * 0.36, z)
+    const { x, z, feet } = standing(veduta, route)
     const pointing = pointer.on && (v.live ? pointer.scene : performance.now() - pointer.last < 4000)
     const { home, r } = moveDisc(feet, pointing)
     const hook = v.r / 0.5
@@ -405,6 +413,13 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     glide = null
   }
 
+  /** 還沒畫過就要直接停在登入時，句點原本該在的位置；3D 還沒載好就先用畫面中央，載好後 rebuild 會重算 */
+  function discHome() {
+    if (!veduta || !route) return { x: screen.width / 2, y: screen.height / 2 }
+    veduta.setCamera(shot)
+    return homeOf(standing(veduta, route).feet)
+  }
+
   function enter({ instant = false, focus = true } = {}) {
     if (phase === 'end') return focusForm() // 已經捲到登入
     setPhase('login')
@@ -414,6 +429,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     stopGlide()
     trigger.getTween()?.pause()
     hello?.progress(1)
+    if (instant) Object.assign(disc, discHome()) // 返回時圓收到這裡
     const { full, end, rim } = place
     const dark = v.plate > 0.5 && v.r < screen.width * 0.9, opened = dark ? 0.42 : 0
     quick = gsap.timeline({
