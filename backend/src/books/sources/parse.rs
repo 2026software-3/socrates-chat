@@ -18,11 +18,10 @@ pub(super) fn year(s: &str) -> Option<String> {
 }
 
 pub(super) fn description(v: &Value) -> Option<String> {
-    text(v, "description").or_else(|| {
-        v.pointer("/description/value")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    })
+    v.get("description")?
+        .as_str()
+        .or_else(|| v.pointer("/description/value")?.as_str())
+        .and_then(crate::books::description::plain)
 }
 
 pub(in crate::books) fn valid_google_id(id: &str) -> bool {
@@ -167,4 +166,37 @@ pub(in crate::books) fn ol_key(value: &str, kind: &str, suffix: char) -> bool {
         .strip_prefix(&format!("/{kind}/OL"))
         .and_then(|v| v.strip_suffix(suffix))
         .is_some_and(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()))
+}
+
+#[cfg(test)]
+mod description_tests {
+    use super::*;
+    #[test]
+    fn descriptions_are_plain_text_for_search_and_teacher_input() {
+        let html = r#"<p class="lead">甲<b>乙</b>&nbsp;&amp; 丙</p><p>2 &lt; 3<br/>下一行</p><script>ignored()</script>"#;
+        let expected = Some("甲乙 & 丙\n2 < 3\n下一行");
+        assert_eq!(
+            description(&serde_json::json!({"description":html})).as_deref(),
+            expected
+        );
+        assert_eq!(
+            description(&serde_json::json!({"description":{"value":html}})).as_deref(),
+            expected
+        );
+        let book = crate::books::normalize_book(crate::books::store::BookData {
+            title: "甲".into(),
+            description: Some(html.into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(book.description.as_deref(), expected);
+        assert_eq!(
+            description(&serde_json::json!({"description":"<p>  <br></p>"})),
+            None
+        );
+        assert_eq!(
+            description(&serde_json::json!({"description":"x < y && y > z"})).as_deref(),
+            Some("x < y && y > z")
+        );
+    }
 }

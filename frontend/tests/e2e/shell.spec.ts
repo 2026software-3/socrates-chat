@@ -97,6 +97,11 @@ test.describe('Vedute work shell across roles and viewports', () => {
       await expect(tabBar.getByRole('link', { name: /學生總結/ })).toBeVisible()
     }
 
+    // 頁籤底線比頁籤列多出 1px；頁籤列只能左右捲，不能因此冒出垂直捲軸。
+    const subTabs = page.getByRole('navigation', { name: '區域分頁' })
+    await expect(subTabs.getByRole('link', { name: 'API key' })).toBeVisible()
+    await expect(subTabs).toHaveCSS('overflow-y', 'hidden')
+
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'shell-teacher.png')
   })

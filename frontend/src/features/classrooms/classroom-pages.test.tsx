@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { classroom, ROOM_A, ROOM_B, student } from '@/features/teacher/test-helpers'
 import type { Lang } from '@/i18n/define'
-import type { Roles, ListedActivity, ActivityDistribution, ClaimGroup, ClassDashboard, TeacherSummary } from '@/lib/types'
+import type { Roles, ListedActivity, ActivityDistribution, ClaimGroup, AdminClassDashboard, ClassDashboard, TeacherClassDashboard, TeacherSummary } from '@/lib/types'
 import { apiError, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
@@ -34,12 +34,20 @@ const distribution = (over: Partial<ActivityDistribution['topics'][number]> = {}
   }],
 })
 
-const dashboard: ClassDashboard = {
+const dashboard: TeacherClassDashboard = {
   masked: false,
   students_total: 30,
   students_participating: 12,
   completed: 20,
   activities: [distribution()],
+}
+
+/** 和後端給管理者的回應一樣：只有參與人數。 */
+const adminDashboard: AdminClassDashboard = {
+  masked: true,
+  students_total: 30,
+  students_participating: 12,
+  activities: [{ activity_id: ACT, title: '第一週討論', topics: [{ topic_id: 't1', title: '電車難題', students_participating: 20 }] }],
 }
 
 const activity: ListedActivity = {
@@ -109,6 +117,70 @@ async function openClassroomLink(name: string) {
   if (!card) throw new Error(`Missing classroom card for ${name}`)
   return within(card).getByRole('link', { name: '進入教室' })
 }
+
+describe('student summary detail', () => {
+  it('keeps each discussion separate and offers a return to the teacher summary list', async () => {
+    mockApi()
+    server.use(http.get('/api/summaries', () => pageOf([
+      summary, { ...summary, conversation_id: 'c2', title: '自由意志', claim: '保留選擇' },
+    ])))
+    renderAt(`/teacher/classrooms/${ROOM_A}/students/${STUDENT}`)
+    const list = await screen.findByRole('region', { name: '學習總結' })
+    expect(within(list).getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['電車難題', '自由意志'])
+    expect(screen.getByRole('link', { name: '返回學生總結' })).toHaveAttribute('href', '/teacher/summaries')
+    expect(screen.getByRole('link', { name: '返回學生總結' })).toHaveClass('vedute-button')
+    expect(screen.getByText('保留選擇')).toBeVisible()
+    expect(screen.getAllByRole('link', { name: '查看完整對話' }).map(link => link.getAttribute('href')))
+      .toEqual([`/teacher/classrooms/${ROOM_A}/conversations/c1`, `/teacher/classrooms/${ROOM_A}/conversations/c2`])
+  })
+
+  it('restores the filters and page of the summary list without putting them in the URL', async () => {
+    mockApi()
+    const queries: URLSearchParams[] = []
+    server.use(http.get('/api/summaries', ({ request }) => {
+      const params = new URL(request.url).searchParams
+      if (!params.has('student')) queries.push(params)
+      return HttpResponse.json({ items: [summary], next_cursor: params.has('cursor') ? null : 'next' })
+    }))
+    const { router } = renderAt('/teacher/summaries')
+    await userEvent.type(await screen.findByLabelText('搜尋學生或題目'), '小明{enter}')
+    await userEvent.click(await screen.findByRole('button', { name: '下一頁' }))
+    await waitFor(() => expect(queries.at(-1)?.get('cursor')).toBe('next'))
+    expect(router.state.location.search).toBe('')
+
+    const expectRestored = async () => {
+      expect(await screen.findByLabelText('搜尋學生或題目')).toHaveValue('小明')
+      await waitFor(() => expect(queries.at(-1)?.get('cursor')).toBe('next'))
+      expect(queries.at(-1)?.get('q')).toBe('小明')
+      expect(screen.getByRole('button', { name: '上一頁' })).toBeVisible()
+    }
+    const openStudent = async () => {
+      await userEvent.click(await screen.findByRole('link', { name: summary.student_name! }))
+      await screen.findByRole('link', { name: '返回學生總結' })
+      queries.length = 0
+    }
+    await openStudent()
+    await userEvent.click(screen.getByRole('link', { name: '返回學生總結' }))
+    await expectRestored()
+    await openStudent()
+    await act(() => router.navigate(-1))
+    await expectRestored()
+    expect(router.state.location.search).toBe('')
+  })
+
+  it('keeps a masked administrator view and its diagnostics link', async () => {
+    mockApi()
+    server.use(http.get('/api/summaries', () => pageOf([
+      { ...summary, stance: 'message', reasons: 'message', claim: 'message' },
+    ])))
+    renderAt(`/admin/classrooms/${ROOM_A}/students/${STUDENT}`, { admin: true })
+    expect(await screen.findAllByText('message')).toHaveLength(3)
+    expect(screen.queryByText('應該拉桿')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '查看完整對話' }))
+      .toHaveAttribute('href', `/admin/classrooms/${ROOM_A}/conversations/c1`)
+    expect(screen.getByRole('link', { name: '查看診斷紀錄' })).toBeVisible()
+  })
+})
 
 describe('classroom → activity → student navigation', () => {
   it('walks from the classroom list down to a student, keeping every request scoped', async () => {
@@ -674,7 +746,7 @@ describe('activity claim distribution', () => {
   })
 
   it('tells admins that analysis results are hidden', async () => {
-    mockApi({ ...dashboard, masked: true, completed: 0, students_participating: 0, activities: [] })
+    mockApi(adminDashboard)
     renderAt(`/admin/classrooms/${ROOM_A}/activities/${ACT}`, { admin: true })
     expect(await screen.findByText(/管理者看不到分析結果/u)).toBeInTheDocument()
     expect(screen.queryByTestId('claim-group')).not.toBeInTheDocument()
@@ -916,7 +988,7 @@ describe('Vedute argument distribution', () => {
   })
 
   it('keeps regroup out of an admin deep link and guards a student deep link before it fetches the dashboard', async () => {
-    mockApi({ ...dashboard, masked: true, completed: 0, students_participating: 0, activities: [] })
+    mockApi(adminDashboard)
     const admin = renderAt(`/admin/classrooms/${ROOM_A}/activities/${ACT}`, { admin: true })
     expect(await screen.findByText(/管理者看不到分析結果/u)).toBeVisible()
     expect(screen.queryByTestId('claim-group')).not.toBeInTheDocument()
@@ -931,7 +1003,7 @@ describe('Vedute argument distribution', () => {
 
 describe('admin classroom participation overview (Vedute migration)', () => {
   it('shows icon stat cards and Pompeiian blue proportion bars per topic without claims or student links', async () => {
-    mockApi()
+    mockApi(adminDashboard)
     renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
 
     // 兩張統計卡：教室學生總數（30）與參與學生總數（12）
@@ -961,25 +1033,35 @@ describe('admin classroom participation overview (Vedute migration)', () => {
     expect(within(panel).queryByText('王小明')).not.toBeInTheDocument()
   })
 
-  it('leaves out participation while the backend masks it, instead of showing zeros', async () => {
-    mockApi({ ...dashboard, masked: true, completed: 0, students_participating: 0, activities: [] })
+  it('shows real zeros and says there are no activities yet', async () => {
+    mockApi({ ...adminDashboard, students_participating: 0, activities: [] })
     renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
 
-    const total = (await screen.findByText('教室學生總數')).closest('[data-vedute-stat-card]') as HTMLElement
-    expect(within(total).getByText('30')).toBeInTheDocument()
-    expect(screen.queryByText('參與學生總數')).not.toBeInTheDocument()
-    expect(screen.queryByRole('tab', { name: '參與概況' })).not.toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: '討論活動' })).toHaveAttribute('aria-selected', 'true')
+    const card = (await screen.findByText('參與學生總數')).closest('[data-vedute-stat-card]') as HTMLElement
+    expect(within(card).getByText('0')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '參與概況' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(screen.getByRole('tabpanel')).getByText('這間教室還沒有活動。')).toBeInTheDocument()
+  })
+
+  it('shows a topic nobody has joined and one with students who later left the roster', async () => {
+    const [week] = adminDashboard.activities
+    mockApi({ ...adminDashboard, students_total: 2, activities: [{ ...week!, topics: [
+      { topic_id: 't1', title: '電車難題', students_participating: 0 },
+      { topic_id: 't2', title: '說謊可以嗎', students_participating: 3 },
+    ] }] })
+    renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
+    expect(await screen.findByText('0 / 2 人')).toBeInTheDocument()
+    expect(screen.getByText('3 / 2 人')).toBeInTheDocument()
   })
 
   it('shows a Vedute skeleton while participation overview is loading', async () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
-    mockApi()
+    mockApi(adminDashboard)
     server.use(
       http.get('/api/dashboard/class', async () => {
         await gate
-        return HttpResponse.json(dashboard)
+        return HttpResponse.json(adminDashboard)
       }),
     )
 

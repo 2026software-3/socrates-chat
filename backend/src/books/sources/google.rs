@@ -144,7 +144,7 @@ impl HttpBookSource {
         author: Option<&str>,
         key: &str,
     ) -> Result<Vec<String>, BookSourceError> {
-        let lookup = cache::Lookup::new("search", &format!("v30:{key}"));
+        let lookup = cache::Lookup::new("search", &format!("v36:{key}"));
         if let Some(cache) = &lookup
             && let Some(ids) = cache.read::<Vec<String>>().await
             && ids.len() <= 5
@@ -155,7 +155,7 @@ impl HttpBookSource {
         let items = self.google_search(query).await?;
         // Only recommendation queries use the quoted title format. ISBN
         // evidence, missing search titles and teacher lookups always get details.
-        let title = if lookup.is_some() && isbn.is_none() {
+        let title = if (author.is_some() || lookup.is_some()) && isbn.is_none() {
             query
                 .strip_prefix('"')
                 .and_then(|q| q.split_once('"'))
@@ -165,6 +165,7 @@ impl HttpBookSource {
         };
         let mut seen = HashSet::new();
         let mut ids = Vec::new();
+        let mut exact = Vec::new();
         let mut uncertain = Vec::new();
         let mut valid = true;
         for item in items {
@@ -175,14 +176,15 @@ impl HttpBookSource {
             if isbn.is_some_and(|expected| !google_isbns(&item).any(|n| &n == expected)) {
                 continue;
             }
+            let mut exact_title = false;
             if let Some(title) = title
                 && let Some(info) = item.get("volumeInfo")
                 && let Some(mut actual) = text(info, "title")
             {
                 if let Some(subtitle) = text(info, "subtitle") {
-                    actual.push_str(": ");
-                    actual.push_str(&subtitle);
+                    append_subtitle(&mut actual, &subtitle);
                 }
+                exact_title = crate::books::recommendations::title_matches(title, &actual);
                 if !crate::books::recommendations::possible_search_title(title, &actual) {
                     crate::books::recommendations::trace::record(
                         "google_title_skipped",
@@ -202,14 +204,18 @@ impl HttpBookSource {
                     );
                     continue;
                 }
+                Some(true) if exact_title => exact.push(id),
                 Some(true) => ids.push(id),
                 None => uncertain.push(id),
             }
-            if ids.len() + uncertain.len() == 5 {
+            if author.is_none() && ids.len() + uncertain.len() == 5 {
                 break;
             }
         }
-        ids.extend(uncertain);
+        exact.extend(ids);
+        exact.extend(uncertain);
+        exact.truncate(5);
+        let ids = exact;
         // An empty list is a normal short-lived miss. Do not remember errors.
         if valid && let Some(cache) = lookup {
             cache.save(&ids).await;
@@ -273,12 +279,15 @@ impl HttpBookSource {
         isbn: Option<&String>,
         concurrency: usize,
     ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
-        let details: Vec<_> = stream::iter(ids)
-            .map(|id| self.google_detail(id, isbn))
-            .buffered(concurrency)
-            .try_collect()
+        let mut details = stream::iter(ids.into_iter().enumerate())
+            .map(|(index, id)| async move {
+                self.google_detail(id, isbn).await.map(|item| (index, item))
+            })
+            .buffer_unordered(concurrency)
+            .try_collect::<Vec<_>>()
             .await?;
-        Ok(details.into_iter().flatten().collect())
+        details.sort_by_key(|(index, _)| *index);
+        Ok(details.into_iter().filter_map(|(_, item)| item).collect())
     }
 
     async fn google_detail(
@@ -365,7 +374,7 @@ impl HttpBookSource {
             .get("volumeInfo")
             .and_then(|info| text(info, "subtitle"))
         {
-            book.title = format!("{}: {}", book.title, subtitle);
+            append_subtitle(&mut book.title, &subtitle);
         }
         Ok(Some(RecommendationEdition {
             work_id: None,
@@ -377,6 +386,16 @@ impl HttpBookSource {
 // Search credits only determine detail priority. Drop a result only when
 // both sides are unambiguous full names in the same script with no overlap.
 // Missing, translated, abbreviated and multi-author credits still get details.
+fn append_subtitle(title: &mut String, subtitle: &str) {
+    if !title
+        .split_once([':', '：'])
+        .is_some_and(|(_, s)| collapse_lower(s) == collapse_lower(subtitle))
+    {
+        title.push_str(": ");
+        title.push_str(subtitle);
+    }
+}
+
 fn search_author(wanted: &str, item: &Value) -> Option<bool> {
     let names = item["volumeInfo"]["authors"].as_array()?;
     let wanted = hanconv::t2s(collapse_lower(wanted));

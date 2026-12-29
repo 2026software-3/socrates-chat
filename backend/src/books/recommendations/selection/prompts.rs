@@ -15,6 +15,20 @@ use super::{
     matching::{Proposal, author_matches, book_key, title_matches},
 };
 
+pub(super) fn selection_prompt(phase: Phase, mode: ProposalMode) -> String {
+    let independent = phase == Phase::Proposals;
+    let template = if independent {
+        include_str!("../proposal_prompt.txt")
+    } else {
+        PROMPT
+    };
+    let focus = include_str!("../focus.txt");
+    format!(
+        "{}\n{focus}",
+        template.replace("{{PROPOSAL_RULE}}", mode.instruction(independent))
+    )
+}
+
 const CONTENT_LIMITS: [usize; 9] = [16000, 8000, 4000, 2000, 1000, 500, 250, 128, 0];
 pub(super) const PROMPT: &str = include_str!("../selection_prompt.txt");
 
@@ -232,7 +246,27 @@ fn fit_candidates_within_budget(
     let mut final_bytes = 0;
     let mut content_limit = CONTENT_LIMITS[0];
     for (step, &limit) in CONTENT_LIMITS.iter().enumerate() {
-        input["candidates"] = json!(candidate_input(candidates, limit));
+        let mut books = candidate_input(candidates, limit);
+        if input["phase"] == "writing" {
+            for book in &mut books {
+                // The shortlist is final. Keep reading evidence, not identity checks or ranking flags.
+                if let Some(fields) = book.as_object_mut() {
+                    fields.retain(|key, value| {
+                        !value.is_null()
+                            && matches!(
+                                key.as_str(),
+                                "id" | "title"
+                                    | "authors"
+                                    | "description"
+                                    | "teacher_note"
+                                    | "web_content"
+                            )
+                    });
+                }
+            }
+        }
+        input["candidates"] = Value::Array(books);
+
         content_limit = limit;
         final_bytes = input.to_string().len();
         if step == 0 {
@@ -291,10 +325,7 @@ pub fn make_request(
     }
     Ok(StructuredRequest {
         name: "book_recommendations".into(),
-        system: PROMPT.replace(
-            "{{PROPOSAL_RULE}}",
-            mode.instruction(phase == Phase::Proposals),
-        ),
+        system: selection_prompt(phase, mode),
         input,
         schema: json!({
             "type": "object", "additionalProperties": false,
@@ -474,7 +505,9 @@ pub fn materialize(
         let candidate = &candidates[index];
         results.push(Recommendation {
             score: pick.score,
-            translation_bonus: candidate.proposal.is_some()
+            translated_work: None,
+            translated_from: None,
+            model_confirmed_translation: candidate.proposal.is_some()
                 && choices.translation_ids.contains(&pick.id),
             work_id: candidate.work_id,
             source: candidate.category,
@@ -515,6 +548,21 @@ pub fn writing_request(
     })
 }
 
+pub(super) fn render_book_title(text: &str, title: &str) -> String {
+    static TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"《[^《》]*》|\[\[TITLE\]\]").expect("fixed book title marker")
+    });
+    TITLE
+        .replace_all(text, |m: &regex::Captures<'_>| {
+            if m[0].starts_with('《') {
+                format!("《{title}》")
+            } else {
+                title.to_owned()
+            }
+        })
+        .into_owned()
+}
+
 #[doc(hidden)]
 pub fn apply_writing(books: &mut [Recommendation], written: Written) -> Result<(), &'static str> {
     if written.items.len() != books.len() {
@@ -524,8 +572,9 @@ pub fn apply_writing(books: &mut [Recommendation], written: Written) -> Result<(
     for item in written.items {
         let id = item.id.parse::<usize>().map_err(|_| INVALID_OUTPUT)?;
         let book = books.get_mut(id).ok_or(INVALID_OUTPUT)?;
-        let reason = item.reason.trim();
-        let question = item.question.trim();
+        let title = &book.editions.first().ok_or(INVALID_OUTPUT)?.title;
+        let reason = render_book_title(item.reason.trim(), title);
+        let question = render_book_title(item.question.trim(), title);
         if id.to_string() != item.id
             || !seen.insert(id)
             || reason.is_empty()
@@ -535,8 +584,8 @@ pub fn apply_writing(books: &mut [Recommendation], written: Written) -> Result<(
         {
             return Err(INVALID_OUTPUT);
         }
-        book.reason = reason.to_owned();
-        book.question = question.to_owned();
+        book.reason = reason;
+        book.question = question;
     }
     Ok(())
 }

@@ -18,10 +18,10 @@ import { ClaimGroups } from '@/features/dashboard/claim-groups'
 import { claimSegments } from '@/lib/claim-segments'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { ClassroomRoster } from '@/features/teacher/roster-page'
-import { SummaryCard } from '@/features/teacher/summaries-page'
+import { SummaryCard, SummaryFeedback } from '@/features/teacher/summaries-page'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
-import type { Activity, Classroom, ClassDashboard, Page as PageResult, TeacherSummary, Topic, TopicDistribution } from '@/lib/types'
+import type { Activity, Classroom, ClassDashboard, Page as PageResult, TeacherSummary, Topic, TopicDistribution, TopicParticipation } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
 function DistributionFeedback({
@@ -127,9 +127,7 @@ function ClassroomBody({ classroom }: { classroom: Classroom }) {
   const studentsRoute = useMatch(`${base}/:classroomId/students`)
   const stats = useFetch<ClassDashboard>(`/api/dashboard/class?classroom_id=${encodeURIComponent(classroom.id)}`)
   const wantsDistribution = search.get('tab') === 'distribution'
-  // masked 時後端的參與人數固定是 0、活動固定是空的，不能當成真的數字顯示
-  const showDistribution = !isAdmin || (stats.data ? !stats.data.masked : wantsDistribution)
-  const tab = studentsRoute ? 'students' : wantsDistribution && showDistribution ? 'distribution' : 'activities'
+  const tab = studentsRoute ? 'students' : wantsDistribution ? 'distribution' : 'activities'
   const crumbs = [{ label: t('classrooms.nav'), to: base }]
   if (studentsRoute) crumbs.push({ label: classroom.name, to: detail })
 
@@ -179,20 +177,18 @@ function ClassroomBody({ classroom }: { classroom: Classroom }) {
                   label={t('dashboard.class.classroomStudentsTotal')}
                   value={stats.data.students_total}
                 />
-                {stats.data.masked ? null : (
-                  <ParticipationStatCard
-                    icon={CircleCheck}
-                    label={t('dashboard.class.participatingTotal')}
-                    value={stats.data.students_participating}
-                  />
-                )}
+                <ParticipationStatCard
+                  icon={CircleCheck}
+                  label={t('dashboard.class.participatingTotal')}
+                  value={stats.data.students_participating}
+                />
               </div>
             ) : null
           ) : stats.data ? (
             <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-2">
               <Meta icon={Users} label={t('dashboard.class.students')} value={stats.data.students_total} />
               <Meta icon={MessageCircle} label={t('dashboard.class.participating')} value={stats.data.students_participating} />
-              <Meta icon={CircleCheck} label={t('dashboard.completed')} value={stats.data.completed} />
+              {stats.data.masked ? null : <Meta icon={CircleCheck} label={t('dashboard.completed')} value={stats.data.completed} />}
             </div>
           ) : null}
           {isAdmin ? (
@@ -210,11 +206,9 @@ function ClassroomBody({ classroom }: { classroom: Classroom }) {
         <Tabs value={tab} onValueChange={selectTab} activationMode="manual">
           <TabsList aria-label={classroom.name}>
             <TabsTrigger value="activities">{t('classrooms.activity')}</TabsTrigger>
-            {showDistribution ? (
-              <TabsTrigger value="distribution">
-                {isAdmin ? t('classrooms.participation') : t('classrooms.distribution')}
-              </TabsTrigger>
-            ) : null}
+            <TabsTrigger value="distribution">
+              {isAdmin ? t('classrooms.participation') : t('classrooms.distribution')}
+            </TabsTrigger>
             <TabsTrigger value="students">{t('classrooms.students')}</TabsTrigger>
           </TabsList>
           <TabsContent value="activities">
@@ -257,24 +251,15 @@ function DistributionPanel({
   return (
     <div className="space-y-4">
       <DistributionFeedback loading={stats.loading && !data} error={stats.error} onRetry={stats.reload} adminView={isAdmin} />
-      {data?.masked ? <VeduteAlert>{t('dashboard.class.masked')}</VeduteAlert> : null}
-      {data && !data.masked && data.activities.length === 0 ? <EmptyBlock>{t('dashboard.class.empty')}</EmptyBlock> : null}
-      {data && !data.masked && data.activities.length > 0 ? (
-        data.activities.map((activity) => (
-          <section key={activity.activity_id} aria-labelledby={`distribution-${activity.activity_id}`} className="space-y-3">
-            <h3 id={`distribution-${activity.activity_id}`} className="type-h3 wrap-anywhere text-ink">
-              {isAdmin ? (
-                activity.title
-              ) : (
-                <Link
-                  to={`${detail}/activities/${encodeURIComponent(activity.activity_id)}`}
-                  className="vedute-title-link"
-                >
-                  {activity.title}
-                </Link>
-              )}
-            </h3>
-            {isAdmin ? (
+      {data?.activities.length === 0 ? (
+        <EmptyBlock>{t(data.masked ? 'classrooms.participationEmpty' : 'dashboard.class.empty')}</EmptyBlock>
+      ) : null}
+      {data?.masked
+        ? data.activities.map((activity) => (
+            <section key={activity.activity_id} aria-labelledby={`distribution-${activity.activity_id}`} className="space-y-3">
+              <h3 id={`distribution-${activity.activity_id}`} className="type-h3 wrap-anywhere text-ink">
+                {activity.title}
+              </h3>
               <ul className="divide-y divide-ink-faint border border-ink-faint bg-surface">
                 {activity.topics.map((topic, index) => (
                   <li key={topic.topic_id} className="min-w-0">
@@ -287,7 +272,18 @@ function DistributionPanel({
                   </li>
                 ))}
               </ul>
-            ) : (
+            </section>
+          ))
+        : data?.activities.map((activity) => (
+            <section key={activity.activity_id} aria-labelledby={`distribution-${activity.activity_id}`} className="space-y-3">
+              <h3 id={`distribution-${activity.activity_id}`} className="type-h3 wrap-anywhere text-ink">
+                <Link
+                  to={`${detail}/activities/${encodeURIComponent(activity.activity_id)}`}
+                  className="vedute-title-link"
+                >
+                  {activity.title}
+                </Link>
+              </h3>
               <ul className="grid gap-4 lg:grid-cols-2">
                 {activity.topics.map((topic, index) => (
                   <li key={topic.topic_id} className="min-w-0">
@@ -300,10 +296,8 @@ function DistributionPanel({
                   </li>
                 ))}
               </ul>
-            )}
-          </section>
-        ))
-      ) : null}
+            </section>
+          ))}
     </div>
   )
 }
@@ -314,7 +308,7 @@ function AdminTopicParticipationRow({
   title,
   studentsTotal,
 }: {
-  topic: TopicDistribution
+  topic: TopicParticipation
   numeral: number
   title: string
   studentsTotal: number
@@ -401,7 +395,7 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
     `/api/summaries?classroom_id=${room}&activity=${encodeURIComponent(activityId)}&language=${lang}`,
   )
   const activity = [...(active.data?.items ?? []), ...(archived.data?.items ?? [])].find((a) => a.id === activityId)
-  const distribution = dashboard.data?.activities.find((a) => a.activity_id === activityId)
+  const distribution = dashboard.data?.masked === false ? dashboard.data.activities.find((a) => a.activity_id === activityId) : undefined
   // 從論點分布頁籤的「查看主張與理由」進來時帶 #topic-<id>：資料到了再捲到那一題
   const { hash } = useLocation()
   useEffect(() => {
@@ -483,6 +477,8 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
   const base = useClassroomsBase()
   const isAdmin = base.startsWith('/admin')
   const { lang } = useI18n()
+  // 從學生總結列表進來時帶著列表的篩選與頁數，返回時交還
+  const { state } = useLocation()
   const summaries = usePagedFetch<TeacherSummary>(
     `/api/summaries?classroom_id=${encodeURIComponent(classroom.id)}&student=${encodeURIComponent(studentId)}&language=${lang}`,
   )
@@ -499,7 +495,11 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
               {t('admin.diag.viewRelated')}
             </Link>
           </VeduteButton>
-        ) : undefined
+        ) : (
+          <VeduteButton asChild variant="quiet">
+            <Link to="/teacher/summaries" state={state}>{t('teacher.summaries.back')}</Link>
+          </VeduteButton>
+        )
       }
       crumbs={[
         { label: t('classrooms.nav'), to: base },
@@ -508,18 +508,32 @@ function StudentBody({ classroom, studentId }: { classroom: Classroom; studentId
         { label: name },
       ]}
     >
-      <VeduteAlert>{t('teacher.summaries.privacyNote')}</VeduteAlert>
-      {summaries.loading && !summaries.items ? <LoadingBlock /> : null}
-      {summaries.error ? <ErrorBlock error={summaries.error} onRetry={summaries.reload} /> : null}
-      {summaries.items && summaries.items.length === 0 ? <EmptyBlock>{t('classrooms.studentEmpty')}</EmptyBlock> : null}
+      <p className="type-body wrap-anywhere text-ink-soft">
+        {classroom.name}{first?.student_number && <> · {first.student_number}</>}
+      </p>
+      <p className="type-note border border-ink-faint bg-paper px-3 py-2 text-ink">{t('teacher.summaries.privacyNote')}</p>
+      <SummaryFeedback
+        loading={summaries.loading && !summaries.items}
+        error={summaries.error}
+        onRetry={summaries.reload}
+        empty={summaries.items?.length === 0 ? t('classrooms.studentEmpty') : undefined}
+      />
       {summaries.items && summaries.items.length > 0 ? (
-        <ul className="space-y-3">
-          {summaries.items.map((r) => (
-            <SummaryCard key={r.conversation_id} row={r} linkStudent={false} />
-          ))}
-        </ul>
+        <section aria-labelledby="student-learning" className="space-y-3">
+          <h2 id="student-learning" className="type-h2 text-ink">{t('teacher.summaries.learning')}</h2>
+          <ul className="space-y-3">
+            {summaries.items.map((r) => (
+              <SummaryCard key={r.conversation_id} row={r} linkStudent={false} />
+            ))}
+          </ul>
+        </section>
       ) : null}
-      <LoadMore hasMore={summaries.hasMore} loading={summaries.loadingMore} error={summaries.moreError} onLoadMore={summaries.loadMore} />
+      <SummaryFeedback loading={summaries.loadingMore} error={summaries.moreError} onRetry={summaries.loadMore} />
+      {summaries.hasMore && !summaries.moreError && (
+        <VeduteButton variant="quiet" disabled={summaries.loadingMore} onClick={summaries.loadMore}>
+          {t('common.loadMore')}
+        </VeduteButton>
+      )}
     </Page>
   )
 }
