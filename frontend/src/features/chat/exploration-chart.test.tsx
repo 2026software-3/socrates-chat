@@ -47,9 +47,10 @@ it('marks a line the student has since replaced as revised and keeps it on the m
   expect(screen.getAllByTestId('exploration-axis')[0]).toContainElement(marks[0]!)
 })
 
-it('describes autonomous model termination without claiming the old closing rules were used', async () => {
+it('does not tell the student which internal rule ended the discussion', async () => {
   renderApp(<ExplorationChart view={{ ...make(3), termination_reason: 'MODEL_THRESHOLD_TOPIC_FINISHED' }} />)
-  expect(await screen.findByText(/依探索模型自主收尾/)).toBeInTheDocument()
+  await screen.findByText('探索成果')
+  expect(screen.queryByText(/模型|收尾/)).not.toBeInTheDocument()
 })
 
 it('shows uncapped axis evidence above 100 without a percentage denominator or clipping', async () => {
@@ -60,7 +61,7 @@ it('shows uncapped axis evidence above 100 without a percentage denominator or c
   expect(await screen.findByText('核心論點0: 185')).toBeInTheDocument()
   expect(screen.getAllByTestId('exploration-axis')).toHaveLength(1)
   expect(screen.queryByText(/185 \/ 100/)).not.toBeInTheDocument()
-  expect(screen.getByText(/不是得分上限/)).toBeInTheDocument()
+  expect(screen.getByText('圖表畫到 185 分，這不是分數上限。')).toBeInTheDocument()
 })
 
 it('shows a student no internal numbers or notes meant for developers', async () => {
@@ -106,4 +107,10 @@ it.each([
   renderApp(<ExplorationChart view={view} />)
   const axis = await screen.findByTestId('exploration-axis')
   expect(axis.textContent).toBe(`${label}: 0 / 100${claim}`)
+})
+
+it('says in plain words when the analysis is unfinished or found no main point', async () => {
+  renderApp(<ExplorationChart view={make(0)} />)
+  expect(await screen.findByText('有些內容還沒分析完。')).toBeInTheDocument()
+  expect(screen.getByText('這場對話還整理不出主要論點。')).toBeInTheDocument()
 })

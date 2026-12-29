@@ -4,9 +4,9 @@ import { defineMessages } from '@/i18n/define'
 import type { ExplorationView } from '@/lib/types'
 
 const messages = defineMessages({
-  'zh-TW': { rawScale: '圖表刻度上限：{scale}（依資料調整，不是得分上限）；數值為累積成果。', modelEnd: '這場對話依探索模型自主收尾；未解問題保留如下。', title: '探索成果', note: '分數表示這場對話已累積的探索成果，不是完成率、立場或人格評分。', partial: '部分分析：尚有未評估或證據不足的內容。', empty: '尚無足夠證據建立核心論點。', questions: '尚未解決的問題', critical: '還可以想想：', superseded: '已修正：學生後來改採其他立場，這條線保留作紀錄。' },
-  en: { rawScale: 'Chart scale: {scale} (adjusted to the data, not a score limit); values are accumulated evidence.', modelEnd: 'The exploration model ended this discussion; unresolved questions remain below.', title: 'Exploration outcomes', note: 'Scores reflect accumulated exploration in this discussion, not completion, stance, or personality.', partial: 'Partial analysis: some content is unevaluated or has insufficient evidence.', empty: 'Insufficient evidence to establish a core claim.', questions: 'Unresolved questions', critical: 'Worth thinking about: ', superseded: 'Revised: the student later took another position; this line is kept for reference.' },
-  es: { rawScale: 'Escala: {scale} (ajustada a los datos, no es un límite de puntos); valores acumulados.', modelEnd: 'El modelo de exploración cerró el diálogo; las preguntas pendientes se conservan abajo.', title: 'Resultados de exploración', note: 'Los puntos reflejan la exploración acumulada, no el porcentaje completado, la postura ni la personalidad.', partial: 'Análisis parcial: hay contenido sin evaluar o sin evidencia suficiente.', empty: 'No hay evidencia suficiente para establecer un argumento central.', questions: 'Preguntas pendientes', critical: 'Para seguir pensando: ', superseded: 'Revisada: el estudiante adoptó después otra postura; esta línea se conserva como referencia.' },
+  'zh-TW': { rawScale: '圖表畫到 {scale} 分，這不是分數上限。', title: '探索成果', note: '分數表示這場對話已累積的探索成果，不是完成率、立場或人格評分。', partial: '有些內容還沒分析完。', empty: '這場對話還整理不出主要論點。', questions: '尚未解決的問題', critical: '還可以想想：', superseded: '已修正：學生後來改採其他立場，這條線保留作紀錄。' },
+  en: { rawScale: 'The chart goes up to {scale}; this is not a score limit.', title: 'Exploration outcomes', note: 'Scores reflect accumulated exploration in this discussion, not completion, stance, or personality.', partial: 'Some of the discussion has not been analyzed yet.', empty: 'No main point has emerged from this discussion yet.', questions: 'Unresolved questions', critical: 'Worth thinking about: ', superseded: 'Revised: the student later took another position; this line is kept for reference.' },
+  es: { rawScale: 'El gráfico llega hasta {scale}; no es un límite de puntos.', title: 'Resultados de exploración', note: 'Los puntos reflejan la exploración acumulada, no el porcentaje completado, la postura ni la personalidad.', partial: 'Todavía falta analizar parte del diálogo.', empty: 'Todavía no se distingue un argumento principal en este diálogo.', questions: 'Preguntas pendientes', critical: 'Para seguir pensando: ', superseded: 'Revisada: el estudiante adoptó después otra postura; esta línea se conserva como referencia.' },
 })
 
 const withoutFullStop = (text: string) => text.trim().replace(/[。.]+$/, '')
@@ -65,6 +65,5 @@ export function ExplorationChart({ view }: { view: ExplorationView }) {
       </li>)}</ul>
     </>}
     {view.remaining_questions.length > 0 && <div className="space-y-2"><h3 className="type-h3">{t.questions}</h3><ul className="space-y-2">{view.remaining_questions.map((q) => <li key={q.id} className="type-body break-words">{q.critical ? `${t.critical}` : ''}{q.question}</li>)}</ul></div>}
-    {view.termination_reason === 'MODEL_THRESHOLD_TOPIC_FINISHED' && <p className="type-note text-ink-soft">{t.modelEnd}</p>}
   </section>
 }
