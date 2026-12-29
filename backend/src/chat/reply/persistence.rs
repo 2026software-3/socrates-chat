@@ -305,7 +305,8 @@ pub(super) async fn save_reply(
         audit
     };
     let managed_dialogue = decision != Decision::Continue;
-    let control_only = audit.is_some_and(control::unscored);
+    let last_answer = control::answer_before_stopping(audit, meta.exploration.as_ref());
+    let control_only = last_answer.is_none() && audit.is_some_and(control::unscored);
     let mut converge_ready = !local && (ready || (stage == 3 && meta.advance));
     let (covered, coverage_ready) = if local {
         (Vec::new(), true)
@@ -379,7 +380,7 @@ pub(super) async fn save_reply(
             if control_only {
                 None
             } else {
-                meta.exploration.as_ref()
+                last_answer.as_ref().or(meta.exploration.as_ref())
             },
             text,
         )

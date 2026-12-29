@@ -754,7 +754,7 @@ async fn keeps_the_evidence(pool: PgPool, repair: Script) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(debug["ledger_version"], "R3.19");
+    assert_eq!(debug["ledger_version"], "R3.20");
     assert_eq!(debug["repair_method"], "question_unconfirmed");
     assert_eq!(f.ai.request_count(), 2);
 }
@@ -1845,6 +1845,70 @@ async fn an_answer_the_model_calls_new_is_recorded_again(pool: PgPool) {
     assert!(again);
     assert_eq!(first_reason(&pool).await, "unrecorded_answer");
     assert!(facts(&r).contains(&LEFT_OUT));
+}
+
+async fn outcome(pool: &PgPool) -> (String, String) {
+    sqlx::query_as(
+        "SELECT j.outcome, e.debug->>'repair_method' FROM exploration_repair_jobs j
+         JOIN exploration_evaluations e ON e.ai_message_id=j.ai_message_id ORDER BY j.id DESC LIMIT 1",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test]
+async fn a_repair_that_records_nothing_again_is_no_repair(pool: PgPool) {
+    let mut empty = batch();
+    empty["student_added"] = json!("something_new");
+    let scripts = vec![
+        reply("Why?", first()),
+        records_nothing("something_new", "none"),
+        Script::Reply(vec![fixed(empty)]),
+    ];
+    let f = guided_fixture(&pool, true, scripts).await;
+    offers_the_end(&f, "I prefer pulling").await;
+    offers_the_end(&f, "you are responsible too").await;
+    assert!(f.tick().await);
+    assert!(!f.tick().await, "recorded again once at most");
+    let expected = ("rejected".to_owned(), "answer_still_missing".to_owned());
+    assert_eq!(outcome(&pool).await, expected);
+    assert_eq!(snapshot(&pool, &f.id).await.rejected_turns, 0);
+}
+
+/// An error that no single field can correct used to end the job without asking the model.
+#[sqlx::test]
+async fn an_answer_with_an_unusable_debt_is_recorded_again(pool: PgPool) {
+    let mut live = rebuilt("he is responsible");
+    live["debt_operations"] = json!([{"op":"OPEN","branch":"B1","kind":"REASON_MISSING",
+        "question":"","evidence":"he is responsible","source_event":"event:0","critical":false}]);
+    let scripts = vec![
+        reply("Why?", first()),
+        reply("I see.", live),
+        Script::Reply(vec![fixed(rebuilt("he is responsible"))]),
+    ];
+    let f = guided_fixture(&pool, true, scripts).await;
+    offers_the_end(&f, "I prefer pulling").await;
+    offers_the_end(&f, "he is responsible").await;
+    assert_eq!(first_reason(&pool).await, "invalid_question");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert!(facts(&r).contains(&"he is responsible"));
+}
+
+/// The last thing a student says often comes with the goodbye.
+#[sqlx::test]
+async fn an_answer_is_recorded_when_the_student_stops_in_the_same_message(pool: PgPool) {
+    let mut b = rebuilt("he is responsible");
+    b["engagement"] = json!("end");
+    b["student_added"] = json!("something_new");
+    let farewell = reply("Thank you. Use the button to end.", b);
+    let f = guided_fixture(&pool, false, vec![reply("Why?", first()), farewell]).await;
+    offers_the_end(&f, "I prefer pulling").await;
+    assert!(offers_the_end(&f, "he is responsible, bye").await);
+    let r = snapshot(&pool, &f.id).await;
+    assert!(facts(&r).contains(&"he is responsible"));
+    assert!(r.pending_question.is_none());
 }
 
 #[sqlx::test]

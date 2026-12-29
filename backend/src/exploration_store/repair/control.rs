@@ -76,6 +76,22 @@ pub(crate) fn unscored(reason: &str) -> bool {
     )
 }
 
+/// 學生說要結束的同一句裡還有回答：照樣記帳。結束鈕與不再提問照舊，只有帳本把這回合當成回答。
+pub(crate) fn answer_before_stopping(
+    reason: Option<&str>,
+    exploration: Option<&serde_json::Value>,
+) -> Option<serde_json::Value> {
+    let recorded = exploration.filter(|e| {
+        reason == Some(AI_STOP)
+            && e["events"]
+                .as_array()
+                .is_some_and(|events| !events.is_empty())
+    })?;
+    let mut recorded = recorded.clone();
+    recorded["engagement"] = "answer".into();
+    Some(recorded)
+}
+
 pub(crate) fn decide<'a>(turns: impl IntoIterator<Item = (&'a str, &'a str)>) -> Decision {
     let Some(("student", text)) = turns.into_iter().last() else {
         return Decision::Model;
