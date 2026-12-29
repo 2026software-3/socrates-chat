@@ -24,6 +24,12 @@ async function mount() {
     return
   }
 
+  if (import.meta.env.DEV && window.location.pathname === '/__design/motion') {
+    const { MotionStudy } = await import('@/design/motion/motion-study')
+    root.render(<StrictMode><I18nProvider initial="zh-TW"><MotionStudy /></I18nProvider></StrictMode>)
+    return
+  }
+
   await startMockBackend()
   root.render(<StrictMode><App /></StrictMode>)
 }
