@@ -537,7 +537,7 @@ describe('ConversationPage: sending', () => {
         reply.enqueue(enc.encode(messageFrame() + delta('寫到一半')))
         return new HttpResponse(body, { headers: { 'Content-Type': 'text/event-stream' } })
       }),
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(delta('完整的回覆'), doneFrame())
       }),
@@ -585,7 +585,7 @@ describe('ConversationPage: sending', () => {
         posts += 1
         return postSse(errorFrame('ai_unavailable'))
       }),
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(delta('第二次成功'), doneFrame())
       }),
@@ -635,7 +635,7 @@ describe('ConversationPage: sending', () => {
     mockDetail(makeDetail({}, [makeMessage({ id: 'm1', content: '還沒被回覆的想法' })]))
     let streams = 0
     server.use(
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(delta('補上的回覆'), doneFrame())
       }),
@@ -767,7 +767,7 @@ describe('ConversationPage: coming back mid-reply', () => {
     mockDetail(makeDetail({ generating: true }, unanswered))
     let streams = 0
     server.use(
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(delta('已產生的部分，'), delta('接著的部分'), doneFrame())
       }),
@@ -789,7 +789,7 @@ describe('ConversationPage: coming back mid-reply', () => {
             : makeDetail({}, [...unanswered, makeMessage({ id: 'm2', role: 'ai', content: '剛存好的回覆' })]),
         )
       }),
-      http.get('/api/conversations/c1/stream', () => apiError(409, 'nothing_to_reply')),
+      http.post('/api/conversations/c1/stream', () => apiError(409, 'nothing_to_reply')),
     )
     renderPage()
     expect(await screen.findByText('剛存好的回覆')).toBeInTheDocument()
@@ -801,7 +801,7 @@ describe('ConversationPage: coming back mid-reply', () => {
     mockDetail(makeDetail({}, unanswered))
     let streams = 0
     server.use(
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(doneFrame())
       }),
