@@ -34,9 +34,12 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
   const showBooks = !state.timedOut && data?.status === 'ready' && data.recommendations.length > 0
   return (
     <section aria-labelledby={titleId} className="@container min-w-0 space-y-6">
-      <h2 id={titleId} className="type-body-strong text-ink">
-        {t('chat.recommendations.title')}
-      </h2>
+      <div className="flex items-center gap-2">
+        <h2 id={titleId} className="type-body-strong text-ink">
+          {t('chat.recommendations.title')}
+        </h2>
+        {showBooks && <InfoHint label={t('common.hint.about', { topic: t('chat.recommendations.title') })}>{t('chat.recommendations.purpose')}</InfoHint>}
+      </div>
       <div aria-live="polite" className="space-y-4">
         {error !== undefined ? (
           <Alert kind="error" className="space-y-2">
@@ -105,7 +108,6 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
                     </li>
                   ))}
                 </ul>
-                <p className="type-note text-ink-soft">{t('chat.recommendations.purpose')}</p>
               </>
             )}
           </>

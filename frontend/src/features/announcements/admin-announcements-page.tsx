@@ -69,7 +69,7 @@ function MaintenanceSection() {
     <section className="space-y-3 rounded-md border p-4" aria-labelledby="maintenance-heading">
       <div className="flex items-center gap-2">
         <h2 id="maintenance-heading" className="text-lg font-medium">{t('admin.maintenance.title')}</h2>
-        <InfoHint label={t('common.hint.about', { topic: t('admin.maintenance.title') })}>{t('admin.maintenance.desc')}</InfoHint>
+        <InfoHint label={t('common.hint.about', { topic: t('admin.maintenance.title') })} className="translate-y-px">{t('admin.maintenance.desc')}</InfoHint>
       </div>
       {loading && !data ? <LoadingBlock /> : null}
       {error ? <ErrorBlock error={error} onRetry={reload} /> : null}

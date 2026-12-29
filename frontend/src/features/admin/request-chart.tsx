@@ -114,7 +114,7 @@ export function RequestChart({ points, bucket }: { points: HourlyRequestPoint[];
           <p className="type-note min-w-0 text-ink tabular-nums">
             {active === null ? t('admin.charts.hint', { total: number.format(sum) }) : describe(points[active]!)}
           </p>
-          <InfoHint label={t('common.hint.about', { topic: t('admin.charts.requestTrendTitle') })}>{t('admin.charts.howTo')}</InfoHint>
+          <InfoHint label={t('common.hint.about', { topic: t('admin.charts.requestTrendTitle') })} className="-mt-3">{t('admin.charts.howTo')}</InfoHint>
         </div>
         <Button
           type="button"

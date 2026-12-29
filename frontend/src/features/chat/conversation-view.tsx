@@ -295,15 +295,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           </div>
           {!ended && <div className="dialogue-end">{!desktop || !activeFocusActions ? endControl : null}</div>}
           <div className="dialogue-aside hidden min-h-0 flex-1 flex-col gap-4 lg:flex">
-            {ended && (
-              <aside aria-label={t('chat.design.overview')} className="dialogue-map-summary flex flex-col gap-3 border border-ink-faint p-4">
-                <div className="flex items-baseline justify-between gap-2">
-                  <h2 className="type-h2">{t('chat.design.thinkingMap')}</h2>
-                  <span className="type-note text-ink-soft">{t('chat.design.overview')}</span>
-                </div>
-                <p className="type-note text-ink-soft">{t('chat.end.treeLocation')}</p>
-              </aside>
-            )}
             <DialoguePortrait desktop={desktop} />
           </div>
         </header>

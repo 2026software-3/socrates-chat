@@ -55,7 +55,7 @@ describe('學生推薦書單線稿', () => {
   it('正常無結果顯示固定文案，不提供重新產生', async () => {
     renderPanel(empty)
     expect(await screen.findByText('目前找不到可靠的資料')).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /重試|生成/ })).not.toBeInTheDocument()
   })
 
   it.each([
@@ -83,7 +83,7 @@ describe('學生推薦書單線稿', () => {
     renderPanel({ ...recommendationReady, error_code: 'book_source_unavailable' })
     expect(await screen.findByText('外部資料庫暫時無法使用')).toBeInTheDocument()
     expect(screen.getByText('合成書目：選擇與責任')).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /重試|生成/ })).not.toBeInTheDocument()
   })
 
   it('中斷不會自動產生；手動重試時擋住連點，完成後顯示書單', async () => {
@@ -108,7 +108,7 @@ describe('學生推薦書單線稿', () => {
     expect(screen.getByRole('button', { name: '正在重試推薦…' })).toBeDisabled()
     finishPost()
     expect(await screen.findByText('合成書目：選擇與責任')).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /重試|生成/ })).not.toBeInTheDocument()
   })
 
   it('依 retry_at 等待冷卻到期，到期仍等學生手動重試', async () => {
@@ -130,7 +130,7 @@ describe('學生推薦書單線稿', () => {
   it('失敗但 API 不允許重試時不顯示重試按鈕', async () => {
     renderPanel({ ...empty, status: 'failed', can_retry: false })
     expect(await screen.findByText('推薦產生失敗，總結不受影響。')).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /重試|生成/ })).not.toBeInTheDocument()
   })
 
   it.each([409, 429])('重試遇到 %s 會重新讀取狀態，不自行重送產生請求', async (status) => {
@@ -336,5 +336,5 @@ it('沒有教師書單仍能生成，另一分頁已完成時讀取原結果', a
   await user.click(button)
   expect(await screen.findByText('合成書目：選擇與責任')).toBeVisible()
   expect(start).toHaveBeenCalledTimes(1)
-  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.queryByRole('button', { name: /重試|生成/ })).toBeNull()
 })

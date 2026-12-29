@@ -96,7 +96,7 @@ describe('ClassroomAiSettingsPage', () => {
     await open()
     expect(await screen.findByDisplayValue('gpt-main')).toBeInTheDocument()
     expect(screen.getByDisplayValue('claude-fb')).toBeInTheDocument()
-    expect(screen.getByText(/系統不保證自由輸入的模型的表現/)).toBeInTheDocument()
+    expect(screen.getByText('自行輸入的模型，系統不保證表現。')).toBeInTheDocument()
     expect(screen.queryByText(/目前沿用系統 key/)).not.toBeInTheDocument()
     expect(screen.queryByText('這間教室還沒有設定模型')).not.toBeInTheDocument()
   })
