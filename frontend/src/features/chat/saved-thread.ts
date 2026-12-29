@@ -1,5 +1,6 @@
 import type { AssistantRuntime, ThreadMessageLike } from '@assistant-ui/react'
 import type { ConversationDetail } from '@/lib/types'
+import { decodeHtmlEntities } from '@/lib/html-decode'
 
 type Saved = Pick<ConversationDetail, 'messages'>
 
@@ -7,7 +8,7 @@ export function toThreadMessages(detail: Saved): ThreadMessageLike[] {
   return detail.messages.map((m) => ({
     id: m.id,
     role: m.role === 'student' ? 'user' : 'assistant',
-    content: [{ type: 'text', text: m.content }],
+    content: [{ type: 'text', text: decodeHtmlEntities(m.content) }],
     createdAt: new Date(m.created_at),
     ...(m.role === 'ai' ? { status: { type: 'complete', reason: 'stop' } as const } : {}),
   }))
@@ -18,17 +19,18 @@ export function syncSavedThread(runtime: AssistantRuntime, detail: Saved, signal
   const { thread } = runtime
   const sync = () => {
     const shown = thread.getState().messages.flatMap((m) => {
-      const text = m.content.map((p) => (p.type === 'text' ? p.text : '')).join('\n').trim()
+      const text = decodeHtmlEntities(m.content.map((p) => (p.type === 'text' ? p.text : '')).join('\n')).trim()
       return text ? [{ student: m.role === 'user', text }] : []
     })
     const same = shown.length === detail.messages.length && shown.every((m, i) => {
       const saved = detail.messages[i]!
-      return m.student === (saved.role === 'student') && m.text === saved.content.trim()
+      return m.student === (saved.role === 'student') && m.text === decodeHtmlEntities(saved.content).trim()
     })
     if (!same) thread.reset(toThreadMessages(detail))
   }
   whenIdle(runtime, signal, sync)
 }
+
 
 /** 移除被拒絕的訊息（與它之後的空回覆）。留下的訊息改用後端 ID；onDropped 收到最後一則的 ID。 */
 export function dropUnsent(

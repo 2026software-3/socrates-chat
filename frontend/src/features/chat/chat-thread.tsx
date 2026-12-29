@@ -18,6 +18,7 @@ import { useMediaQuery } from '@/hooks/use-media-query'
 import { useReplyPresentation } from './use-reply-presentation'
 import { InRound, type MarkedRound } from './round-mark'
 import { StudentMessage } from './message-edit'
+import { decodeHtmlEntities } from '@/lib/html-decode'
 import './dialogue.css'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
 import { VoiceControls, type ReplayControl } from '@/features/chat/voice/voice-controls'
@@ -26,6 +27,7 @@ import { LengthNote } from '@/components/vedute/length-note'
 import { errorText, useT } from '@/i18n'
 import { LIMITS, overLimit } from '@/lib/limits'
 import { ApiError } from '@/lib/api'
+
 
 
 export function ChatThread({
@@ -130,7 +132,7 @@ export function ChatThread({
   )
 }
 
-const PlainText: TextMessagePartComponent = ({ text }) => <p className="break-words whitespace-pre-wrap">{text}</p>
+const PlainText: TextMessagePartComponent = ({ text }) => <p className="break-words whitespace-pre-wrap">{decodeHtmlEntities(text)}</p>
 
 type ReplyPresentation = ReturnType<typeof useReplyPresentation>
 
