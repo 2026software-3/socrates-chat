@@ -396,7 +396,8 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
   )
   const activity = [...(active.data?.items ?? []), ...(archived.data?.items ?? [])].find((a) => a.id === activityId)
   const distribution = dashboard.data?.masked === false ? dashboard.data.activities.find((a) => a.activity_id === activityId) : undefined
-  const summaryGroups = groupByTopic(summaries.items ?? [], distribution?.topics.map((topic) => topic.topic_id) ?? [])
+  const topicOrder = activity?.topic_ids ?? []
+  const summaryGroups = groupByTopic(summaries.items ?? [], topicOrder)
   // 從論點分布頁籤的「查看主張與理由」進來時帶 #topic-<id>：資料到了再捲到那一題
   const { hash } = useLocation()
   useEffect(() => {
@@ -448,20 +449,20 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-lg font-medium">{t('classrooms.studentSummaries')}</h2>
+        <h2 className="type-h2 text-ink">{t('classrooms.studentSummaries')}</h2>
         <VeduteAlert>{t('teacher.summaries.privacyNote')}</VeduteAlert>
         {summaries.loading && !summaries.items ? <LoadingBlock /> : null}
         {summaries.error ? <ErrorBlock error={summaries.error} onRetry={summaries.reload} /> : null}
         {summaries.items && summaries.items.length === 0 ? <EmptyBlock>{t('teacher.summaries.empty')}</EmptyBlock> : null}
         {summaries.items && summaries.items.length > 0 ? (
-          summaryGroups.length > 1 ? (
+          topicOrder.length > 1 || summaryGroups.length > 1 ? (
             <div className="space-y-6">
               {summaryGroups.map(({ id, title: topicTitle, rows }) => {
                 const heading = topicTitles.get(id) ?? topicTitle
                 return (
                   <section key={id} aria-label={t('classrooms.studentSummariesOf', { title: heading })} className="space-y-3">
-                    <h3 className="type-h3 wrap-anywhere text-ink">{heading}</h3>
-                    <SummaryList rows={rows} />
+                    <h3 className="type-h3 border-b border-ink pb-2 wrap-anywhere text-ink">{heading}</h3>
+                    <SummaryList rows={rows} showTopic={false} />
                   </section>
                 )
               })}
@@ -474,15 +475,15 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
   )
 }
 
-function SummaryList({ rows }: { rows: TeacherSummary[] }) {
+function SummaryList({ rows, showTopic }: { rows: TeacherSummary[]; showTopic?: boolean }) {
   return (
     <ul className="space-y-3">
-      {rows.map((row) => <SummaryCard key={row.conversation_id} row={row} />)}
+      {rows.map((row) => <SummaryCard key={row.conversation_id} row={row} showTopic={showTopic} />)}
     </ul>
   )
 }
 
-/** 一個活動有多題時，同一題的總結放在一起，順序與上方的論點分布相同（S-04.7）。 */
+/** 同一題的總結放在一起，依活動的題目順序；已刪除的題目排最後（S-04.7）。 */
 function groupByTopic(rows: TeacherSummary[], topicOrder: string[]) {
   const groups = new Map<string, { id: string; title: string; rows: TeacherSummary[] }>()
   for (const row of rows) {

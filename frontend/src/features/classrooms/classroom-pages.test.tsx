@@ -672,6 +672,32 @@ describe('activity claim distribution', () => {
     expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('keeps the topic sections stable while loading more, and puts deleted topics last', async () => {
+    mockApi()
+    const row = (id: string, topic: string | null, title: string, name: string) =>
+      ({ ...summary, conversation_id: id, topic_id: topic, title, student_name: name })
+    server.use(
+      http.get('/api/activities', () => pageOf([{ ...activity, topic_ids: ['t1', 't2'] }])),
+      http.get('/api/summaries', ({ request }) => new URL(request.url).searchParams.has('cursor')
+        ? pageOf([row('c2', null, '已刪除的題目', '學生乙'), row('c3', 't1', '第一題', '學生丙')])
+        : pageOf([row('c1', 't2', '第二題', '學生甲')], 'next')),
+    )
+    renderAt(path)
+    const second = await screen.findByRole('region', { name: '學生總結：第二題' })
+    expect(within(second).getAllByText('第二題')).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: '載入更多' }))
+    await screen.findByText('學生丙')
+    expect(screen.getAllByRole('region', { name: /^學生總結：/ }).map((r) => r.getAttribute('aria-label')))
+      .toEqual(['學生總結：第一題', '學生總結：第二題', '學生總結：已刪除的題目'])
+  })
+
+  it('does not add topic sections to a single-topic activity', async () => {
+    mockApi()
+    renderAt(path)
+    expect(await screen.findByRole('link', { name: summary.student_name! })).toBeVisible()
+    expect(screen.queryByRole('region', { name: /^學生總結：/ })).not.toBeInTheDocument()
+  })
+
   it('confirms and regroups only the selected topic when several topics have claims', async () => {
     let body: unknown
     mockApi({ ...dashboard, activities: [{ activity_id: ACT, title: '第一週討論', completed: 2, topics: [
