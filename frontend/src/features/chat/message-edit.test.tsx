@@ -375,4 +375,15 @@ describe('message edit: sending', () => {
     expect(screen.getByRole('textbox', { name: '修改訊息' })).toHaveValue('修改')
     expect(screen.getByText('第二個追問')).toBeInTheDocument()
   })
+
+  it('opens a conversation with HTML codes and edits the student text as typed', async () => {
+    const typed = '我打的是 &amp; 和 &#9999999;'
+    mockDetail(makeDetail({ id: 'c1' }, [
+      makeMessage({ id: 'm1', role: 'student', content: typed }),
+      makeMessage({ id: 'm2', role: 'ai', content: '你說的 &#9999999; 是什麼？', question_type: 'clarify' }),
+    ]))
+    renderPage()
+    expect(await screen.findByText('你說的 &#9999999; 是什麼？')).toBeInTheDocument()
+    expect(await startEditing(typed)).toHaveValue(typed)
+  })
 })

@@ -8,6 +8,7 @@ mod ai_usage;
 mod archive_guards;
 mod book_store;
 mod password_login;
+mod reply_newline_entities;
 mod request_limits;
 mod security_headers;
 mod seed_demo_script;
