@@ -178,3 +178,18 @@ export function seedShell(card: Rect) {
     + `C${pair(x - rx * 0.6, y + ry)} ${pair(x - rx, y + ry * 0.7)} ${pair(x - rx, y)}`
     + `C${pair(x - rx, y - ry * 0.5)} ${pair(x - rx * 0.8, y - ry)} ${pair(x, y - ry)}Z`
 }
+
+export type TurnArrow = { from: Point; to: Point; shaft: string; head: string; faint: boolean }
+/** 立場改變的箭頭：從起初的主張往上，穿過「想法轉變」那張卡，指到目前的主張下緣。 */
+export function turnArrow(turn: Rect, original: Rect, current: Rect, faint = false): TurnArrow {
+  // 三張卡都碰得到的位置，並避開中間的樹幹
+  const edge = Math.min(...[turn, original, current].map((card) => card.x + card.width)) - 22
+  const x = Math.min(edge, turn.x + turn.width / 2)
+  const from: Point = [x, original.y]
+  const to: Point = [x, current.y + current.height]
+  return {
+    from, to, faint,
+    shaft: `M${pair(...from)}V${round(to[1] + 9)}`,
+    head: `M${pair(x, to[1] + 1)}l7.5 14l-7.5 -3.5l-7.5 3.5Z`,
+  }
+}
