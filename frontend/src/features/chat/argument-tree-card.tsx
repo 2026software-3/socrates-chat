@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { cn } from 'cn'
 import type { KeyedNode } from '@/features/chat/argument-tree'
 import type { Thought } from '@/features/chat/argument-tree-thought'
+import { RoundLink } from '@/features/chat/round-link'
 import { useT } from '@/i18n'
 import type { Lang } from '@/i18n/define'
 
@@ -41,7 +42,7 @@ export function Quote({ thought, brief = false, children }: { thought: Thought; 
     <div className="-mt-px flex flex-col gap-1 border border-ink-faint bg-surface px-3 py-2.5 text-ink wrap-anywhere">
       <p className="type-note text-ink-soft">{t(thought.bySocrates ? 'chat.tree.asked' : 'chat.tree.said', { count: thought.round })}</p>
       <blockquote className={cn('type-body whitespace-pre-wrap', brief && 'line-clamp-2')}>{thought.quote}</blockquote>
-      {children}
+      <div className="-ml-4 flex flex-wrap">{children}<RoundLink thought={thought} /></div>
     </div>
   )
 }

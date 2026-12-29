@@ -42,13 +42,13 @@ import { useFetch } from '@/lib/use-fetch'
 export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: ReactNode }) {
   const { lang, setLang, t } = useI18n()
   const auth = useAuth()
-  const { pathname, hash } = useLocation()
+  const { pathname, hash, state } = useLocation()
 
   const role = resolveShellRole(pathname, me.roles)
   const areas = AREAS_BY_ROLE[role]
   const currentArea = resolveCurrentArea(role, pathname, hash)
   const subTabs = resolveAreaSubTabs(currentArea, pathname)
-  const focusConfig = resolveFocusConfig(pathname, role)
+  const focusConfig = resolveFocusConfig(pathname, role, hash)
 
   const onboarding = useOnboarding(me, role === 'student')
 
@@ -172,6 +172,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
           <div className={activeConversation ? 'flex h-dvh flex-col bg-surface' : 'flex min-h-svh flex-col bg-surface'}>
             <BackHeader
               backTo={focusConfig.backTo}
+              backState={isConversation ? state : undefined}
               backLabel={t(focusConfig.backLabelKey)}
               title={focusTitle ?? t(focusConfig.titleKey)}
               numeral={focusConfig.numeral}
