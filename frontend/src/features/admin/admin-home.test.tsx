@@ -48,7 +48,7 @@ function mockStatus(build: (period: string) => SystemStatus | Response = () => s
   const periods: string[] = []
   server.use(
     http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [] })),
-    http.get('/api/dashboard/class', () => HttpResponse.json({ masked: false, students_total: 0, students_participating: 0, completed: 0, activities: [] })),
+    http.get('/api/dashboard/class', () => HttpResponse.json({ masked: true, students_total: 0, students_participating: 0, activities: [] })),
     http.get('/api/topics', () => HttpResponse.json([])),
     http.get('/api/admin/status', ({ request }) => {
       const period = new URL(request.url).searchParams.get('period') ?? ''
@@ -60,11 +60,9 @@ function mockStatus(build: (period: string) => SystemStatus | Response = () => s
   return periods
 }
 
-function card(title: string): HTMLElement {
-  const found = screen.getByText(title).closest('[data-slot="card"]')
-  expect(found).not.toBeNull()
-  return found as HTMLElement
-}
+const area = (title: string) => within(screen.getByRole('navigation', { name: '維運區域' })).getByRole('link', { name: new RegExp(`^${title}`) })
+const overall = () => screen.getByRole('region', { name: '整體狀態' })
+const attention = (title: string) => within(overall()).getByRole('link', { name: new RegExp(title) })
 
 it('shows the number of active topics on the admin home page', async () => {
   mockMe(makeMe({ admin: true }))
@@ -80,7 +78,7 @@ it('shows the number of active topics on the admin home page', async () => {
   )
 
   renderApp(<AdminHome />)
-  expect(await within(card('啟用中的題目')).findByText('2')).toBeInTheDocument()
+  expect(await within(area('題目庫')).findByText('2')).toBeInTheDocument()
 })
 
 describe('system overview', () => {
@@ -94,13 +92,12 @@ describe('system overview', () => {
     expect(await screen.findByText('有失敗')).toBeInTheDocument()
     expect(periods).toEqual(['24h'])
     expect(screen.getByRole('button', { name: '最近 24 小時' })).toHaveAttribute('aria-pressed', 'true')
-    expect(within(card('AI 失敗次數')).getByText('3')).toBeInTheDocument()
-    expect(within(card('AI 失敗次數')).getByText('期間內共 12 次呼叫')).toBeInTheDocument()
-    expect(within(card('登入失敗')).getByText('4')).toBeInTheDocument()
-    expect(within(card('帳號鎖定')).getByText('2')).toBeInTheDocument()
-    expect(within(card('AI 輸出無法解析')).getByText('1')).toBeInTheDocument()
-    expect(screen.getAllByText('正常').length).toBeGreaterThanOrEqual(2)
-    expect(screen.getAllByText('資料庫')).toHaveLength(1)
+    expect(attention('AI 失敗次數')).toHaveTextContent('3')
+    expect(attention('AI 失敗次數')).toHaveTextContent('期間內共 12 次呼叫')
+    expect(attention('登入失敗')).toHaveTextContent('4')
+    expect(attention('帳號鎖定')).toHaveTextContent('2')
+    expect(attention('AI 輸出無法解析')).toHaveTextContent('1')
+    expect(within(overall()).getAllByText('正常').length).toBeGreaterThanOrEqual(3)
   })
 
   it('renders traffic timeseries and clickable diagnostic breakdown charts when available', async () => {
@@ -131,8 +128,8 @@ describe('system overview', () => {
 
     renderApp(<AdminHome />)
 
-    expect(await screen.findByRole('img', { name: '請求與延遲趨勢' })).toBeInTheDocument()
-    const breakdownLink = await screen.findByRole('link', { name: /頻率限制/ })
+    expect(await screen.findByRole('slider', { name: '請求與延遲趨勢' })).toBeInTheDocument()
+    const breakdownLink = await screen.findByRole('link', { name: /頻率限制.*7/ })
     const url = new URL(breakdownLink.getAttribute('href') ?? '', 'http://localhost')
     expect(url.pathname).toBe('/admin/diagnostics')
     expect(url.searchParams.get('kind')).toBe('ai')
@@ -149,7 +146,7 @@ describe('system overview', () => {
     renderApp(<AdminHome />)
     await screen.findByText('有失敗')
     await user.click(screen.getByRole('button', { name: '最近 7 天' }))
-    await waitFor(() => expect(within(card('AI 失敗次數')).getByText('9')).toBeInTheDocument())
+    await waitFor(() => expect(attention('AI 失敗次數')).toHaveTextContent('9'))
     await user.click(screen.getByRole('button', { name: '最近 30 天' }))
     await waitFor(() => expect(periods).toEqual(['24h', '7d', '30d']))
     expect(screen.getByRole('button', { name: '最近 30 天' })).toHaveAttribute('aria-pressed', 'true')
@@ -175,7 +172,8 @@ describe('system overview', () => {
 
     expect(await screen.findByText('尚無資料')).toBeInTheDocument()
     expect(screen.getByText('這段期間沒有錯誤。')).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /查看詳情/ })).not.toBeInTheDocument()
+    expect(within(overall()).getByText('沒有需要處理的事')).toBeInTheDocument()
+    expect(within(overall()).queryByRole('link')).not.toBeInTheDocument()
   })
 
   it('links failure counts to the diagnostics page for the same period', async () => {
@@ -184,15 +182,15 @@ describe('system overview', () => {
 
     renderApp(<AdminHome />)
 
-    const ai = await screen.findByRole('link', { name: 'AI 失敗次數 — 查看詳情' })
+    const ai = (await screen.findByText('AI 失敗次數')).closest('a')!
     const url = new URL(ai.getAttribute('href') ?? '', 'http://localhost')
     expect(url.pathname).toBe('/admin/diagnostics')
     expect(url.searchParams.get('kind')).toBe('ai')
     const from = new Date(url.searchParams.get('from') ?? '').getTime()
     expect(Math.abs(Date.now() - from - 24 * 3_600_000)).toBeLessThan(60_000)
-    const lock = screen.getByRole('link', { name: '帳號鎖定 — 查看詳情' })
+    const lock = attention('帳號鎖定')
     expect(lock.getAttribute('href')).toContain('kind=account_lock')
-    const invalid = screen.getByRole('link', { name: 'AI 輸出無法解析 — 查看詳情' })
+    const invalid = attention('AI 輸出無法解析')
     expect(invalid.getAttribute('href')).toContain('failure_class=invalid_output')
   })
 
@@ -202,11 +200,10 @@ describe('system overview', () => {
 
     renderApp(<AdminHome />)
 
-    const link = await screen.findByRole('link', { name: REQUEST_ID })
+    const link = await screen.findByRole('link', { name: /對話回覆/ })
     expect(link).toHaveAttribute('href', `/admin/diagnostics?request_id=${REQUEST_ID}`)
-    const row = link.closest('li') as HTMLElement
-    expect(within(row).getByText('頻率限制')).toBeInTheDocument()
-    expect(within(row).getByText('對話回覆')).toBeInTheDocument()
+    expect(within(link).getByText('頻率限制')).toBeInTheDocument()
+    expect(within(link).getByText('請求 11111111')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '查看全部診斷' })).toHaveAttribute('href', '/admin/diagnostics')
   })
 
@@ -217,26 +214,35 @@ describe('system overview', () => {
     renderApp(<AdminHome />)
 
     expect(await screen.findByText('診斷資料暫時無法讀取。')).toBeInTheDocument()
-    expect(screen.getAllByText('正常').length).toBeGreaterThanOrEqual(2)
+    expect(within(overall()).getAllByText('正常').length).toBeGreaterThanOrEqual(2)
+    expect(within(overall()).queryByText('沒有需要處理的事')).not.toBeInTheDocument()
     expect(screen.queryByText('近期錯誤')).not.toBeInTheDocument()
   })
 
-  it('falls back to the public health endpoints when the status request fails', async () => {
+  it('keeps the health summary and the areas when only the status request fails', async () => {
     mockMe(makeMe({ admin: true }))
-    mockStatus(() => apiError(401, 'unauthorized'))
-    server.use(
-      http.get('/health', () => HttpResponse.json({ status: 'ok' })),
-      http.get('/ready', () => apiError(503, 'database_unavailable')),
-    )
+    mockStatus(() => apiError(500, 'internal'))
 
     renderApp(<AdminHome />)
 
     expect(await screen.findByRole('alert')).toBeInTheDocument()
-    expect(await screen.findByText('無法讀取系統狀態；以下是公開健康檢查的結果。')).toBeInTheDocument()
-    const fallback = screen.getByText('無法讀取系統狀態；以下是公開健康檢查的結果。').closest('[data-slot="card"]')
-    expect(within(fallback as HTMLElement).getByText('異常')).toBeInTheDocument()
-    expect(within(fallback as HTMLElement).getByText('正常')).toBeInTheDocument()
-    expect(screen.getByText('啟用中的題目')).toBeInTheDocument()
+    expect(within(overall()).getByTestId('overall-status')).toHaveTextContent('正常')
+    expect(within(overall()).queryByText('沒有需要處理的事')).not.toBeInTheDocument()
+    expect(area('題目庫')).toBeInTheDocument()
+  })
+
+  it('warns when a refresh fails instead of quietly keeping old numbers', async () => {
+    mockMe(makeMe({ admin: true }))
+    let calls = 0
+    mockStatus(() => (++calls === 1 ? status() : apiError(500, 'internal')))
+    const user = userEvent.setup()
+
+    renderApp(<AdminHome />)
+    await screen.findByText('有失敗')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重新整理' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(attention('AI 失敗次數')).toBeInTheDocument()
   })
 
   it('offers a retry when the status request fails', async () => {
@@ -246,10 +252,6 @@ describe('system overview', () => {
       calls += 1
       return calls === 1 ? (apiError(500, 'internal')) : status()
     })
-    server.use(
-      http.get('/health', () => HttpResponse.json({ status: 'ok' })),
-      http.get('/ready', () => HttpResponse.json({ status: 'ok' })),
-    )
     const user = userEvent.setup()
 
     renderApp(<AdminHome />)
@@ -269,5 +271,109 @@ describe('system overview', () => {
 
     expect(container.textContent).not.toContain('22222222-2222-4222-8222-222222222222')
     expect(container.textContent).not.toContain('@')
+  })
+})
+
+describe('admin home six area links', () => {
+  function mockAllAreaCounts() {
+    const now = '2026-01-01T00:00:00Z'
+    const room = (id: string, name: string) => ({
+      id,
+      name,
+      year_label: null,
+      description: null,
+      is_archived: false,
+      student_count: 10,
+      active_activity_count: 1,
+      next_closes_at: null,
+      ai_model_missing: false,
+      created_at: now,
+      updated_at: now,
+    })
+    const work = (id: string, title: string) => ({
+      id,
+      title,
+      is_active: true,
+      created_at: now,
+      updated_at: now,
+      editions: [],
+    })
+    mockStatus()
+    server.use(
+      http.get('/api/classrooms', () => HttpResponse.json([room('c1', 'A班'), room('c2', 'B班')])),
+      http.get('/api/admin/teachers', () => HttpResponse.json({ emails: ['t1@example.com', 't2@example.com', 't3@example.com'] })),
+      http.get('/api/book-works', () => HttpResponse.json([work('w1', '書一'), work('w2', '書二'), work('w3', '書三'), work('w4', '書四')])),
+      http.get('/api/topics', () =>
+        HttpResponse.json([
+          { id: '1', title: 'Active one', description: '', is_active: true, title_pending: false, pending_questions: [] },
+          { id: '2', title: 'Active two', description: '', is_active: true, title_pending: false, pending_questions: [] },
+        ]),
+      ),
+      http.get('/api/admin/system-ai', () =>
+        HttpResponse.json({
+          source: 'env',
+          routing_enabled: true,
+          encryption_configured: true,
+          host_model: 'gpt-4o-mini',
+          off_topic_enabled: false,
+          providers: [],
+          keys: [
+            {
+              id: 'k1',
+              provider: 'openai',
+              provider_name: 'OpenAI',
+              mask: 'sk-...1234',
+              status: 'active',
+              created_at: now,
+              requests_30d: 0,
+              input_tokens_30d: 0,
+              output_tokens_30d: 0,
+              unreported_requests_30d: 0,
+            },
+          ],
+        }),
+      ),
+    )
+  }
+
+  it('renders all six areas with numerals, key counts and links', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockAllAreaCounts()
+
+    renderApp(<AdminHome />)
+
+    const expected = [
+      { title: '教室管理', numeral: 'Β', to: '/admin/classrooms', count: '2' },
+      { title: '教師管理', numeral: 'Γ', to: '/admin/teachers', count: '3' },
+      { title: '共用書庫', numeral: 'Δ', to: '/admin/books', count: '4' },
+      { title: '題目庫', numeral: 'Ε', to: '/admin/topics', count: '2' },
+      { title: '系統設定', numeral: 'ΣΤ', to: '/admin/system-ai', count: '1' },
+      { title: '執行日誌', numeral: 'Ζ', to: '/admin/diagnostics', count: '診斷、指標、稽核' },
+    ]
+
+    for (const item of expected) {
+      const link = area(item.title)
+      expect(link).toHaveAttribute('href', item.to)
+      expect(within(link).getByText(item.numeral)).toBeInTheDocument()
+      expect(await within(link).findByText(item.count)).toBeInTheDocument()
+    }
+  })
+
+  it('shows Vedute skeletons inside the areas while counts are loading', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    mockMe(makeMe({ admin: true }))
+    mockStatus()
+    server.use(
+      http.get('/api/classrooms', async () => {
+        await gate
+        return HttpResponse.json([])
+      }),
+    )
+
+    const { container } = renderApp(<AdminHome />)
+    await waitFor(() => expect(container.querySelector('.vedute-skeleton')).not.toBeNull())
+    release()
+    await waitFor(() => expect(container.querySelector('.vedute-skeleton')).toBeNull())
   })
 })

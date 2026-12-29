@@ -1,5 +1,5 @@
 // Renders the still figure and the 512×512 part thumbnails from the 3D models into src/assets/.
-// Usage: npm run companion:images [-- <id> ...], where `default` is the still figure. Without ids it renders everything.
+// Usage: npm run companion:images [-- <id> ...]. Use `default` or `dialogue` for the two still figures. Without ids it renders everything.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { chromium } from '@playwright/test'

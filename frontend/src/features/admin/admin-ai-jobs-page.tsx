@@ -125,7 +125,6 @@ export function AdminAiJobsPage() {
         actions={<AutoRefreshControl loading={view.loading} onRefresh={view.reload} />}
       />
 
-      <p className="type-note border-l border-caeruleum py-1 pl-3 text-ink-soft">{t('admin.aiJobs.privacy')}</p>
 
       {view.data ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

@@ -23,13 +23,14 @@ const summary: TeacherSummary = {
 }
 
 export function mockTranscript(worker: SetupWorker, scenario: string, admin: boolean) {
-  mockClassroomRoster(worker, 'roster')
+  mockClassroomRoster(worker, 'roster', admin)
   const { conversation_id, classroom_id, title, language, ended_at, student_user_id, student_name } = summary
   const messages = scenario === 'alignment'
     ? ['你同意嗎？', '我同意。', '為什麼？', '我同意。\n但理由不同。\n\nhttps://example.org/' + 'reason'.repeat(35)]
     : TRANSCRIPT_MESSAGES
   const transcript: Transcript = {
     conversation_id, classroom_id, title, language, ended_at, student_user_id, student_name,
+    turn_count: scenario === 'empty' ? 0 : 1,
     messages: scenario === 'empty' ? [] : messages.map((content, index) => ({
       id: `00000000-0000-4000-8000-00000000025${index}`,
       role: index % 2 ? 'student' : 'ai',
@@ -45,6 +46,17 @@ export function mockTranscript(worker: SetupWorker, scenario: string, admin: boo
       const inScope = searchParams.get('classroom_id') === ROSTER_ROOM && searchParams.get('student') === ROSTER_STUDENT
       const row = admin ? { ...summary, stance: 'message', reasons: 'message' } : summary
       return HttpResponse.json({ items: inScope ? [row] : [], next_cursor: null })
+    }),
+    http.get(`/api/summaries/${TRANSCRIPT_ID}/insights`, () => {
+      if (scenario === 'insights-retry' && !sessionStorage.getItem('e2e-insights-retry')) {
+        return HttpResponse.json({ error: { code: 'internal', request_id: 'e2e-insights' } }, { status: 500 })
+      }
+      return HttpResponse.json({
+        conversation_id, status: 'ready',
+        stance: admin ? 'message' : summary.stance,
+        reasons: admin ? 'message' : summary.reasons,
+        claim: admin ? 'message' : scenario === 'legacy' ? null : '合成最終主張：公平需要考量個別差異。',
+      })
     }),
     http.get(`/api/summaries/${TRANSCRIPT_ID}/messages`, async () => {
       if (scenario === 'retry') {

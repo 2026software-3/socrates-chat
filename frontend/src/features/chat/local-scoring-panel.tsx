@@ -4,7 +4,6 @@ import { api, isApiError } from '@/lib/api'
 type Scores = { p: number; d: number; h: number; f: number; p_raw?: number }
 type Row = { revision: number; scores: (Omit<Scores, 'h' | 'f'> & { h: number | null; f: number | null }) | null; reason?: string | null }
 type Inspection = {
-  strategy?: unknown
   mathematics?: { p_raw: number; p_total: number; p_effective: number; theta_p: number; tau_p: number }
   prompt_version: string
   score_series: Row[]
@@ -86,11 +85,6 @@ export function LocalScoringLayout({ conversationId, children }: { conversationI
       {!data && !error ? <p role="status">載入評分紀錄…</p> : null}
       {data && <>
         <p className="text-xs">{data.prompt_version} · {data.snapshot.candidate}</p>
-        {data.strategy != null && <details>
-          <summary className="cursor-pointer text-sm">探索策略（Phase A；Q 未啟用）</summary>
-          <p className="text-xs">候選評估為模型估計；局部收斂不等於全域收尾。</p>
-          <pre className="overflow-x-auto whitespace-pre-wrap text-xs">{JSON.stringify(data.strategy, null, 2)}</pre>
-        </details>}
         {data.mathematics ? <>
           <ScorePlot metric="p_raw" label="P_raw · 原始探索成果" rows={data.score_series} />
           <p className="text-xs">P_total（決策輸入）{data.mathematics.p_total.toFixed(1)} · G(P) {data.mathematics.p_effective.toFixed(4)} · theta_p {data.mathematics.theta_p} · tau_p {data.mathematics.tau_p}</p>

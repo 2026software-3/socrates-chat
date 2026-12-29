@@ -334,7 +334,7 @@ describe('part purchase', () => {
     const pending = new Promise<void>((resolve) => { finish = resolve })
     server.use(http.get('/api/parts', async () => {
       await pending
-      return HttpResponse.json([part, { ...part, id: 'disabled', name_zh_tw: '停用部件', enabled: false }])
+      return HttpResponse.json([part, { ...part, id: 'straw_hat', name_zh_tw: '停用部件', enabled: false }])
     }), http.get('/api/points', () => HttpResponse.json({ balance: 50 })))
     renderApp(null, { route: '/parts' })
     try {
@@ -489,6 +489,27 @@ describe('part catalog', () => {
     expect(screen.getByRole('region', { name: '測試部件' }).querySelector('img')).not.toBeInTheDocument()
     expect(card('測試部件').queryByRole('button', { name: '試穿' })).not.toBeInTheDocument()
     expect(card('測試部件').getByRole('button', { name: '解鎖，30 點' })).toBeEnabled()
+  })
+
+  it('hides a retired part this version cannot draw but keeps retired parts it can', async () => {
+    const old = { ...part, id: 'old_part', category: 'accessory', sort_order: 1001, name_zh_tw: '舊部件', enabled: false, owned: true }
+    const shades = { ...part, id: 'sunglasses', category: 'accessory', sort_order: 2, name_zh_tw: '太陽眼鏡', enabled: false, owned: true }
+    server.use(http.get('/api/parts', () => HttpResponse.json([robe, old, shades])))
+    renderApp(null, { route: '/parts' })
+    await userEvent.click(await screen.findByRole('tab', { name: '配件' }))
+    expect(screen.getAllByRole('heading', { level: 3 }).map((name) => name.textContent)).toEqual(['太陽眼鏡'])
+    expect(screen.queryByText('舊部件')).not.toBeInTheDocument()
+    expect(card('太陽眼鏡').getByText('已擁有')).toBeInTheDocument()
+    expect(card('太陽眼鏡').getByRole('button', { name: '試穿' })).toBeInTheDocument()
+  })
+
+  it('shows the empty state instead of a tab when only undrawable retired parts are left', async () => {
+    const old = { ...part, id: 'old_part', category: 'accessory', sort_order: 1001, name_zh_tw: '舊部件', enabled: false, owned: true }
+    server.use(http.get('/api/parts', () => HttpResponse.json([old])))
+    renderApp(null, { route: '/parts' })
+    expect(await screen.findByText('目前沒有可兌換的部件。')).toBeInTheDocument()
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+    expect(screen.queryByText('舊部件')).not.toBeInTheDocument()
   })
 
   it('loads the 3D figure only for a fitting and combines parts of different categories', async () => {

@@ -38,7 +38,7 @@ function me(role: E2eRole): Me {
   const pending = accountBlock() === 'pending'
   const previewLocale = role === 'teacher' && location.pathname.startsWith('/teacher/classrooms/') && location.pathname.includes('/conversations/')
     ? sessionStorage.getItem('e2e-transcript-locale')
-    : /^\/conversations\/dialogue-(en|es)$/.exec(location.pathname)?.[1]
+    : /^\/conversations\/(?:dialogue|explore)-(en|es)$/.exec(location.pathname)?.[1]
   return {
     id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
     email: E2E_ACCOUNTS[role],
@@ -297,7 +297,10 @@ const e2eHandlers = [
   http.get('/api/classrooms', () => HttpResponse.json(CLASSROOMS)),
   http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [E2E_ACCOUNTS.teacher] })),
   http.get('/api/dashboard/class', () =>
-    HttpResponse.json({ masked: true, students_total: 1, students_participating: 0, completed: 0, activities: [] }),
+    HttpResponse.json({
+      students_total: 1, students_participating: 0, activities: [],
+      ...(currentRole() === 'admin' ? { masked: true } : { masked: false, completed: 0 }),
+    }),
   ),
   http.get('/api/topics', () => HttpResponse.json(CATALOG.topics)),
   http.get('/api/topics/:id', ({ params }) =>
@@ -637,7 +640,7 @@ export function startWorker() {
   }
   const rosterScenario = sessionStorage.getItem('e2e-classroom-roster-scenario')
   if (rosterScenario === 'roster' || rosterScenario === 'error-then-empty') {
-    mockClassroomRoster(worker, rosterScenario)
+    mockClassroomRoster(worker, rosterScenario, currentRole() === 'admin')
   }
   const summaryScenario = sessionStorage.getItem('e2e-summary-scenario')
   if (summaryScenario) {

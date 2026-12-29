@@ -6,10 +6,11 @@ from run import HERE, ROOT, cases, schedule
 
 class ExperimentTests(unittest.TestCase):
     def test_production_matches_arm_b(self):
-        prompt = (ROOT / "backend/src/books/recommendations/selection_prompt.txt").read_text()
+        production = ROOT / "backend/src/books/recommendations"
         focus = (HERE / "focus.txt").read_text()
-        self.assertTrue(prompt.endswith("\n" + focus), "missing B selection policy")
-        self.assertEqual(prompt.count(focus), 1)
+        self.assertEqual((production / "focus.txt").read_text(), focus)
+        for name in ("selection_prompt.txt", "proposal_prompt.txt"):
+            self.assertNotIn(focus, (production / name).read_text())
 
     def test_design(self):
         data = cases()

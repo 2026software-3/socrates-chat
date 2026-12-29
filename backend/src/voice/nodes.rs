@@ -1,18 +1,22 @@
 //! 場次數在 `cascade::VoiceSessions`，因為「選節點」與「場次加一」必須在同一把鎖內完成。
 
 use std::{
-    collections::HashMap,
     fmt,
-    sync::{LazyLock, Mutex},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
-use futures_util::future::join_all;
 use reqwest::Url;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{AppState, mutex::lock};
+use crate::{
+    AppState,
+    mutex::lock,
+    voice::node_health::{
+        HealthTracker, pick_key, probe_get, run_probe_job, spawn_probe_loop, strip_url_for_endpoint,
+    },
+};
 
 /// 管理 API 的列表以這個固定字串表示環境節點；它也是保留的節點名稱。
 pub const ENV_NODE: &str = "env";
@@ -90,11 +94,7 @@ impl Node {
 
     /// 新場次的排序：場次最少者優先，相同時環境節點優先，其次依名稱。
     pub fn pick_key(&self, sessions: usize) -> (usize, u8, &str) {
-        (
-            sessions,
-            u8::from(self.id != NodeId::Env),
-            self.name.as_str(),
-        )
+        pick_key(sessions, self.id, &self.name)
     }
 }
 
@@ -109,12 +109,7 @@ pub fn health_url(realtime_url: &str) -> Option<Url> {
         _ => return None,
     };
     url.set_scheme(scheme).ok()?;
-    url.set_path("/health");
-    url.set_query(None);
-    url.set_fragment(None);
-    // reqwest 會把網址裡的帳密當成 Basic auth 送出；探測不帶任何憑證
-    url.set_username("").ok()?;
-    url.set_password(None).ok()?;
+    strip_url_for_endpoint(&mut url, "/health")?;
     Some(url)
 }
 
@@ -128,7 +123,7 @@ struct Cache {
 #[derive(Default)]
 pub struct VoiceNodes {
     cache: Mutex<Cache>,
-    failures: Mutex<HashMap<NodeId, u32>>,
+    health: HealthTracker<NodeId>,
 }
 
 impl VoiceNodes {
@@ -197,29 +192,21 @@ impl VoiceNodes {
     }
 
     pub fn is_healthy(&self, id: NodeId) -> bool {
-        lock(&self.failures)
-            .get(&id)
-            .is_none_or(|n| *n < FAILURES_TO_DEGRADE)
+        self.health.is_healthy(id)
     }
 
     /// 連線失敗時立即標為不健康，不必等連續 3 次探測。
     pub fn mark_unhealthy(&self, id: NodeId) {
-        lock(&self.failures).insert(id, FAILURES_TO_DEGRADE);
+        self.health.mark_unhealthy(id);
     }
 
     pub fn record_probe(&self, id: NodeId, ok: bool) {
-        let mut failures = lock(&self.failures);
-        if ok {
-            failures.remove(&id);
-        } else {
-            let n = failures.entry(id).or_insert(0);
-            *n = (*n + 1).min(FAILURES_TO_DEGRADE);
-        }
+        self.health.record_probe(id, ok);
     }
 
     /// 網址改了或節點刪了：舊的探測結果不再適用。
     pub fn forget(&self, id: NodeId) {
-        lock(&self.failures).remove(&id);
+        self.health.forget(id);
     }
 
     /// 可以接新場次的節點：`active` 且健康，排除指定者。是否已滿由 `VoiceSessions` 在鎖內判斷。
@@ -253,65 +240,34 @@ impl VoiceNodes {
             .into_iter()
             .filter(|n| n.status != NodeStatus::Disabled)
             .collect();
-        if nodes.is_empty() {
-            return;
-        }
-        crate::observability::telemetry::in_component_span(
-            "background_job",
-            "voice_nodes_probe",
-            async {
-                let job_metric = state.metrics.track_background_job("voice_nodes_probe");
-                let results = join_all(nodes.into_iter().map(|node| async move {
-                    let target = node.id.to_string();
-                    let ok = crate::observability::telemetry::in_component_span_with_target(
-                        "voice_node_probe",
-                        "health_check",
-                        Some(&target),
-                        probe(&node.realtime_url),
-                    )
-                    .await;
-                    if !ok {
-                        tracing::warn!(node = %node.id, "voice node health probe failed");
-                    }
-                    self.record_probe(node.id, ok);
-                    ok
-                }))
-                .await;
-                let all_ok = results.into_iter().all(std::convert::identity);
-                job_metric.finish(if all_ok { "ok" } else { "degraded" });
-            },
-        )
+        run_probe_job(state, "voice_nodes_probe", nodes, |node| async move {
+            let target = node.id.to_string();
+            let ok = crate::observability::telemetry::in_component_span_with_target(
+                "voice_node_probe",
+                "health_check",
+                Some(&target),
+                probe(&node.realtime_url),
+            )
+            .await;
+            if !ok {
+                tracing::warn!(node = %node.id, "voice node health probe failed");
+            }
+            self.record_probe(node.id, ok);
+            ok
+        })
         .await;
     }
 }
-
-static PROBE_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    reqwest::Client::builder()
-        .timeout(PROBE_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap_or_default()
-});
 
 async fn probe(realtime_url: &str) -> bool {
     let Some(url) = health_url(realtime_url) else {
         return false;
     };
-    let mut req = PROBE_CLIENT.get(url);
-    if let Some(tp) = crate::observability::telemetry::current_traceparent() {
-        req = req.header(crate::observability::telemetry::TRACEPARENT_HEADER, tp);
-    }
-    req.send().await.is_ok_and(|res| res.status().is_success())
+    probe_get(url).await.is_some()
 }
 
 pub fn spawn(state: &AppState) {
-    let state = state.clone();
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(PROBE_INTERVAL);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            interval.tick().await;
-            state.voice_nodes.probe_all(&state).await;
-        }
+    spawn_probe_loop(state, |state| async move {
+        state.voice_nodes.probe_all(&state).await;
     });
 }

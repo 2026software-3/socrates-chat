@@ -365,7 +365,7 @@ test('administrator retains tabs, keyboard navigation, detail and return URLs', 
   const tabs = page.getByRole('tablist').first()
   await expect(tabs.getByRole('tab')).toHaveCount(3)
   await tab(page).press('ArrowRight')
-  await expect(tabs.getByRole('tab', { name: /論點分[布佈]/ })).toBeFocused()
+  await expect(tabs.getByRole('tab', { name: '參與概況' })).toBeFocused()
   await page.keyboard.press('ArrowRight')
   await expect(tabs.getByRole('tab', { name: '學生名單' })).toBeFocused()
   await page.keyboard.press('ArrowRight')
