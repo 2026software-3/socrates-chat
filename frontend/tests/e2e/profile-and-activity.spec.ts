@@ -46,6 +46,8 @@ test.describe('profile tabs (settings, stats, privacy) and activity detail', () 
 
     // 點擊切換至「統計資料」頁籤
     const statsTab = page.getByRole('tab', { name: '統計資料' })
+    // 個人資料列數會影響開啟解除連結視窗時的捲動位置。從頁首切換，固定截圖中的導覽列位置。
+    await page.evaluate(() => window.scrollTo(0, 0))
     await statsTab.click()
     await expect(statsTab).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('heading', { name: '最近完成的討論' })).toBeVisible()
