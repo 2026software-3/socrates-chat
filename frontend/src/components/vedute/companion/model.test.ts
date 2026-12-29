@@ -12,6 +12,26 @@ const everyId = (slot: Slot) => [...partIds[slot], null]
 const meshes = (root: Object3D) => root.getObjectsByProperty('isMesh', true) as Mesh<BufferGeometry>[]
 const bounds = (root: Object3D) => new Box3().setFromObject(root, true)
 
+/** Lowest and highest point in each of 16 directions around the head. A triangle counts in every direction it reaches. */
+function around(root: Object3D) {
+  const directions = Array.from({ length: 16 }, () => ({ min: Infinity, max: -Infinity }))
+  root.updateWorldMatrix(true, true)
+  for (const { geometry, matrixWorld } of meshes(root)) {
+    const vertices = geometry.getAttribute('position')
+    const corners = geometry.index?.array ?? Array.from({ length: vertices.count }, (_, i) => i)
+    for (let i = 0; i < corners.length; i += 3) {
+      const triangle = [0, 1, 2].map((k) => new Vector3().fromBufferAttribute(vertices, corners[i + k]!).applyMatrix4(matrixWorld))
+      const heights = triangle.map(({ y }) => y)
+      for (const { x, z } of triangle) {
+        const direction = directions[Math.floor((Math.atan2(x, z) / (2 * Math.PI) + 1) * 16) % 16]!
+        direction.min = Math.min(direction.min, ...heights)
+        direction.max = Math.max(direction.max, ...heights)
+      }
+    }
+  }
+  return directions
+}
+
 let companion: Companion
 beforeEach(() => { companion = createCompanion({ light: new Vector3(), color: () => 'white' }) })
 afterEach(() => companion.dispose())
@@ -121,13 +141,16 @@ it('lets the tip of the Santa hat hang to one side, clear of the hair', () => {
 })
 
 it('keeps every hat above the glasses and the brush behind the ear', () => {
+  const worn = (slot: Slot, id: string) => {
+    companion.equip(slot, id)
+    return around(companion.slots[slot])
+  }
+  const hats = partIds.hat.map((id) => [id, worn('hat', id)] as const)
   for (const accessory of ['round', 'sunglasses', 'ear_brush']) {
-    companion.equip('accessory', accessory)
-    const top = bounds(companion.slots.accessory).max.y
-    for (const hat of partIds.hat) {
-      companion.equip('hat', hat)
-      expect(bounds(companion.slots.hat).min.y).toBeGreaterThan(top)
-    }
+    worn('accessory', accessory).forEach(({ max }, direction) => {
+      // A hat may hang lower where nothing is worn, such as the tip of the Santa hat.
+      for (const [id, hat] of hats) expect(hat[direction]!.min, `${id} over ${accessory}`).toBeGreaterThan(max)
+    })
   }
 })
 
