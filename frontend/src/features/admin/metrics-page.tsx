@@ -108,7 +108,6 @@ export function MetricsPage() {
     <div className="space-y-6">
       <PageHeader
         title={t('admin.metrics.title')}
-        description={t('admin.metrics.intro')}
         actions={<AutoRefreshControl loading={metrics.loading || history.loading} onRefresh={reloadAll} />}
       />
 
