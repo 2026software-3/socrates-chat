@@ -191,6 +191,7 @@ test('a long topic form scrolls to its end and keeps save and cancel reachable',
     await expectScrollableForm(page, dialog)
   }
   await dialog.evaluate((el) => el.scrollTo(0, 0))
+  await page.mouse.move(0, 0)
   await expectScreenshot(page, 'topic-edit-dialog.png')
 
   await dialog.getByRole('button', { name: '取消' }).click()
@@ -328,6 +329,8 @@ test('radar dimensions can be edited per language in the shared dialog', async (
   expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
   for (const control of [...await dialog.getByRole('button').all(), dialog.locator('summary').first()]) await expect44(control)
   await expectNoA11yViolations(page)
+  await dialog.evaluate((el) => el.scrollTo(0, 0))
+  await page.mouse.move(0, 0)
   await expectScreenshot(page, 'topic-dimensions-dialog.png')
 
   await dialog.getByRole('textbox', { name: '維度名稱' }).first().fill('修訂後的維度')
