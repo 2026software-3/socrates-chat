@@ -122,7 +122,7 @@ describe('classroom statistics', () => {
   it.each([
     ['zh-TW', '完成過對話的學生', '30 位學生中有 13 位已參與'],
     ['en', 'Students with a completed conversation', '13 of 30 students have participated'],
-    ['es', 'Estudiantes con alguna conversación completada', undefined],
+    ['es', 'Con alguna conversación completada', undefined],
   ] as const)('does not call students with a finished summary "participating" in %s', async (lang, label, participation) => {
     // 總結已產生的 12 人與開始過對話的 13 人是兩種算法，用字要分開（#814、#1110）
     mockApi()

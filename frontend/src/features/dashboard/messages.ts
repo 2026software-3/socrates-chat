@@ -230,7 +230,7 @@ export const dashboardMessages = defineMessages({
     'dashboard.me.empty': 'Cuando termines tu primer debate, aquí verás tus afirmaciones y tus posturas.',
     'dashboard.me.start': 'Elegir un tema para empezar',
     'dashboard.class.students': 'Estudiantes matriculados',
-    'dashboard.class.participating': 'Estudiantes con alguna conversación completada',
+    'dashboard.class.participating': 'Con alguna conversación completada',
     'dashboard.class.empty': 'Aún ningún estudiante ha terminado una conversación. La distribución aparecerá cuando lo hagan.',
     'dashboard.class.masked': 'Los administradores no pueden ver los resultados del análisis.',
     'error.no_claims': 'Este tema aún no tiene afirmaciones para agrupar.',
