@@ -223,12 +223,14 @@ export function SummariesPage() {
   const { lang } = useI18n()
   const navigate = useNavigate()
   const saved = (useLocation().state as SummariesState | null)?.summaries
-  const { filters, cursors } = saved ?? { filters: initialFilters, cursors: [null] }
+  const [{ filters, cursors }, setSummaries] = useState(saved ?? { filters: initialFilters, cursors: [null] })
   const [draft, setDraft] = useState(filters.search)
   const filtered = Boolean(filters.classroom || filters.topic || filters.search)
   const cursor = cursors.at(-1) ?? null
 
+  // 路由更新會延後，連續換條件時要先更新畫面，下一次才不會拿到舊條件
   function show(summaries: SummariesState['summaries']) {
+    setSummaries(summaries)
     void navigate('.', { replace: true, state: { summaries } satisfies SummariesState })
   }
 
