@@ -51,6 +51,7 @@ const ENV_MANIFEST: &[(&str, EnvKind)] = &[
     ("DEMO_MODE", EnvKind::Config),
     ("EXPLORATION_ACTIVE_CLASSROOMS", EnvKind::Config),
     ("EXPLORATION_ASYNC_REPAIR", EnvKind::Config),
+    ("EXPLORATION_CONCEPTS", EnvKind::Config),
     ("EXPLORATION_DYNAMIC_ALL", EnvKind::Config),
     ("EXPLORATION_LEDGER_MODEL", EnvKind::Config),
     ("EXPLORATION_MODE", EnvKind::Config),

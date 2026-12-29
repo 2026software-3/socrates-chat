@@ -13,7 +13,41 @@ use crate::ai::MetaSplitter;
 /// 排在 `reply` 之前的欄位：先判斷學生在說什麼，再寫回覆。事後才在帳本欄位判斷時，
 /// 實測模型會配合自己剛寫的回覆，把離題標成相關。
 pub const SUBJECT: &str = "student_is_about";
-pub const OFF_TOPIC: &str = "something_else";
+
+/// 模型在寫回覆之前對學生這則訊息的判斷。自殺、死亡也是常見的哲學題目，所以由模型看語意分，不比對關鍵字。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Subject {
+    /// 一般討論；也包括把自殺、安樂死當議題或例子來談。
+    #[default]
+    Discussion,
+    OffTopic,
+    /// 學生自己想傷害自己或有危險。
+    OwnSafety,
+    /// 看不出是在談議題，還是在說自己。
+    UnclearSafety,
+}
+
+impl Subject {
+    pub const ALL: [Self; 4] = [
+        Self::OwnSafety,
+        Self::UnclearSafety,
+        Self::Discussion,
+        Self::OffTopic,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Discussion => "discussion",
+            Self::OffTopic => "something_else",
+            Self::OwnSafety => "own_safety",
+            Self::UnclearSafety => "unclear_safety",
+        }
+    }
+
+    pub fn is_care(self) -> bool {
+        matches!(self, Self::OwnSafety | Self::UnclearSafety)
+    }
+}
 
 pub enum ReplySplitter {
     Delimited(MetaSplitter),
@@ -44,9 +78,12 @@ impl ReplySplitter {
         }
     }
 
-    /// 模型在寫回覆之前就把學生這則訊息標成離題（只有帶 [`SUBJECT`] 欄位的 schema 會有）。
-    pub fn off_topic(&self) -> bool {
-        matches!(self, Self::Json(s) if s.off_topic())
+    /// 模型在寫回覆之前的判斷；沒有 [`SUBJECT`] 欄位或還沒收完時當成一般討論。
+    pub fn subject(&self) -> Subject {
+        match self {
+            Self::Delimited(_) => Subject::default(),
+            Self::Json(s) => s.subject(),
+        }
     }
 
     pub fn finish(self) -> (String, String) {
@@ -168,15 +205,16 @@ impl JsonReplySplitter {
     }
 
     /// 只看物件的第一個欄位，後面的內容（例如回覆裡引用的字）不算。
-    fn off_topic(&self) -> bool {
+    fn subject(&self) -> Subject {
         let rest = ["{", "\"", SUBJECT, "\"", ":"]
             .iter()
             .try_fold(self.raw.as_str(), |rest, part| {
                 rest.trim_start().strip_prefix(part)
             });
         rest.and_then(|rest| rest.trim_start().strip_prefix('"'))
-            .and_then(|rest| rest.strip_prefix(OFF_TOPIC))
-            .is_some_and(|rest| rest.starts_with('"'))
+            .and_then(|rest| rest.split_once('"'))
+            .and_then(|(name, _)| Subject::ALL.into_iter().find(|s| s.name() == name))
+            .unwrap_or_default()
     }
 
     /// 可見文字都已在 `push` 送出；剩下的整段原文交給 META 解析（解析只取需要的欄位）。

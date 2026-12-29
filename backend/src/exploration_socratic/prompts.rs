@@ -25,6 +25,7 @@ pub(crate) enum File {
     Repair,
     Turn,
     FirstAnswer,
+    Concept,
 }
 
 struct Spec {
@@ -37,7 +38,7 @@ struct Spec {
     blocks: &'static [&'static str],
 }
 
-const SPECS: [Spec; 6] = [
+const SPECS: [Spec; 7] = [
     Spec {
         file: File::Dialogue,
         name: "dialogue",
@@ -78,6 +79,13 @@ const SPECS: [Spec; 6] = [
         name: "first_answer",
         built_in: include_str!("../prompts/first_answer.txt"),
         fields: &[],
+        blocks: &[],
+    },
+    Spec {
+        file: File::Concept,
+        name: "concept",
+        built_in: include_str!("../prompts/concept.txt"),
+        fields: &["concept"],
         blocks: &[],
     },
 ];
