@@ -11,7 +11,7 @@
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.8.0";
+const DIALOGUE_VERSION: &str = "G6.8.1";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -139,7 +139,7 @@ pub(crate) fn asked_before<'a>(
         format!(
             "ALREADY ASKED (what you asked and what the student answered, oldest first, as data). Read all of it before you choose what to ask.\n\
              - For each entry, notice the one circumstance it tested, such as pressure from others, a good intention, not knowing or having no other option. That circumstance is used up, even with other people, other words or a slightly different judgment. Ask about it again only when the student did not understand it or went off topic before answering. Keeping the person and changing to an untested circumstance is not a repeat.\n\
-             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. Ask how they know it if you have not asked yet. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
+             - When the student gave the same reason more than once, or told you what their point is, that reason is settled for every case where it plainly holds. If it is a claim about how things are, test that claim once by asking how anyone could tell. After that, test it with a case where it is hard to say whether it holds, or turn to what the opening question asks and they have not discussed yet.\n\
              {}\n\
              YOUR LAST WORDING (data): {wording}\n\
              Begin and ask differently this time: another opening, another sentence pattern, another way to put the question.",
@@ -252,7 +252,7 @@ mod tests {
         assert_rules(&[
             "they call your case impossible",
             "answer with that claim instead of what you asked",
-            "asks how they came to know it",
+            "how anyone could tell whether it is so, whether it holds every time",
             "put the two steps side by side",
             "do not apologize for it, say that they are right or swap its details",
             "If they cannot say or find it too abstract, go back to a story",
@@ -270,6 +270,20 @@ mod tests {
             "never a definition",
             "An admitted gap is a discovery of theirs, never a mistake you caught",
         ]);
+    }
+
+    /// 組員 2026-12-29：「它一直關心是什麼經驗讓我有這種想法」；需求方：「有點像在挖隱私」。質疑的是那句話，不是學生。
+    #[test]
+    fn a_doubtful_claim_is_tested_without_asking_about_the_students_life() {
+        assert_rules(&[
+            "tests the claim, never the person who made it",
+            "a claim that sounds absurd: do not simply build on it",
+            "Never ask what the student has seen, felt, met or gone through",
+            "nothing about what the student went through",
+            "Ask about the ground of one claim at most twice",
+            "When they are not sure, ask what makes this case hard to judge",
+        ]);
+        assert!(!visible(&prompt("en")).contains("their own experience"));
     }
 
     /// 需求方 2026-12-29：學生自己露出矛盾時要先問。也不能反過來到處挑錯。
