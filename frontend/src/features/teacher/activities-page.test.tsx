@@ -1049,6 +1049,45 @@ describe('ActivitiesPanel', () => {
     expect(await within(screen.getByRole('list', { name: '所有活動' })).findByText('進行中')).toBeInTheDocument()
   })
 
+  it.each([
+    { status: 'closed' as const, button: '重新開放' },
+    { status: 'draft' as const, button: '發布' },
+  ])('asks for a new deadline before $button when the closing time has passed', async ({ status, button }) => {
+    let closesAt: string | null = '2020-02-01T00:00:00Z'
+    let published = 0
+    let body: unknown
+    server.use(
+      http.get('/api/topics', () => HttpResponse.json(topics)),
+      http.get('/api/activities', () => pageOf([act({ status, closes_at: closesAt, title: closesAt ? '第一週討論' : '已清除截止' })])),
+      http.patch('/api/activities/a1', async ({ request }) => {
+        body = await request.json()
+        closesAt = null
+        return HttpResponse.json(act({ status, closes_at: closesAt }))
+      }),
+      http.post('/api/activities/a1/publish', () => {
+        published += 1
+        return HttpResponse.json(act({ status: 'published' }))
+      }),
+    )
+    setup()
+    await screen.findByText('第一週討論')
+    await userEvent.click(screen.getByRole('button', { name: button }))
+    const warning = await screen.findByRole('alertdialog', { name: '截止時間已過' })
+    expect(within(warning).queryByRole('button', { name: `確認${button}` })).not.toBeInTheDocument()
+    await userEvent.click(within(warning).getByRole('button', { name: '修改時間' }))
+
+    const editor = await screen.findByRole('dialog', { name: '編輯活動' })
+    fireEvent.change(within(editor).getByLabelText('結束時間（選填）'), { target: { value: '' } })
+    await userEvent.click(within(editor).getByRole('button', { name: '儲存' }))
+    await waitFor(() => expect(body).toMatchObject({ closes_at: null }))
+    expect(published).toBe(0)
+
+    await screen.findByText('已清除截止')
+    await userEvent.click(screen.getByRole('button', { name: button }))
+    await confirmAs(`確認${button}`)
+    await waitFor(() => expect(published).toBe(1))
+  })
+
   it('disables the row button while a status change is pending and shows errors', async () => {
     let count = 0
     server.use(

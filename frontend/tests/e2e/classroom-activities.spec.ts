@@ -290,6 +290,36 @@ for (const [screen, title, action, confirmation, file, status] of [
   })
 }
 
+test('asks for a new end time before opening an activity whose deadline has passed', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page)
+  const draft = row(page, ACTIVITY_TITLES.draft)
+  const editor = page.getByRole('dialog', { name: '編輯活動' })
+  await choose(page, draft, '編輯')
+  await editor.getByLabel('結束時間（選填）').fill('2026-11-02T10:00')
+  await button(editor, '儲存').click()
+  await expect(editor).toHaveCount(0)
+
+  await page.clock.setFixedTime(new Date('2026-11-02T03:00:00Z'))
+  await button(draft, '發布').click()
+  const warning = page.getByRole('alertdialog', { name: '截止時間已過' })
+  await expect(warning).toBeVisible()
+  await expect(button(warning, '取消')).toBeFocused()
+  await expectNoOverflow(warning)
+  await expectNoA11yViolations(page)
+  await button(warning, '修改時間').click()
+
+  await expect(warning).toHaveCount(0)
+  await expect(editor).toBeVisible()
+  await expect(editor.locator(':focus')).toHaveCount(1)
+  await editor.getByLabel('結束時間（選填）').fill('')
+  await button(editor, '儲存').click()
+  await expect(editor).toHaveCount(0)
+  await button(draft, '發布').click()
+  await button(page.getByRole('alertdialog', { name: '確認發布活動？' }), '確認發布').click()
+  await expect(draft.getByText('進行中', { exact: true })).toBeVisible()
+})
+
 test('archives, restores and deletes according to the existing classroom rules', async ({ page, loginAs }) => {
   await loginAs('teacher')
   await open(page)
