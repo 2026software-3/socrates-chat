@@ -1298,7 +1298,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
 
   it('keeps the queued message through a failed reply and sends it after the retry succeeds', async () => {
     const { chat, spoken } = await untilGenerating()
-    server.use(http.get('/api/conversations/c1/stream', () => sse(delta('重試的回覆。'), done)))
+    server.use(http.post('/api/conversations/c1/stream', () => sse(delta('重試的回覆。'), done)))
     chat.push(delta('第一句。第二句。第'))
     await waitFor(() => expect(spoken).toHaveLength(1))
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
@@ -1320,7 +1320,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
 
   it('keeps waiting when the retry fails too', async () => {
     const { chat, spoken } = await untilGenerating()
-    server.use(http.get('/api/conversations/c1/stream', () => sse('event: error\ndata: {"code":"ai_unavailable"}\n\n')))
+    server.use(http.post('/api/conversations/c1/stream', () => sse('event: error\ndata: {"code":"ai_unavailable"}\n\n')))
     chat.push(delta('第一句。第'))
     await waitFor(() => expect(spoken).toHaveLength(1))
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
@@ -1335,7 +1335,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
 
   it('does not send past a failed reply when the student finishes talking after it failed', async () => {
     const { chat, spoken } = await untilGenerating()
-    server.use(http.get('/api/conversations/c1/stream', () => sse(delta('重試的回覆。'), done)))
+    server.use(http.post('/api/conversations/c1/stream', () => sse(delta('重試的回覆。'), done)))
     chat.push(delta('第一句。第'))
     await waitFor(() => expect(spoken).toHaveLength(1))
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
@@ -1370,7 +1370,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
 
   it('reads the retried reply from the start after a midway failure', async () => {
     const { chat, spoken, endCurrent } = await untilGenerating()
-    server.use(http.get('/api/conversations/c1/stream', () => sse(delta('重新回覆。'), done)))
+    server.use(http.post('/api/conversations/c1/stream', () => sse(delta('重新回覆。'), done)))
     chat.push(delta('第一句。第二句。第'))
     await waitFor(() => expect(spoken).toHaveLength(1))
     chat.fail()

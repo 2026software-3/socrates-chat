@@ -616,8 +616,8 @@ async fn run_precheck_and_web_search(
                 None
             };
             let result = match &ctx.state.book_web_search {
-                Some(search) => {
-                    verification::search_one(search.as_ref(), ctx.source, proposal, "Brave").await
+                Some(_) => {
+                    verification::search_one(ctx.state, ctx.source, proposal).await
                 }
                 None => Ok(Vec::new()),
             };
