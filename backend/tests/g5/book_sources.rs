@@ -1158,7 +1158,8 @@ async fn shared_import_uses_system_google_only(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test]
-async fn cooling_brave_keys_still_reach_the_openai_fallback(pool: sqlx::PgPool) {
+async fn cooling_brave_keys_require_unanimous_quota_exhaustion(pool: sqlx::PgPool) {
+    use socrates_chat_backend::books::web_search::BookSearchError;
     use socrates_chat_backend::{
         books::search_keys::{BRAVE, GOOGLE, Plan, Rotations, attempts},
         system_ai::key_store,
@@ -1196,32 +1197,50 @@ async fn cooling_brave_keys_still_reach_the_openai_fallback(pool: sqlx::PgPool) 
     key_store::add(&pool, &cipher, owner, BRAVE, "system")
         .await
         .unwrap();
-    load()
+    for reason in [
+        KeyStatus::RateLimited,
+        KeyStatus::Invalid,
+        KeyStatus::QuotaExhausted,
+    ] {
+        sqlx::query(
+            "UPDATE teacher_api_keys SET status='ok',status_at=NULL WHERE provider='brave_search'",
+        )
+        .execute(&pool)
         .await
-        .run(async {
-            for teacher in [true, false] {
-                let keys = attempts(BRAVE, teacher);
-                assert_eq!(keys.len(), 1);
-                keys[0]
-                    .finish("search", Some(KeyStatus::QuotaExhausted), None)
+        .unwrap();
+        let plan = load().await;
+        let (search, _) = plan.web_search_with_fallback(true, openai.clone()).unwrap();
+        plan.run(async {
+            let teacher = attempts(BRAVE, true);
+            teacher[0].finish("search", Some(reason), None).await;
+            for key in attempts(BRAVE, false) {
+                key.finish("search", Some(KeyStatus::QuotaExhausted), None)
                     .await;
             }
+            let result = search.search("Synthetic Author", "en").await;
+            assert_eq!(
+                matches!(result, Err(BookSearchError::QuotaExhausted)),
+                reason == KeyStatus::QuotaExhausted
+            );
         })
         .await;
 
-    let plan = load().await;
-    assert!(!plan.has(BRAVE));
-    let (search, fallback) = plan
-        .web_search_with_fallback(true, openai.clone())
-        .expect("cooling keys must not turn off web lookup");
-    assert!(fallback.is_some());
-    // No usable key: Brave fails before sending, which hands over to the fallback.
-    plan.run(async {
-        assert!(attempts(BRAVE, true).is_empty());
-        assert!(attempts(BRAVE, false).is_empty());
-        assert!(search.search("Synthetic Author", "en").await.is_err());
-    })
-    .await;
+        // Reload the persisted cooldowns as a new recommendation would.
+        let plan = load().await;
+        assert!(!plan.has(BRAVE));
+        let (search, fallback) = plan.web_search_with_fallback(true, openai.clone()).unwrap();
+        assert!(fallback.is_some());
+        plan.run(async {
+            assert!(attempts(BRAVE, true).is_empty());
+            assert!(attempts(BRAVE, false).is_empty());
+            let result = search.search("Synthetic Author", "en").await;
+            assert_eq!(
+                matches!(result, Err(BookSearchError::QuotaExhausted)),
+                reason == KeyStatus::QuotaExhausted
+            );
+        })
+        .await;
+    }
 
     assert!(
         load()

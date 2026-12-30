@@ -5,10 +5,11 @@ import { Link } from 'react-router'
 import { Button } from '@/components/vedute/button'
 import { Meta } from '@/components/vedute/meta'
 import { useI18n, useT } from '@/i18n'
+import { api, isApiError } from '@/lib/api'
 import { daysFromToday, formatShortDate, spaceCjk } from '@/lib/format'
 import type { ListedActivity, Page } from '@/lib/types'
-import { useFetch } from '@/lib/use-fetch'
 import { useInterval } from '@/lib/use-interval'
+import { useServerResource } from '@/lib/use-server-resource'
 import { Participation } from './activity-participation'
 
 /** S-04.7（whyhugo 2026-12-30）：3 天內截止才列，最多 3 個。 */
@@ -21,22 +22,32 @@ function closesBefore(now: number): string {
   return new Date(today.getFullYear(), today.getMonth(), today.getDate() + CLOSING_DAYS + 1).toISOString()
 }
 
+/** 截止範圍在送出時才算，跨日後不必另外換請求；一併記下教室，換教室時不會沿用上一間的結果。 */
+async function loadClosingSoon(classroomId: string, signal: AbortSignal) {
+  const query = new URLSearchParams({
+    classroom_id: classroomId, closes_before: closesBefore(Date.now()), limit: String(MAX_ACTIVITIES),
+  })
+  const { items } = await api.get<Page<ListedActivity>>(`/api/activities?${query}`, signal)
+  return { classroomId, items }
+}
+
 /** 列表依建立時間分頁，快截止的活動可能不在第一頁，所以另外向後端取。 */
 export function useClosingSoon(classroomId: string | undefined) {
   const [now, setNow] = useState(Date.now)
-  const { data, error, reload } = useFetch<Page<ListedActivity>>(classroomId
-    ? `/api/activities?${new URLSearchParams({ classroom_id: classroomId, closes_before: closesBefore(now), limit: String(MAX_ACTIVITIES) })}`
-    : null)
-  const isOpen = (activity: ListedActivity, time: number) =>
-    activity.classroom_id === classroomId && !!activity.closes_at && Date.parse(activity.closes_at) > time
-  const activities = data?.items.filter((activity) => isOpen(activity, now)) ?? []
+  const { data, error, loading, reload } = useServerResource(classroomId ?? null, loadClosingSoon)
+  const loaded = data?.classroomId === classroomId ? data?.items : undefined
+  // 後端只回已開放的活動，所以每次都重取，排定開放的活動才會出現；前一次還沒結束就等下一次
   useInterval(() => {
-    const time = Date.now()
-    setNow(time)
-    // 有活動剛截止時重新取，讓下一個快截止的補上
-    if (!activities.every((activity) => isOpen(activity, time))) reload()
+    setNow(Date.now())
+    if (!loading) reload()
   }, 30_000)
-  return { activities, now, error, reload }
+  return {
+    activities: loaded?.filter((activity) => !!activity.closes_at && Date.parse(activity.closes_at) > now) ?? [],
+    now,
+    // 已經有資料時，更新失敗就保留原本的卡片，下次再試
+    error: !loaded && isApiError(error) ? error : undefined,
+    reload,
+  }
 }
 
 export function ClosingSoonCard({ activities, now, detailBase, canExtend, onExtend }: {

@@ -898,7 +898,7 @@ async fn an_unheard_reply_can_be_generated_again(pool: PgPool) {
     record_heard(&v.r.state, v.id, 0).await;
 
     let path = format!("/api/conversations/{}/stream", v.conv);
-    let res = send(&v.r.app, get(&path, Some(&v.a.student))).await;
+    let res = send(&v.r.app, json_req("POST", &path, Some(&v.a.student), None)).await;
     assert_eq!(res.status(), StatusCode::OK);
     text_of(res).await;
     let ai = v.detail().await.into_iter().rfind(|m| m.0 == "ai").unwrap();

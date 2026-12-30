@@ -187,7 +187,7 @@ pub(crate) struct Detail {
     #[serde(flatten)]
     conversation: Conversation,
     messages: Vec<Message>,
-    /// AI 回覆正在產生；可用 `GET /api/conversations/{id}/stream` 接上
+    /// AI 回覆正在產生；可用 `POST /api/conversations/{id}/stream` 接上
     generating: bool,
     /// 伺服器端語音對話已啟用，可連 `GET /api/conversations/{id}/voice`
     voice_realtime: bool,

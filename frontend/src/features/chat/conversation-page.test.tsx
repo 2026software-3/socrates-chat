@@ -537,7 +537,7 @@ describe('ConversationPage: sending', () => {
         reply.enqueue(enc.encode(messageFrame() + delta('寫到一半')))
         return new HttpResponse(body, { headers: { 'Content-Type': 'text/event-stream' } })
       }),
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(delta('完整的回覆'), doneFrame())
       }),
@@ -585,7 +585,7 @@ describe('ConversationPage: sending', () => {
         posts += 1
         return postSse(errorFrame('ai_unavailable'))
       }),
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(delta('第二次成功'), doneFrame())
       }),
@@ -635,7 +635,7 @@ describe('ConversationPage: sending', () => {
     mockDetail(makeDetail({}, [makeMessage({ id: 'm1', content: '還沒被回覆的想法' })]))
     let streams = 0
     server.use(
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(delta('補上的回覆'), doneFrame())
       }),
@@ -767,7 +767,7 @@ describe('ConversationPage: coming back mid-reply', () => {
     mockDetail(makeDetail({ generating: true }, unanswered))
     let streams = 0
     server.use(
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(delta('已產生的部分，'), delta('接著的部分'), doneFrame())
       }),
@@ -789,7 +789,7 @@ describe('ConversationPage: coming back mid-reply', () => {
             : makeDetail({}, [...unanswered, makeMessage({ id: 'm2', role: 'ai', content: '剛存好的回覆' })]),
         )
       }),
-      http.get('/api/conversations/c1/stream', () => apiError(409, 'nothing_to_reply')),
+      http.post('/api/conversations/c1/stream', () => apiError(409, 'nothing_to_reply')),
     )
     renderPage()
     expect(await screen.findByText('剛存好的回覆')).toBeInTheDocument()
@@ -801,7 +801,7 @@ describe('ConversationPage: coming back mid-reply', () => {
     mockDetail(makeDetail({}, unanswered))
     let streams = 0
     server.use(
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(doneFrame())
       }),
@@ -824,13 +824,51 @@ describe('ConversationPage: suggest end', () => {
     await send('新的想法')
     const banner = await screen.findByTestId('suggest-end')
     expect(banner).toHaveTextContent('討論得差不多了')
-    expect(within(banner).getByRole('button', { name: '結束討論' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '結束討論' })).toBeEnabled()
   })
 
   it('shows the banner immediately when the loaded conversation suggests ending', async () => {
     mockDetail(makeDetail({ converge_ready: true, suggest_end: true }))
     renderPage()
     expect(await screen.findByTestId('suggest-end')).toBeInTheDocument()
+  })
+
+  it('explains in visible text what ending does and that the student may go on', async () => {
+    mockDetail(makeDetail({ suggest_end: true }))
+    renderPage()
+    const banner = await screen.findByTestId('suggest-end')
+    expect(banner).toHaveAttribute('role', 'status')
+    const body = within(banner).getByText(/AI 會產生總結/)
+    expect(body).toHaveTextContent('不能再傳送訊息')
+    expect(body).toHaveTextContent('也可以繼續討論')
+    expect(body.closest('.sr-only')).toBeNull()
+    // 說明只有一份，按鈕指向它
+    expect(screen.getAllByText('討論得差不多了')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '結束討論' })).toHaveAccessibleDescription(body.textContent!)
+    expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
+  })
+
+  it('dismisses the guidance while keeping the end action prominent and usable', async () => {
+    mockDetail(makeDetail({ suggest_end: true }))
+    renderPage()
+    const dismiss = await screen.findByRole('button', { name: '關閉收尾提示' })
+    await userEvent.click(dismiss)
+    expect(screen.queryByTestId('suggest-end')).not.toBeInTheDocument()
+    const end = screen.getByRole('button', { name: '結束討論' })
+    expect(end).toHaveAttribute('data-vedute-variant', 'primary')
+    expect(end).not.toHaveAttribute('aria-describedby')
+    expect(end).toHaveFocus()
+    await userEvent.click(end)
+    expect(await screen.findByRole('alertdialog')).toBeVisible()
+  })
+
+  it('lets the student end at any time without the guidance', async () => {
+    mockDetail(makeDetail({ suggest_end: false }))
+    renderPage()
+    const end = await screen.findByRole('button', { name: '結束討論' })
+    expect(end).toBeEnabled()
+    expect(end).not.toHaveAttribute('aria-describedby')
+    expect(screen.queryByText('討論得差不多了')).not.toBeInTheDocument()
   })
 
   // 維度對話已收斂但六維還沒問完：AI 還會繼續發問，不催學生結束（staging 2026-12-08）
