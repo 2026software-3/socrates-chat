@@ -2,15 +2,14 @@ import { TopicBooksDialog } from '@/features/books/book-list'
 import { Ban, BookOpen, ChartNoAxesCombined, CircleCheck, Pencil } from 'lucide-react'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { Page } from '@/components/page'
-import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
+import { BookDialog, BookDialogActions } from '@/components/vedute/book-dialog'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { Field } from '@/components/vedute/field'
+import { LengthNote } from '@/components/vedute/length-note'
 import { MoreMenu } from '@/components/vedute/more-menu'
 import { Pagination } from '@/components/vedute/pagination'
 import { Select } from '@/components/vedute/select'
@@ -22,6 +21,7 @@ import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { translateInBrowser } from '@/lib/browser-translator'
 import { api, isApiError } from '@/lib/api'
+import { LIMITS, overLimit, translationLimit } from '@/lib/limits'
 import type { Topic } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { GuidingQuestionsField } from './guiding-questions-field'
@@ -56,7 +56,7 @@ function TopicForm({
   submitLabel: string
   pendingLabel: string
   onSubmit: (v: TopicInput) => Promise<void>
-  onCancel?: () => void
+  onCancel: () => void
 }) {
   const t = useT()
   const [v, setV] = useState(initial)
@@ -68,9 +68,16 @@ function TopicForm({
     ...cleanQuestions(v.questions).map((source) => ({ key: `q:${source}`, source, changed: !initial.questions.includes(source) })),
   ].filter((field) => field.source)
 
+  const tooLong = overLimit(v.title, LIMITS.title, initial.title) ||
+    v.questions.some((question) => overLimit(question, LIMITS.guidingQuestion)) ||
+    fields.some((field) => !field.changed && (['en', 'es'] as const).some((language) => overLimit(
+      v.translations?.[language]?.[field.key] ?? '', translationLimit(field.key, field.source),
+      initial.translations?.[language]?.[field.key],
+    )))
+
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (pending || !v.title.trim()) return
+    if (pending || !v.title.trim() || tooLong) return
     setPending(true)
     setError(undefined)
     try {
@@ -80,7 +87,9 @@ function TopicForm({
         const values: Record<string, string> = {}
         const generated = changed.length ? await translateTopicFields(language, changed.map((f) => f.source)) : null
         changed.forEach((field, index) => {
-          if (generated?.[index]) values[field.key] = generated[index]
+          const value = generated?.[index]
+          // 瀏覽器譯文過長時不送，改由後端翻譯；否則整份題目會存不進去
+          if (value && !overLimit(value, translationLimit(field.key, field.source))) values[field.key] = value
         })
         for (const field of fields.filter((f) => !f.changed)) {
           const edited = v.translations?.[language]?.[field.key]?.trim()
@@ -98,52 +107,48 @@ function TopicForm({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3" noValidate>
+    <form onSubmit={submit} className="min-w-0 space-y-4" noValidate>
+      <div className="space-y-3">
       <div className="space-y-1.5">
         <Label htmlFor={`${idPrefix}-title`}>{t('admin.topics.titleLabel')}</Label>
         <Input
           id={`${idPrefix}-title`}
+          className="h-11"
           value={v.title}
           required
           aria-invalid={error ? true : undefined}
           onChange={(e) => setV({ ...v, title: e.target.value })}
         />
+        <LengthNote value={v.title} limit={LIMITS.title} saved={initial.title} />
       </div>
       <GuidingQuestionsField idPrefix={idPrefix} value={v.questions} onChange={(questions) => setV({ ...v, questions })} />
       {initial.title && fields.some((field) => field.changed) && <p role="status">{t('admin.topics.overwriteTranslations')}</p>}
       {initial.title && (['en', 'es'] as const).map((language) => (
-        <fieldset key={language} className="space-y-2">
+        <fieldset key={language} className="min-w-0 space-y-2 wrap-anywhere">
           <legend>{language === 'en' ? 'English' : 'Español'}</legend>
           {fields.filter((field) => !field.changed).map((field, index) => (
             <label key={index} className="block">
               {field.source}
-              <Input aria-label={`${language} — ${field.source}`}
+              <Input className="h-11" aria-label={`${language} — ${field.source}`}
                 placeholder={t('admin.topics.pendingTranslation')}
                 value={v.translations?.[language]?.[field.key] ?? ''}
                 onChange={(e) => setV({ ...v, translations: { ...v.translations,
                   [language]: { ...v.translations?.[language], [field.key]: e.target.value },
                 } })} />
+              <LengthNote value={v.translations?.[language]?.[field.key] ?? ''} limit={translationLimit(field.key, field.source)}
+                saved={initial.translations?.[language]?.[field.key]} />
             </label>
           ))}
         </fieldset>
       ))}
-      <div aria-live="polite">
-        {error ? (
-          <Alert variant="destructive" role="alert">
-            <AlertTitle>{errorText(t, error)}</AlertTitle>
-          </Alert>
-        ) : null}
       </div>
-      <div className="flex gap-2">
-        <Button type="submit" disabled={pending || !v.title.trim()}>
-          {pending ? pendingLabel : submitLabel}
-        </Button>
-        {onCancel ? (
-          <Button type="button" variant="outline" disabled={pending} onClick={onCancel}>
-            {t('common.cancel')}
-          </Button>
-        ) : null}
-      </div>
+      <BookDialogActions>
+        <div aria-live="polite" className="w-full empty:hidden">
+          {error ? <VeduteAlert kind="error">{errorText(t, error)}</VeduteAlert> : null}
+        </div>
+        <VeduteButton variant="quiet" disabled={pending} onClick={onCancel}>{t('common.cancel')}</VeduteButton>
+        <VeduteButton type="submit" disabled={pending || !v.title.trim()}>{pending ? pendingLabel : submitLabel}</VeduteButton>
+      </BookDialogActions>
     </form>
   )
 }
@@ -254,7 +259,7 @@ export function TopicsPage() {
   return (
     <Page
       title={t('admin.topics.title')}
-      description={<span className="hidden md:inline">{t('admin.topics.intro')}</span>}
+      hint={t('admin.topics.intro')}
     >
       <div className="max-w-5xl space-y-6">
         <div className="grid items-center gap-4 md:grid-cols-2">
@@ -342,15 +347,15 @@ export function TopicsPage() {
                       <DirectoryRow
                         variant="topic"
                         tone={topic.is_active ? 'topic' : 'inactive'}
-                        stamp={<Stamp prefix="QVAEST." numeral={numerals.get(topic.id) ?? 0} tone="caeruleum" />}
+                        stamp={<Stamp prefix="ΖΗΤ." numeral={numerals.get(topic.id) ?? 0} tone="caeruleum" />}
                         title={title}
                         status={<StatusChip tone={topic.is_active ? 'active' : 'inactive'}>{t(topic.is_active ? 'admin.topics.active' : 'admin.topics.inactive')}</StatusChip>}
                         actions={
                           <>
-                            <VeduteButton variant="icon" aria-label={editLabel} title={editLabel} onClick={() => setEditing(topic)}>
+                            <VeduteButton variant="icon" aria-label={editLabel} onClick={() => setEditing(topic)}>
                               <Pencil aria-hidden="true" />
                             </VeduteButton>
-                            <VeduteButton variant="icon" aria-label={toggleLabel} title={toggleLabel}
+                            <VeduteButton variant="icon" aria-label={toggleLabel}
                               disabled={toggling.has(topic.id)} onClick={() => {
                                 confirmedAt.current = { id: topic.id, index }
                                 setConfirming({ topic, next: !topic.is_active })
@@ -386,12 +391,8 @@ export function TopicsPage() {
         ) : null}
       </div>
 
-      <Dialog open={creating} onOpenChange={setCreating}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>{t('admin.topics.create')}</DialogTitle>
-            <DialogDescription>{t('admin.topics.createDesc')}</DialogDescription>
-          </DialogHeader>
+      {creating ? (
+        <BookDialog title={t('admin.topics.create')} description={t('admin.topics.createDesc')} close={() => setCreating(false)}>
           <TopicForm
             idPrefix="create"
             initial={{ title: '', questions: [] }}
@@ -400,8 +401,8 @@ export function TopicsPage() {
             onSubmit={create}
             onCancel={() => setCreating(false)}
           />
-        </DialogContent>
-      </Dialog>
+        </BookDialog>
+      ) : null}
 
       {confirming ? (
         <ConfirmDialog
@@ -430,25 +431,18 @@ export function TopicsPage() {
 
       {reviewing ? <TopicDimensionsDialog key={reviewing.id} topic={reviewing} close={() => setReviewing(undefined)} /> : null}
 
-      <Dialog open={editing !== undefined} onOpenChange={(o) => !o && setEditing(undefined)}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>{t('admin.topics.editTitle')}</DialogTitle>
-            <DialogDescription>{t('admin.topics.editDesc')}</DialogDescription>
-          </DialogHeader>
-          {editing ? (
-            <TopicForm
-              key={editing.id}
-              idPrefix="edit"
-              initial={{ title: editing.title, questions: editing.guiding_questions ?? [], translations: editing.translations }}
-              submitLabel={t('common.save')}
-              pendingLabel={t('admin.topics.saving')}
-              onSubmit={(v) => edit(editing, v)}
-              onCancel={() => setEditing(undefined)}
-            />
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      {editing ? (
+        <BookDialog key={editing.id} title={t('admin.topics.editTitle')} description={t('admin.topics.editDesc')} close={() => setEditing(undefined)}>
+          <TopicForm
+            idPrefix="edit"
+            initial={{ title: editing.title, questions: editing.guiding_questions ?? [], translations: editing.translations }}
+            submitLabel={t('common.save')}
+            pendingLabel={t('admin.topics.saving')}
+            onSubmit={(v) => edit(editing, v)}
+            onCancel={() => setEditing(undefined)}
+          />
+        </BookDialog>
+      ) : null}
       <Toast notification={notification} dismissLabel={t('admin.topics.dismissToast')} onDismiss={(id) => {
         setNotification((current) => current?.id === id ? null : current)
       }} />

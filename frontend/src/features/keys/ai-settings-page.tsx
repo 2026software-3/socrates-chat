@@ -7,6 +7,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { UsagePanel } from '@/features/keys/usage-panel'
 import { errorText, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
@@ -34,7 +35,7 @@ export function ClassroomAiSettingsPage() {
   const [settingsData, providersData, keysData] = [settings.data, providers.data, keys.data]
   const ready = settingsData && providersData && keysData && classrooms.data
   return (
-    <Page title={title} description={classroom?.name} crumbs={[{ label: t('aiSettings.back'), to: back }, { label: title }]}>
+    <Page title={title} description={classroom?.name} hint={t('aiSettings.intro')} crumbs={[{ label: t('aiSettings.back'), to: back }, { label: title }]}>
       {failed ? (
         <ErrorBlock
           error={failed}
@@ -49,8 +50,9 @@ export function ClassroomAiSettingsPage() {
         <LoadingBlock />
       ) : (
         <>
-          <p className="text-muted-foreground text-sm">{t('aiSettings.intro')}</p>
           <SettingsForm
+            key={classroomId}
+            reloading={settings.loading}
             classroomId={classroomId}
             settings={settingsData}
             providers={providersData}
@@ -80,6 +82,7 @@ function SettingsForm({
   providers,
   keys,
   archived,
+  reloading,
   onSaved,
 }: {
   classroomId: string
@@ -87,26 +90,43 @@ function SettingsForm({
   providers: AiProvider[]
   keys: TeacherKey[]
   archived: boolean
+  reloading: boolean
   onSaved: () => void
 }) {
   const t = useT()
-  const [primary, setPrimary] = useState<ModelRef>(settings.primary ?? EMPTY)
-  const [fallbacks, setFallbacks] = useState<ModelRef[]>(settings.fallbacks)
+  const [draft, setDraft] = useState<{ primary: ModelRef; fallbacks: ModelRef[] }>()
+  const primary = draft?.primary ?? settings.primary ?? EMPTY
+  const fallbacks = draft?.fallbacks ?? settings.fallbacks
+  function editModels(next: ModelRef, backups: ModelRef[]) {
+    setDraft({ primary: next, fallbacks: backups })
+    setSubmitted(undefined)
+  }
   const [confirmed, setConfirmed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<unknown>()
-  const [saved, setSaved] = useState(false)
+  const [submitted, setSubmitted] = useState<ModelRef[]>()
+  const [verified, setVerified] = useState(false)
   const { running: verifying, watch } = useWatchedJob(
     'classroom_ai_verify',
     (scope) => scope.classroom_id === classroomId,
     (outcome) => {
       if (!outcome.ok) return setError(outcome.error)
-      setSaved(true)
+      setVerified(true)
       setConfirmed(false)
       onSaved()
     },
   )
-  const saving = submitting || verifying
+  const saving = submitting || verifying || reloading
+  // S-20 can return another tab's pending job. Only the settings read back after
+  // verification establish which ordered model list actually took effect.
+  const effective = [settings.primary, ...settings.fallbacks]
+  const checked = verified && !saving && submitted
+  const matches = checked && checked.length === effective.length && checked.every((model, i) =>
+    model.provider === effective[i]?.provider && model.model === effective[i]?.model,
+  )
+  // After leaving and returning, the form has no submission or draft of its own and
+  // already shows the settings that took effect.
+  const resumed = verified && !saving && !submitted && !draft
 
   const names = useMemo(() => new Map(providers.map((p) => [p.id, p.name])), [providers])
   const nameOf = (id: string) => names.get(id) ?? id
@@ -116,26 +136,32 @@ function SettingsForm({
   const filled = chosen.every((m) => m.provider && m.model.trim())
   const missingKey = [...new Set(chosen.map((m) => m.provider).filter((p) => p && !haveKey.has(p)))]
   const needConfirm = [...new Set(chosen.map((m) => m.provider).filter((p) => p && !settings.confirmed_providers.includes(p)))]
+  const gatewayText = (ids: string[]) => {
+    const gateways = providers.filter((p) => p.gateway && ids.includes(p.id))
+    return gateways.length > 0 ? ` ${t('aiSettings.confirmGateway', { providers: gateways.map((p) => p.name).join('、') })}` : ''
+  }
   const canSave = !archived && !saving && filled && missingKey.length === 0 && (needConfirm.length === 0 || confirmed)
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     if (!canSave) return
+    const models = chosen.map((m) => ({ provider: m.provider, model: m.model.trim() }))
+    setDraft({ primary, fallbacks })
+    setSubmitted(models)
     setSubmitting(true)
     setError(undefined)
-    setSaved(false)
+    setVerified(false)
     try {
       const result = await api.put<{ job_id?: string }>(`/api/classrooms/${encodeURIComponent(classroomId)}/ai-settings`, {
-        provider: primary.provider,
-        model: primary.model.trim(),
-        fallbacks: fallbacks.map((m) => ({ provider: m.provider, model: m.model.trim() })),
+        ...models[0],
+        fallbacks: models.slice(1),
         data_flow_confirmed: needConfirm.length === 0 || confirmed,
       })
       if (result?.job_id) {
         watch(result.job_id)
         wakeAiJobs()
       } else {
-        setSaved(true)
+        setVerified(true)
         setConfirmed(false)
         onSaved()
       }
@@ -172,11 +198,17 @@ function SettingsForm({
         idPrefix="primary"
         value={primary}
         providers={providers}
-        disabled={archived}
-        onChange={(patch) => setPrimary((p) => ({ ...p, ...patch }))}
+        disabled={archived || saving}
+        onChange={(patch) => editModels({ ...primary, ...patch }, fallbacks)}
       />
 
-      <FallbackFields help={t('aiSettings.fallbackHelp')} value={fallbacks} providers={providers} disabled={archived} onChange={setFallbacks} />
+      <FallbackFields
+        help={t('aiSettings.fallbackHelp')}
+        value={fallbacks}
+        providers={providers}
+        disabled={archived || saving}
+        onChange={(value) => editModels(primary, value)}
+      />
 
       <p className="text-muted-foreground text-xs">{t('aiSettings.disclaimer')}</p>
 
@@ -193,11 +225,17 @@ function SettingsForm({
 
       {needConfirm.length > 0 ? (
         <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={confirmed} disabled={archived} onChange={(e) => setConfirmed(e.target.checked)} />
-          <span>{t('aiSettings.confirm', { providers: needConfirm.map(nameOf).join('、') })}</span>
+          <input type="checkbox" className="mt-1" checked={confirmed} disabled={archived || saving} onChange={(e) => setConfirmed(e.target.checked)} />
+          <span>
+            {t('aiSettings.confirm', { providers: needConfirm.map(nameOf).join('、') })}
+            {gatewayText(needConfirm)}
+          </span>
         </label>
       ) : settings.confirmed_providers.length > 0 ? (
-        <p className="text-muted-foreground text-xs">{t('aiSettings.confirmed', { providers: settings.confirmed_providers.map(nameOf).join('、') })}</p>
+        <p className="text-muted-foreground text-xs">
+          {t('aiSettings.confirmed', { providers: settings.confirmed_providers.map(nameOf).join('、') })}
+          {gatewayText(settings.confirmed_providers)}
+        </p>
       ) : null}
 
       <p className="text-muted-foreground text-xs">{t('aiSettings.verifyNotice')}</p>
@@ -209,7 +247,12 @@ function SettingsForm({
             </AlertTitle>
           </Alert>
         ) : null}
-        {saved ? (
+        {checked && !matches ? (
+          <Alert variant="destructive" role="alert">
+            <AlertTitle>{t('aiSettings.mismatch')}</AlertTitle>
+          </Alert>
+        ) : null}
+        {matches || resumed ? (
           <p role="status" className="text-sm text-green-700 dark:text-green-400">
             {t('aiSettings.saved')}
           </p>
@@ -259,9 +302,9 @@ export function FallbackFields({
   }
   return (
     <section className="space-y-3" aria-label={t('aiSettings.fallbacks')}>
-      <div>
+      <div className="flex items-center gap-2">
         <Title className="text-base font-medium">{t('aiSettings.fallbacks')}</Title>
-        <p className="text-muted-foreground text-xs">{help}</p>
+        <InfoHint label={t('common.hint.about', { topic: t('aiSettings.fallbacks') })}>{help}</InfoHint>
       </div>
       {value.map((m, i) => (
         <div key={i} className="space-y-2 rounded-md border p-3">
@@ -338,13 +381,15 @@ export function ModelFields({
   const listUnavailable = Boolean(value.provider) && list.data?.provider === value.provider && list.data.status === 'unavailable'
   const listId = `${idPrefix}-model-list`
   const noteId = `${idPrefix}-model-note`
+  const gateway = providers.find((p) => p.id === value.provider && p.gateway)
+  const gatewayId = `${idPrefix}-gateway-note`
   return (
     <fieldset className="space-y-3" disabled={disabled}>
       {legend ? <legend className="text-base font-medium">{legend}</legend> : null}
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor={`${idPrefix}-provider`}>{t('aiSettings.provider')}</Label>
-          <select id={`${idPrefix}-provider`} className={nativeSelectClass} value={value.provider} onChange={(e) => onChange({ provider: e.target.value })}>
+          <select id={`${idPrefix}-provider`} className={nativeSelectClass} value={value.provider} aria-describedby={gateway ? gatewayId : undefined} onChange={(e) => onChange({ provider: e.target.value })}>
             <option value="">{t('aiSettings.providerPlaceholder')}</option>
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
@@ -352,9 +397,19 @@ export function ModelFields({
               </option>
             ))}
           </select>
+          {gateway ? (
+            <p id={gatewayId} className="text-muted-foreground text-xs">
+              {t('aiSettings.gatewayNote', { provider: gateway.name })}
+            </p>
+          ) : null}
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor={`${idPrefix}-model`}>{t('aiSettings.model')}</Label>
+          <div className="flex items-center gap-2">
+            <Label htmlFor={`${idPrefix}-model`}>{t('aiSettings.model')}</Label>
+            {suggestions.length > 0 ? (
+              <InfoHint label={t('common.hint.about', { topic: t('aiSettings.model') })}>{t('aiSettings.modelListHint')}</InfoHint>
+            ) : null}
+          </div>
           <Input
             id={`${idPrefix}-model`}
             autoComplete="off"
@@ -363,7 +418,7 @@ export function ModelFields({
             value={value.model}
             placeholder={t('aiSettings.modelPlaceholder')}
             list={suggestions.length > 0 ? listId : undefined}
-            aria-describedby={suggestions.length > 0 || listUnavailable ? noteId : undefined}
+            aria-describedby={listUnavailable ? noteId : undefined}
             onChange={(e) => onChange({ model: e.target.value })}
           />
           {suggestions.length > 0 ? (
@@ -373,11 +428,7 @@ export function ModelFields({
               ))}
             </datalist>
           ) : null}
-          {suggestions.length > 0 ? (
-            <p id={noteId} className="text-muted-foreground text-xs">
-              {t('aiSettings.modelListHint')}
-            </p>
-          ) : listUnavailable ? (
+          {listUnavailable ? (
             <p id={noteId} className="text-muted-foreground text-xs">
               {t('aiSettings.modelListUnavailable')}
             </p>

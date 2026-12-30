@@ -34,7 +34,7 @@ describe('classroom AI provider', () => {
 
   it('shows the classroom provider name and opens the privacy explanation from InfoHint', async () => {
     server.use(http.get('/api/classrooms/room/ai-provider', () => HttpResponse.json({
-      provider: { id: 'openai', name: 'OpenAI' },
+      provider: { id: 'openai', name: 'OpenAI', gateway: false },
     })))
     setup([activity('合成活動')])
 
@@ -46,6 +46,14 @@ describe('classroom AI provider', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(privacy)
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('says that a gateway passes conversations on to other companies', async () => {
+    server.use(http.get('/api/classrooms/room/ai-provider', () => HttpResponse.json({
+      provider: { id: 'openrouter', name: 'OpenRouter', gateway: true },
+    })))
+    setup([activity('合成活動')])
+    expect(await screen.findByText('本教室的 AI 由 OpenRouter 提供；對話會再轉給實際執行模型的其他公司。')).toBeInTheDocument()
   })
 
   it('keeps the general privacy explanation when no provider is configured', async () => {
@@ -250,6 +258,23 @@ it('recommends the nearest unfinished deadline and distinguishes unavailable his
   await userEvent.click(screen.getByRole('tab', { name: /^已結束/ }))
   await userEvent.click(screen.getByRole('button', { name: '注意' }))
   expect(await screen.findByRole('tooltip')).toHaveTextContent('目前無法取得完整的已結束活動清單。')
+})
+
+it.each([
+  // 用日曆日計算：離截止 41 天又幾小時是 41 天，不進位成 42 天
+  ['2026-12-26T15:49:00', '2027-02-05T18:00:00', '下一步・還有 41 天截止', /・還有 41 天$/],
+  ['2026-12-26T23:00:00', '2026-12-27T08:00:00', '下一步・還有 1 天截止', /・還有 1 天$/],
+  ['2026-12-26T09:00:00', '2026-12-26T18:00:00', '下一步・今天截止', /・今天截止$/],
+])('counts the same calendar days in the next card and the list (%s to %s)', (now, closesAt, card, row) => {
+  vi.useFakeTimers({ now: new Date(now), toFake: ['Date'] })
+  try {
+    mockMe(makeMe({ student: true }))
+    renderApp(<ClassroomActivityList activities={[activity('合成活動', { closes_at: new Date(closesAt).toISOString() })]} onStart={vi.fn()} />)
+    expect(within(screen.getByRole('region', { name: '下一步' })).getByText(card)).toBeInTheDocument()
+    expect(within(screen.getByRole('tabpanel')).getByText(row)).toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('shows a locked upcoming activity, hides drafts and individually archived activities, and protects ended actions', async () => {

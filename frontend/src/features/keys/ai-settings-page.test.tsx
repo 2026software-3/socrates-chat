@@ -9,9 +9,10 @@ import { server } from '@/test/server'
 const CID = '11111111-1111-4111-8111-111111111111'
 const ROUTE = `/teacher/classrooms/${CID}/ai`
 const providers = [
-  { id: 'openai', name: 'OpenAI' },
-  { id: 'anthropic', name: 'Anthropic' },
-  { id: 'deepseek', name: 'DeepSeek' },
+  { id: 'openai', name: 'OpenAI', gateway: false },
+  { id: 'anthropic', name: 'Anthropic', gateway: false },
+  { id: 'deepseek', name: 'DeepSeek', gateway: false },
+  { id: 'openrouter', name: 'OpenRouter', gateway: true },
 ]
 const classroom = (over: Partial<Classroom> = {}): Classroom => ({
   id: CID,
@@ -44,14 +45,17 @@ const emptyUsage = { range: '7d', totals: { requests: 0, input_tokens: 0, output
 
 function mockSettings(settings: ClassroomAiSettings, opts: { keys?: string[]; archived?: boolean } = {}) {
   const puts: unknown[] = []
+  let effective = settings
   server.use(
     http.get('/api/classrooms', () => HttpResponse.json([classroom({ is_archived: opts.archived ?? false })])),
     http.get('/api/teacher/ai-providers', () => HttpResponse.json(providers)),
     http.get('/api/teacher/keys', () => HttpResponse.json((opts.keys ?? ['openai', 'anthropic', 'deepseek']).map(key))),
-    http.get(`/api/classrooms/${CID}/ai-settings`, () => HttpResponse.json(settings)),
+    http.get(`/api/classrooms/${CID}/ai-settings`, () => HttpResponse.json(effective)),
     http.get(`/api/classrooms/${CID}/ai-usage`, () => HttpResponse.json(emptyUsage)),
     http.put(`/api/classrooms/${CID}/ai-settings`, async ({ request }) => {
-      puts.push(await request.json())
+      const body = await request.json() as { provider: string; model: string; fallbacks: ClassroomAiSettings['fallbacks'] }
+      puts.push(body)
+      effective = { ...settings, transitional: false, primary: { provider: body.provider, model: body.model }, fallbacks: body.fallbacks }
       return HttpResponse.json({ job_id: 'j-default', status: 'pending' }, { status: 202 })
     }),
     http.get('/api/ai-jobs/j-default', () => HttpResponse.json(aiJob('j-default', 'ready'))),
@@ -92,7 +96,7 @@ describe('ClassroomAiSettingsPage', () => {
     await open()
     expect(await screen.findByDisplayValue('gpt-main')).toBeInTheDocument()
     expect(screen.getByDisplayValue('claude-fb')).toBeInTheDocument()
-    expect(screen.getByText(/系統不保證自由輸入的模型的表現/)).toBeInTheDocument()
+    expect(screen.getByText('自行輸入的模型，系統不保證表現。')).toBeInTheDocument()
     expect(screen.queryByText(/目前沿用系統 key/)).not.toBeInTheDocument()
     expect(screen.queryByText('這間教室還沒有設定模型')).not.toBeInTheDocument()
   })
@@ -113,7 +117,8 @@ describe('ClassroomAiSettingsPage', () => {
     expect(model).not.toHaveAttribute('list')
 
     await userEvent.selectOptions(screen.getByLabelText('供應商'), 'openai')
-    expect(await screen.findByText(/可從供應商目前列出的模型中選擇/)).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: '模型 ID說明' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('可從供應商目前列出的模型中選擇')
     expect(asked).toEqual(['openai'])
     const listId = model.getAttribute('list') ?? ''
     const options = Array.from(document.querySelectorAll(`datalist#${listId} option`)).map((o) => o.getAttribute('value'))
@@ -195,6 +200,19 @@ describe('ClassroomAiSettingsPage', () => {
     expect(screen.getByRole('checkbox', { name: /送往 DeepSeek/ })).toBeInTheDocument()
   })
 
+  it('says that a gateway passes conversations on to other companies before the teacher confirms', async () => {
+    mockSettings(transitional, { keys: ['openai', 'openrouter'] })
+    await open()
+    const provider = await screen.findByLabelText('供應商')
+    await userEvent.selectOptions(provider, 'openai')
+    expect(screen.queryByText(/實際執行模型的其他公司/)).not.toBeInTheDocument()
+    await userEvent.selectOptions(provider, 'openrouter')
+    expect(provider).toHaveAccessibleDescription(/OpenRouter 會把對話再轉給實際執行模型的其他公司。只能用支援 JSON schema/)
+    expect(
+      screen.getByRole('checkbox', { name: /送往 OpenRouter，我已確認.*OpenRouter 會再把對話轉給實際執行模型的其他公司/ }),
+    ).toBeInTheDocument()
+  })
+
   it('adds, orders and removes at most three fallbacks', async () => {
     const puts = mockSettings({ ...configured, fallbacks: [], confirmed_providers: ['openai', 'anthropic', 'deepseek'] })
     await open()
@@ -238,6 +256,35 @@ describe('ClassroomAiSettingsPage', () => {
     expect(within(alert).getByRole('link', { name: '前往 key 管理' })).toHaveAttribute('href', '/teacher/keys')
     expect(screen.getByRole('button', { name: '驗證並儲存' })).toBeDisabled()
   })
+
+  it('does not report a different submission as saved when the classroom job is shared', async () => {
+    mockSettings(configured)
+    server.use(
+      http.put(`/api/classrooms/${CID}/ai-settings`, () => HttpResponse.json({ job_id: 'shared', status: 'pending' })),
+      http.get('/api/ai-jobs/shared', () => HttpResponse.json(aiJob('shared', 'ready'))),
+    )
+    await open()
+    const model = await screen.findByDisplayValue('claude-fb')
+    await userEvent.type(model, '-other')
+    await userEvent.click(screen.getByRole('button', { name: '驗證並儲存' }))
+    expect(await screen.findByText(/目前生效的模型與本次提交不同/)).toBeInTheDocument()
+    expect(screen.queryByText('已儲存。')).not.toBeInTheDocument()
+    expect(model).toHaveValue('claude-fb-other')
+  })
+
+  it('confirms the save after the teacher leaves and returns during verification', async () => {
+    mockSettings(configured)
+    let polls = 0
+    const job = (status: 'pending' | 'ready') => aiJob('resumed', status, { kind: 'classroom_ai_verify', label_key: 'jobs.classroom_ai_verify' })
+    server.use(
+      http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: [job('pending')] })),
+      http.get('/api/ai-jobs/resumed', () => HttpResponse.json(job(polls++ < 1 ? 'pending' : 'ready'))),
+    )
+    await open()
+    expect(await screen.findByRole('button', { name: '驗證中…' })).toBeDisabled()
+    expect(await screen.findByText('已儲存。', {}, { timeout: 8000 })).toBeInTheDocument()
+    expect(screen.queryByText(/目前生效的模型與本次提交不同/)).not.toBeInTheDocument()
+  }, 15_000)
 
   it('verifies in the background: waits for the job, then reloads and shows it saved (S-20)', async () => {
     let polls = 0
@@ -310,7 +357,7 @@ describe('ClassroomAiSettingsPage', () => {
     )
     await open()
     expect(await screen.findByRole('row', { name: /OpenAI \/ gpt-main/ })).toHaveTextContent('40')
-    expect(screen.getByText(/不顯示金額/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/\$/)
   })
 
   it('shows a load error with retry', async () => {

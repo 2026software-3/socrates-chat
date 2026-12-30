@@ -450,6 +450,85 @@ async fn history_never_returns_ledger_ids_or_reasons(pool: PgPool) {
     assert!(!body.to_string().contains("secret-reason"));
 }
 
+#[tokio::test]
+async fn history_preserves_legacy_order_and_appends_new_postings() {
+    common::with_empty_test_db(|pool| async move {
+        let migrations = sqlx::migrate!();
+        migrations.run_to(20261227040000, &pool).await.unwrap();
+        let (app, a, student) = seeded(&pool).await;
+        // Legacy rows were ordered by timestamp even when inserted out of order.
+        insert_at(
+            &pool,
+            student,
+            ("conversation", "second"),
+            20,
+            "now() + interval '2 days'",
+        )
+        .await;
+        insert_at(
+            &pool,
+            student,
+            ("conversation", "first"),
+            10,
+            "now() + interval '1 day'",
+        )
+        .await;
+        migrations.run(&pool).await.unwrap();
+        assert!(record(&pool, &conversation_entry(student, "new")).await);
+        let items = all_items(&app, "/api/points/history?limit=1", &a.student).await;
+        assert_eq!(
+            summarize(&items),
+            expected(&[
+                ("conversation", 10, 40),
+                ("conversation", 20, 30),
+                ("conversation", 10, 10)
+            ])
+        );
+    })
+    .await;
+}
+
+#[sqlx::test]
+async fn history_orders_purchase_before_its_reward_across_pages(pool: PgPool) {
+    let (app, a, student) = seeded(&pool).await;
+    insert_at(
+        &pool,
+        student,
+        ("conversation", "initial"),
+        50,
+        "now() - interval '1 day'",
+    )
+    .await;
+    let mut tx = pool.begin().await.unwrap();
+    for (id, source, delta, price) in [
+        (Uuid::from_u128(2), "purchase", -30, Some(30)),
+        (Uuid::from_u128(1), "achievement", 5, None),
+    ] {
+        sqlx::query(
+            "INSERT INTO point_ledger (id,user_id,delta,reason,source_type,source_id,unit_price)
+                     VALUES ($1,$2,$3,'test',$4,'synthetic',$5)",
+        )
+        .bind(id)
+        .bind(student)
+        .bind(delta)
+        .bind(source)
+        .bind(price)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let items = all_items(&app, "/api/points/history?limit=1", &a.student).await;
+    assert_eq!(
+        summarize(&items),
+        expected(&[
+            ("achievement", 5, 25),
+            ("purchase", -30, 20),
+            ("conversation", 50, 50)
+        ])
+    );
+}
+
 #[sqlx::test]
 async fn history_pages_keep_order_and_balance_even_with_equal_timestamps(pool: PgPool) {
     let (app, a, student) = seeded(&pool).await;

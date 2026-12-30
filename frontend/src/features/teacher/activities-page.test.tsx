@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { classroom, mockClassrooms, ROOM_A, renderTeacherPage } from '@/features/teacher/test-helpers'
 import type { Activity, ListedActivity, Topic } from '@/lib/types'
@@ -162,7 +162,9 @@ describe('Vedute classroom activity management', () => {
     const rooms: (string | null)[] = []
     mockList([])
     server.use(http.get('/api/activities', ({ request }) => {
-      rooms.push(new URL(request.url).searchParams.get('classroom_id'))
+      const query = new URL(request.url).searchParams
+      if (query.has('closes_before')) return pageOf([])
+      rooms.push(query.get('classroom_id'))
       return rooms.length === 1 ? apiError(500, 'internal') : pageOf([act()])
     }))
     setupInClassroom()
@@ -549,6 +551,24 @@ describe('ActivitiesPanel', () => {
     await userEvent.type(screen.getByLabelText('活動標題'), '   ')
     await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
     expect(await screen.findByText('請輸入活動標題。')).toBeInTheDocument()
+    expect(posted).toBe(false)
+  })
+
+  it('does not submit a title or description over the limit', async () => {
+    let posted = false
+    server.use(
+      http.get('/api/topics', () => HttpResponse.json(topics)),
+      http.get('/api/activities', () => pageOf([])),
+      http.post('/api/activities', () => { posted = true; return HttpResponse.json(act(), { status: 201 }) }),
+    )
+    setup()
+    await screen.findByText('還沒有任何討論活動，請先建立一個。')
+    await openCreate()
+    const title = screen.getByLabelText('活動標題')
+    fireEvent.change(title, { target: { value: '活'.repeat(101) } })
+    await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
+    expect(title).toHaveAccessibleDescription('目前 101 字，最多 100 字，請縮短後再送出。')
+    expect(title).toHaveValue('活'.repeat(101))
     expect(posted).toBe(false)
   })
 
@@ -1029,6 +1049,63 @@ describe('ActivitiesPanel', () => {
     await confirmAs('確認重新開放')
     await waitFor(() => expect(calls).toEqual(['publish', 'close', 'publish']))
     expect(await within(screen.getByRole('list', { name: '所有活動' })).findByText('進行中')).toBeInTheDocument()
+  })
+
+  it('rechecks the deadline if the teacher waits before confirming reopening', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-02T01:00:00Z'), toFake: ['Date'] })
+    try {
+      const deadline = '2026-11-02T02:00:00Z'
+      mockList([act({ status: 'closed', closes_at: deadline })])
+      setup()
+      await userEvent.click(await screen.findByRole('button', { name: '重新開放' }))
+      await screen.findByRole('button', { name: '確認重新開放' })
+      vi.setSystemTime(new Date(deadline))
+      await confirmAs('確認重新開放')
+      const warning = await screen.findByRole('alertdialog', { name: '截止時間已過' })
+      expect(within(warning).getByRole('button', { name: '取消' })).toHaveFocus()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    { status: 'closed' as const, button: '重新開放' },
+    { status: 'draft' as const, button: '發布' },
+  ])('asks for a new deadline before $button when the closing time has passed', async ({ status, button }) => {
+    let closesAt: string | null = '2020-02-01T00:00:00Z'
+    let published = 0
+    let body: unknown
+    server.use(
+      http.get('/api/topics', () => HttpResponse.json(topics)),
+      http.get('/api/activities', () => pageOf([act({ status, closes_at: closesAt, title: closesAt ? '第一週討論' : '已清除截止' })])),
+      http.patch('/api/activities/a1', async ({ request }) => {
+        body = await request.json()
+        closesAt = null
+        return HttpResponse.json(act({ status, closes_at: closesAt }))
+      }),
+      http.post('/api/activities/a1/publish', () => {
+        published += 1
+        return HttpResponse.json(act({ status: 'published' }))
+      }),
+    )
+    setup()
+    await screen.findByText('第一週討論')
+    await userEvent.click(screen.getByRole('button', { name: button }))
+    const warning = await screen.findByRole('alertdialog', { name: '截止時間已過' })
+    expect(within(warning).queryByRole('button', { name: `確認${button}` })).not.toBeInTheDocument()
+    await userEvent.click(within(warning).getByRole('button', { name: '修改時間' }))
+
+    const editor = await screen.findByRole('dialog', { name: '編輯活動' })
+    expect(within(editor).getByLabelText('結束時間（選填）')).toHaveFocus()
+    fireEvent.change(within(editor).getByLabelText('結束時間（選填）'), { target: { value: '' } })
+    await userEvent.click(within(editor).getByRole('button', { name: '儲存' }))
+    await waitFor(() => expect(body).toMatchObject({ closes_at: null }))
+    expect(published).toBe(0)
+
+    await screen.findByText('已清除截止')
+    await userEvent.click(screen.getByRole('button', { name: button }))
+    await confirmAs(`確認${button}`)
+    await waitFor(() => expect(published).toBe(1))
   })
 
   it('disables the row button while a status change is pending and shows errors', async () => {

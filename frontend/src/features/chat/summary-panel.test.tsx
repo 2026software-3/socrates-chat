@@ -91,7 +91,7 @@ describe('SummaryPanel: Vedute layout and states', () => {
   it.each(['starting_point', 'key_question', 'claim'])('hides the whole path without %s', async field => {
     mockSummaryEndpoint(makeSummary({ ...path, [field]: field === 'key_question' ? '   ' : null }))
     renderPanel()
-    await screen.findByText('這份總結由 AI 產生，你無法編輯。')
+    await screen.findByText('這份總結由 AI 產生，不是成績或正誤評判。')
     expect(screen.queryByText('你的思考軌跡')).toBeNull()
     expect(screen.queryAllByText('你的最終主張')).toHaveLength(field === 'claim' ? 0 : 1)
     expect(screen.queryByText(path.starting_point)).toBeNull()
@@ -125,8 +125,8 @@ describe('SummaryPanel: Vedute layout and states', () => {
     // 返回動作由 ConversationView 的操作區提供。
     expect(within(region).queryByRole('link', { name: '回到我的對話' })).not.toBeInTheDocument()
 
-    expect(within(region).getByText('TAV.')).toBeInTheDocument()
-    expect(within(region).getByText('XIV')).toBeInTheDocument()
+    expect(within(region).getByText('ΠΙΝ.')).toBeInTheDocument()
+    expect(within(region).getByText('14')).toBeInTheDocument()
     expect(within(region).getByText('合成題目：電車難題')).toBeInTheDocument()
     expect(within(region).getByText('合成 A 班')).toBeInTheDocument()
     expect(within(region).getByText('回合：4')).toBeInTheDocument()
@@ -141,9 +141,8 @@ describe('SummaryPanel: Vedute layout and states', () => {
     expect(within(region).getByText(/1\. 拯救五人生命大於一人/)).toBeInTheDocument()
 
     // 龐貝藍 AI 說明列
-    const noteRow = within(region).getByText('這份總結由 AI 產生，你無法編輯。').closest('[data-vedute-ai-note]')
+    const noteRow = within(region).getByText('這份總結由 AI 產生，不是成績或正誤評判。').closest('[data-vedute-ai-note]')
     expect(noteRow).not.toBeNull()
-    expect(within(region).getByText('它整理立場脈絡，不是成績或正誤評判。')).toBeInTheDocument()
   })
 
   it('uses Vedute SkeletonRegion and Skeleton blocks while summary is pending (no spinner)', async () => {
@@ -209,11 +208,11 @@ describe('SummaryPanel: Vedute layout and states', () => {
     renderPanel()
 
     const region = await screen.findByRole('region', { name: 'AI 學習總結' })
-    await within(region).findByText('這份總結由 AI 產生，你無法編輯。')
+    await within(region).findByText('這份總結由 AI 產生，不是成績或正誤評判。')
     expect(region.querySelector('[data-vedute-claim]')).toBeNull()
     expect(region.querySelectorAll('[data-vedute-icon-box]')).toHaveLength(0)
     expect(within(region).getByText('目前沒有摘要內容。')).toBeVisible()
-    expect(within(region).getByText('這份總結由 AI 產生，你無法編輯。')).toBeInTheDocument()
+    expect(within(region).getByText('這份總結由 AI 產生，不是成績或正誤評判。')).toBeInTheDocument()
   })
 
   it('keeps partial content and omits blank fields without reporting an empty summary', async () => {
@@ -230,13 +229,13 @@ describe('SummaryPanel: Vedute layout and states', () => {
     mockSummaryEndpoint(makeSummary({ claim: 'Final synthetic claim' }))
     const enView = renderPanel({}, 'en')
     expect(await screen.findByRole('region', { name: 'AI learning summary' })).toBeInTheDocument()
-    expect(await screen.findByText('It organizes your reasoning without grading or judging right or wrong.')).toBeInTheDocument()
+    expect(await screen.findByText('This summary was written by the AI. It is not a grade or a judgment of right or wrong.')).toBeInTheDocument()
     expect(screen.getByText('Your final claim')).toBeInTheDocument()
     enView.unmount()
 
     renderPanel({}, 'es')
     expect(await screen.findByRole('region', { name: 'Resumen de aprendizaje de la IA' })).toBeInTheDocument()
-    expect(await screen.findByText('Organiza tu postura y argumentos; no es una calificación ni un juicio de acierto o error.')).toBeInTheDocument()
+    expect(await screen.findByText('Este resumen lo escribió la IA. No es una calificación ni un juicio de acierto o error.')).toBeInTheDocument()
     expect(screen.getByText('Tu afirmación final')).toBeInTheDocument()
   })
 })

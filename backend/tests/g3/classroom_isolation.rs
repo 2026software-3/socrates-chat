@@ -364,7 +364,7 @@ fn conversation_endpoints(conv: &str) -> Vec<Endpoint> {
             format!("/api/conversations/{conv}/messages"),
             Some(json!({"content": "越權發言"})),
         ),
-        ep("GET", format!("/api/conversations/{conv}/stream"), None),
+        ep("POST", format!("/api/conversations/{conv}/stream"), None),
         ep("POST", format!("/api/conversations/{conv}/end"), None),
         ep("GET", format!("/api/conversations/{conv}/summary"), None),
         ep(

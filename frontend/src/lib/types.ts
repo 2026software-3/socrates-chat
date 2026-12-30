@@ -84,7 +84,7 @@ export type ConversationStatus = 'active' | 'ended'
 export type Conversation = {
   title_pending?: boolean
   id: string
-  /** 這位學生的第幾場對話（「TAV.」版號），建立後不變 */
+  /** 這位學生的第幾場對話（「ΠΙΝ.」版號），建立後不變 */
   conversation_number: number
   activity_id: string | null
   activity_title: string | null
@@ -150,7 +150,7 @@ export type BookRecommendation = RecommendationReference & {
   question: string
 }
 export type RecommendationView = {
-  status: 'waiting_for_summary' | 'pending' | 'ready' | 'no_results' | 'failed' | 'interrupted'
+  status: 'waiting_for_summary' | 'not_started' | 'unavailable' | 'pending' | 'ready' | 'no_results' | 'failed' | 'interrupted'
   recommendations: BookRecommendation[]
   teacher_reference_list: RecommendationReference[]
   error_code: string | null
@@ -219,6 +219,7 @@ export type TeacherSummary = {
   ended_at: string
   student_user_id: string
   student_name: string | null
+  student_number?: string | null
   student_email: string
   language: Lang
   stance: string | null
@@ -235,6 +236,7 @@ export type Transcript = {
   title: string
   language: Lang
   ended_at: string
+  turn_count: number
   student_user_id: string
   student_name: string | null
   messages: Message[]
@@ -301,14 +303,26 @@ export type PersonalDashboard = {
   }[]
 }
 
-export type ClassDashboard = {
-  /** 管理者身分看不到分析結果（S-02.2），只有人數 */
-  masked: boolean
+export type TopicParticipation = Pick<TopicDistribution, 'topic_id' | 'title' | 'students_participating'>
+
+/** 教師的論點分布。 */
+export type TeacherClassDashboard = {
+  masked: false
   students_total: number
   students_participating: number
   completed: number
   activities: ActivityDistribution[]
 }
+
+/** 管理者看不到分析結果（S-02.2），`masked` 為 `true`；參與人數是真實數字。 */
+export type AdminClassDashboard = {
+  masked: true
+  students_total: number
+  students_participating: number
+  activities: { activity_id: string; title: string; topics: TopicParticipation[] }[]
+}
+
+export type ClassDashboard = TeacherClassDashboard | AdminClassDashboard
 
 export type EmailList = { emails: string[] }
 
@@ -340,6 +354,8 @@ export type ImportErrorReason = 'missing_fields' | 'invalid_format'
 export type RosterImportResult = {
   added: number
   existing: number
+  /** 格式錯誤的總筆數；`invalid` 只列前 20 筆 */
+  errors: number
   invalid: { line: number; reason: ImportErrorReason }[]
   credentials?: { student_number: string; temporary_password: string }[]
 }
@@ -364,7 +380,12 @@ export type AiUsage = {
 
 export type KeyStatus = 'ok' | 'invalid' | 'rate_limited' | 'quota_exhausted'
 
-export type AiProvider = { id: string; name: string }
+export type AiProvider = {
+  id: string
+  name: string
+  /** 轉接供應商：對話會再轉給實際執行模型的其他公司 */
+  gateway: boolean
+}
 
 export type ModelList = { provider: string; status: 'ok' | 'no_key' | 'unavailable'; models: string[] }
 

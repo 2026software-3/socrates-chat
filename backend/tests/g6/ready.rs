@@ -169,3 +169,66 @@ fn ready_is_documented_in_openapi() {
             .contains("database_unavailable")
     );
 }
+
+/// 起一個只服務一次請求的假伺服器：路徑是 `/ready` 才回 `status_line`，否則回 404。
+async fn serve_ready_once(status_line: &'static str) -> std::net::SocketAddr {
+    use std::net::Ipv4Addr;
+
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bind test listener");
+    let addr = listener.local_addr().expect("test listener address");
+    tokio::spawn(async move {
+        let Ok((mut socket, _)) = listener.accept().await else {
+            return;
+        };
+        let mut request = Vec::new();
+        let mut chunk = [0u8; 256];
+        while !request.ends_with(b"\r\n\r\n") {
+            match socket.read(&mut chunk).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => request.extend_from_slice(&chunk[..n]),
+            }
+        }
+        let response = if request.starts_with(b"GET /ready ") {
+            format!("{status_line}Content-Length: 0\r\n\r\n")
+        } else {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_owned()
+        };
+        let _ = socket.write_all(response.as_bytes()).await;
+    });
+    addr
+}
+
+#[tokio::test]
+async fn healthy_ready_endpoint_passes() {
+    // 假伺服器只對 GET /ready 回 200，其他路徑回 404，所以通過即代表探測送的是 /ready
+    let addr = serve_ready_once("HTTP/1.1 200 OK\r\n").await;
+    assert!(socrates_chat_backend::healthcheck::probe(addr).await);
+}
+
+#[tokio::test]
+async fn database_unavailable_fails() {
+    let addr = serve_ready_once("HTTP/1.1 503 Service Unavailable\r\n").await;
+    assert!(!socrates_chat_backend::healthcheck::probe(addr).await);
+}
+
+#[tokio::test]
+async fn refused_connection_fails() {
+    use std::net::Ipv4Addr;
+
+    use tokio::net::TcpListener;
+
+    let addr = {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("bind test listener");
+        listener.local_addr().expect("test listener address")
+    };
+    assert!(!socrates_chat_backend::healthcheck::probe(addr).await);
+}

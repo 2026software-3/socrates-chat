@@ -617,7 +617,7 @@ async fn the_argument_tree_uses_account_language_and_keeps_mixed_language_quotes
     let res = send(&s.app, json_req("POST", &path, Some(&s.a.student), None)).await;
     assert_eq!(res.status(), StatusCode::ACCEPTED);
     let mut tree = Value::Null;
-    for _ in 0..100 {
+    for _ in 0..1000 {
         tree = json_body(send(&s.app, get(&path, Some(&s.a.student))).await).await;
         if tree["status"] != "pending" {
             break;

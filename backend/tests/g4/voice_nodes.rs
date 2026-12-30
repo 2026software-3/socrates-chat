@@ -308,6 +308,50 @@ async fn the_token_appears_once_and_never_again(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn node_urls_are_stored_in_their_normalized_form(pool: PgPool) {
+    let r = rig(pool, test_config(), vec![]);
+    let a = seed_actors(&r.app).await;
+    for (i, (raw, stored)) in [
+        (
+            "WS://10.0.0.5:8110/v1/realtime",
+            "ws://10.0.0.5:8110/v1/realtime",
+        ),
+        (
+            "Wss://Voice.Internal/v1/realtime",
+            "wss://voice.internal/v1/realtime",
+        ),
+        ("ws:localhost", "ws://localhost/"),
+        ("ws:/localhost/v1/realtime", "ws://localhost/v1/realtime"),
+        (r"ws:\\localhost\v1", "ws://localhost/v1"),
+        (
+            "ws://10.0.0.5:8110/v1/realtime",
+            "ws://10.0.0.5:8110/v1/realtime",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let created = add_node(&r, &a.admin, &format!("new{i}"), raw, 1).await;
+        assert_eq!(created["node"]["realtime_url"], stored, "{raw}");
+
+        let other = add_node(&r, &a.admin, &format!("old{i}"), "ws://h/v1/realtime", 1).await;
+        let id = other["node"]["id"].as_str().unwrap();
+        let res = send(
+            &r.app,
+            json_req(
+                "PATCH",
+                &format!("{NODES}/{id}"),
+                Some(&a.admin),
+                Some(json!({"realtime_url": raw})),
+            ),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK, "{raw}");
+        assert_eq!(json_body(res).await["realtime_url"], stored, "{raw}");
+    }
+}
+
+#[sqlx::test]
 async fn node_urls_must_point_at_internal_hosts(pool: PgPool) {
     let r = rig(pool, test_config(), vec![]);
     let a = seed_actors(&r.app).await;
@@ -877,7 +921,7 @@ async fn silent_node() -> String {
 }
 
 /// 連不上的節點。socket 綁定但不 listen，持有到測試結束：連線一律被拒，平行的測試
-/// 也拿不到這個埠（綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠）。
+/// 也拿不到這個埠。
 struct DeadNode {
     _reserved: tokio::net::TcpSocket,
     url: String,

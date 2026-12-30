@@ -9,8 +9,8 @@ import { server } from '@/test/server'
 
 const SECRET = 'sk-synthetic-FRONT-1111-2222-3333-aaaa'
 const providers = [
-  { id: 'openai', name: 'OpenAI' },
-  { id: 'anthropic', name: 'Anthropic' },
+  { id: 'openai', name: 'OpenAI', gateway: false },
+  { id: 'anthropic', name: 'Anthropic', gateway: false },
 ]
 const key = (over: Partial<TeacherKey> = {}): TeacherKey => ({
   id: 'k-1',
@@ -193,7 +193,8 @@ describe('KeysPage', () => {
     mockKeys([key()])
     server.use(http.post('/api/teacher/keys/:id/test', () => HttpResponse.json({ result: 'usable' })))
     render()
-    expect(await screen.findByText('此測試只驗證 key，不送出對話內容，通常不產生費用。')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: '測試說明' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('此測試只驗證 key，不送出對話內容，通常不產生費用。')
     await userEvent.click(screen.getByRole('button', { name: '測試 OpenAI …aaaa 的 key' }))
     expect(await screen.findByText('可用')).toBeInTheDocument()
     server.use(http.post('/api/teacher/keys/:id/test', () => HttpResponse.json({ result: 'connection_failed' })))
@@ -254,7 +255,6 @@ describe('KeysPage', () => {
     expect(within(table).getByRole('row', { name: /OpenAI \/ m-a/ })).toHaveTextContent('1,200')
     expect(within(table).getByRole('row', { name: /OpenAI \/ m-b/ })).toHaveTextContent('供應商未回報')
     expect(within(table).getByRole('row', { name: /合計/ })).toHaveTextContent('5')
-    expect(screen.getByText(/不顯示金額/)).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/\$|NT\$/)
     expect(ranges).toEqual(['7d'])
     await userEvent.selectOptions(screen.getByLabelText('期間'), 'today')

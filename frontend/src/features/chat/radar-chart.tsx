@@ -93,7 +93,6 @@ export function RadarResult({ radar, detailsRef }: { radar: RadarView; detailsRe
 
   return (
     <div className="space-y-3">
-      <p className="text-muted-foreground text-sm">{t('chat.radar.note')}</p>
       <figure className="m-0 space-y-3">
         <RadarChart axes={axes} label={t('chat.radar.chartLabel', { max: MAX })} />
         <figcaption>

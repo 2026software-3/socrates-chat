@@ -13,7 +13,7 @@ export const searchKeyHandlers = [
     return HttpResponse.json({
       source: 'host_file', routing_enabled: true, encryption_configured: true,
       setting: null, host_model: 'synthetic', off_topic_enabled: false, off_topic_model: null,
-      providers: [{ id: 'openai', name: 'OpenAI' }],
+      providers: [{ id: 'openai', name: 'OpenAI', gateway: false }],
       keys: [{
         ...key, provider: 'brave_search', provider_name: 'Brave Search',
         requests_30d: 0, input_tokens_30d: 0, output_tokens_30d: 0, unreported_requests_30d: 0,
@@ -21,7 +21,7 @@ export const searchKeyHandlers = [
     })
   }),
   http.get('/api/teacher/ai-providers', () => {
-    if (demo()) return HttpResponse.json([{ id: 'openai', name: 'OpenAI' }])
+    if (demo()) return HttpResponse.json([{ id: 'openai', name: 'OpenAI', gateway: false }])
   }),
   http.get('/api/teacher/keys', () => {
     if (demo()) return HttpResponse.json(added ? [key] : [])

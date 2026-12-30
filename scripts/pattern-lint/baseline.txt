@@ -1,0 +1,2 @@
+# 既有違規（檔案<TAB>規則<TAB>該行內容）。只能減少；修掉後執行 node scripts/pattern-lint/lint.mjs --update-baseline。
+backend/src/ai/providers.rs	why-not-comment	/// 串流時會不會照 JSON schema 回覆。提示故意不提格式，只聽提示、忽略 schema 的模型過不了。

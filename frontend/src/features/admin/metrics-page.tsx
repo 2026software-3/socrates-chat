@@ -108,11 +108,8 @@ export function MetricsPage() {
     <div className="space-y-6">
       <PageHeader
         title={t('admin.metrics.title')}
-        description={t('admin.metrics.intro')}
         actions={<AutoRefreshControl loading={metrics.loading || history.loading} onRefresh={reloadAll} />}
       />
-
-      <p className="type-note border-l border-caeruleum py-1 pl-3 text-ink-soft">{t('admin.metrics.traceHint')}</p>
 
       {metrics.loading && metrics.data === undefined && !metrics.error ? <MetricsSkeleton /> : null}
       {metrics.error ? <AdminErrorAlert error={metrics.error} onRetry={metrics.reload} /> : null}

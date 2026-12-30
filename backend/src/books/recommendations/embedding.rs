@@ -1,4 +1,6 @@
-//! Catalog-only retrieval. Student vectors exist only for the current request.
+//! Catalog and verified external retrieval. Student vectors exist only for the current request.
+mod external;
+use super::selection::Proposal;
 use super::{Candidate, content, store::Source, trace};
 use crate::{
     AppState,
@@ -190,7 +192,12 @@ pub(in crate::books) fn schedule(state: &AppState, work_id: Uuid) {
     });
 }
 
-async fn refresh(pool: &PgPool, client: &Embeddings, work_id: Uuid) -> Result<(), ()> {
+#[doc(hidden)]
+#[expect(
+    clippy::result_unit_err,
+    reason = "existing internal signature preserved for integration test access"
+)]
+pub async fn refresh(pool: &PgPool, client: &Embeddings, work_id: Uuid) -> Result<(), ()> {
     let Some(work) = crate::books::store::get_work(pool, work_id)
         .await
         .map_err(|_| ())?
@@ -225,11 +232,15 @@ pub async fn index_catalog(pool: &PgPool, client: &Embeddings) -> Result<IndexSt
         vectors(pool, client, &candidates, &mut stats)
             .await
             .map_err(|_| "catalog indexing failed")?;
+        external::documents(pool, client, language, None, usize::MAX, &mut stats)
+            .await
+            .map_err(|_| "external indexing failed")?;
     }
     Ok(stats)
 }
 
-pub(super) fn shortlist(candidates: &[Candidate], scores: &[f32], language: &str) -> Vec<usize> {
+#[doc(hidden)]
+pub fn shortlist(candidates: &[Candidate], scores: &[f32], language: &str) -> Vec<usize> {
     let mut order = (0..candidates.len()).collect::<Vec<_>>();
     order.sort_by(|&a, &b| {
         candidates[a]
@@ -256,7 +267,7 @@ async fn retrieve(
     source: &Source,
     turns: &[ChatTurn],
     candidates: &mut [Candidate],
-) -> Result<Vec<usize>, ()> {
+) -> Result<(Vec<usize>, Vec<Vec<f32>>, f32), ()> {
     content::load(&state.pool, &source.language, candidates).await;
     let docs = vectors(&state.pool, client, candidates, &mut IndexStats::default()).await?;
     let q = request(
@@ -275,7 +286,9 @@ async fn retrieve(
                 .fold(f32::NEG_INFINITY, f32::max)
         })
         .collect::<Vec<_>>();
-    Ok(shortlist(candidates, &scores, &source.language))
+    let ids = shortlist(candidates, &scores, &source.language);
+    let threshold = external::reference_score(&ids, &docs, &q);
+    Ok((ids, q, threshold))
 }
 
 pub(super) async fn filter(
@@ -283,101 +296,84 @@ pub(super) async fn filter(
     source: &Source,
     turns: &[ChatTurn],
     candidates: &mut Vec<Candidate>,
-) {
-    if let Some(client) = &state.config.book_embeddings
-        && candidates.len() > NEIGHBORS
-    {
+) -> Vec<Proposal> {
+    let Some(client) = &state.config.book_embeddings else {
+        return Vec::new();
+    };
+    let catalog = async {
+        if candidates.len() <= NEIGHBORS {
+            return None;
+        }
         match tokio::time::timeout(
             Duration::from_secs(30),
             retrieve(state, client, source, turns, candidates),
         )
         .await
         {
-            Ok(Ok(ids)) => {
+            Ok(Ok((ids, q, threshold))) => {
                 trace::record(
                     "embedding_selection",
                     json!({"available":candidates.len(),"selected":ids.len()}),
                 );
                 *candidates = ids.into_iter().map(|i| candidates[i].clone()).collect();
+                Some((q, threshold))
             }
-            _ => tracing::warn!("embedding retrieval unavailable, using catalog order"),
+            _ => {
+                tracing::warn!("embedding retrieval unavailable, using catalog order");
+                None
+            }
         }
+    };
+    // Overlap public vector preparation with the catalog. An unavailable
+    // secondary source must never discard the catalog shortlist.
+    let public = async {
+        // Keep assistant hypotheses out of the lexical gate. Both speakers
+        // still inform semantic retrieval and selection.
+        let mut terms = external::terms(&source.title);
+        for turn in turns
+            .iter()
+            .filter(|turn| matches!(turn.role, ChatRole::User))
+        {
+            terms.extend(external::terms(&turn.content));
+        }
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        external::documents(
+            &state.pool,
+            client,
+            &source.language,
+            Some(&terms),
+            4,
+            &mut IndexStats::default(),
+        )
+        .await
+    };
+    let (discussion, docs) = tokio::join!(
+        catalog,
+        tokio::time::timeout(Duration::from_secs(5), public)
+    );
+    let Ok(Ok(docs)) = docs else {
+        trace::record("external_embedding_unavailable", json!({}));
+        return Vec::new();
+    };
+    if docs.is_empty() {
+        return Vec::new();
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{Json, Router, routing::post};
-    use serde_json::Value;
-    use std::sync::{Arc, Mutex};
-
-    #[sqlx::test]
-    async fn unfiltered_catalog_includes_every_eligible_work(pool: PgPool) {
-        sqlx::query("INSERT INTO books(title,language) SELECT 'Test ' || i,'en' FROM generate_series(1,45) i")
-            .execute(&pool).await.unwrap();
-        assert_eq!(
-            super::super::store::shared(&pool, &[], "en")
-                .await
-                .unwrap()
-                .len(),
-            45
-        );
-    }
-
-    #[sqlx::test]
-    async fn catalog_reuses_vectors_and_reindexes_changed_teacher_notes(pool: PgPool) {
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let observed = calls.clone();
-        let app = Router::new().route(
-            "/",
-            post(move |Json(payload): Json<Value>| {
-                let input = payload["input"].as_array().unwrap();
-                observed.lock().unwrap().push(input.clone());
-                let rows = input
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .map(|(index, _)| json!({"index":index,"embedding":vec![1.0;DIMENSIONS]}))
-                    .collect::<Vec<_>>();
-                async move {
-                    Json(json!({"model":"synthetic-model","data":rows,"usage":{"total_tokens":7}}))
-                }
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = Embeddings::synthetic(format!("http://{}/", listener.local_addr().unwrap()));
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let id:Uuid=sqlx::query_scalar("INSERT INTO books(title,authors,language,description,recommendation_note) VALUES('Example','Author','en',$1,'First note') RETURNING id")
-            .bind(format!("{}End marker","段".repeat(3000))).fetch_one(&pool).await.unwrap();
-        let work_id: Uuid = sqlx::query_scalar("SELECT work_id FROM books WHERE id=$1")
-            .bind(id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        // No system key yet. Never send a catalog request using a private fallback.
-        assert!(refresh(&pool, &client, work_id).await.is_err());
-        assert!(calls.lock().unwrap().is_empty());
-        crate::ai::book_openai::BookOpenAi::seed(&pool).await;
-        refresh(&pool, &client, work_id).await.unwrap();
-        assert_eq!(index_catalog(&pool, &client).await.unwrap().calls, 0);
-        sqlx::query("UPDATE books SET recommendation_note='New note' WHERE id=$1")
-            .bind(id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        refresh(&pool, &client, work_id).await.unwrap();
-        assert_eq!(index_catalog(&pool, &client).await.unwrap().indexed, 0);
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM book_embeddings")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(count, 1);
-        let events = calls.lock().unwrap();
-        assert_eq!(events.len(), 2);
-        assert!(events[0][0].as_str().unwrap().contains("First note"));
-        assert!(events[0][1].as_str().unwrap().contains("End marker"));
-        assert!(events[1][0].as_str().unwrap().contains("New note"));
-        server.abort();
-    }
+    let (q, threshold) = match discussion {
+        Some(pair) => pair,
+        None if candidates.len() <= NEIGHBORS => {
+            let mut stats = IndexStats::default();
+            let inputs = queries(source, turns);
+            let request = request(&state.pool, client, &inputs, "discussion", &mut stats);
+            let Ok(Ok(q)) = tokio::time::timeout(Duration::from_secs(5), request).await else {
+                return Vec::new();
+            };
+            (q, 0.)
+        }
+        None => return Vec::new(),
+    };
+    let hints = external::rank(docs, &q, threshold);
+    trace::record("external_embedding_rank", json!({"eligible":hints.len()}));
+    hints
 }

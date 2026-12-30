@@ -1,6 +1,6 @@
 #![warn(clippy::print_stdout, clippy::print_stderr, clippy::unwrap_used)]
 
-use std::{num::NonZeroU32, process::ExitCode, sync::Arc, time::Duration};
+use std::{process::ExitCode, sync::Arc, time::Duration};
 
 use socrates_chat_backend::{
     AppState, ai::SystemAiUnavailable, ai::job_store, app, auth::identity::GoogleIdentity,
@@ -122,23 +122,19 @@ async fn main() -> ExitCode {
         state = state.with_voice_engine(engine);
     }
     state.spawn_housekeeping();
+    socrates_chat_backend::exploration_store::repair::spawn(&state);
     socrates_chat_backend::catalog::topic_translations::spawn_worker(&state);
     service_monitor::spawn(&state);
     match complaints::requeue_stale(&state).await {
         0 => {}
         n => tracing::warn!(count = n, "requeued stale complaint mails"),
     }
+    complaints::spawn_recovery(&state);
     match socrates_chat_backend::announcements::resume_pending_translations(&state).await {
         0 => {}
         n => tracing::info!(count = n, "rescheduled pending announcement translations"),
     }
-    if let Ok(seconds) = std::env::var("SUMMARY_TRANSLATION_RETRY_SECS")
-        && !seconds.trim().is_empty()
-    {
-        let seconds: NonZeroU32 = seconds
-            .trim()
-            .parse()
-            .expect("invalid SUMMARY_TRANSLATION_RETRY_SECS");
+    if let Some(seconds) = state.config.summary_translation_retry_secs {
         translation::spawn_worker(state.clone(), Duration::from_secs(u64::from(seconds.get())));
     }
     socrates_chat_backend::catalog::topic_dimensions::spawn(

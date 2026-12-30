@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label'
 import { ResetPasswordDialog, TemporaryPasswordDialog } from '@/features/admin/reset-password-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { LIMITS } from '@/lib/limits'
 import { useFetch } from '@/lib/use-fetch'
 import type { AdminList } from '@/lib/types'
 
@@ -61,9 +62,7 @@ export function AdminsPage() {
   }
 
   return (
-    <Page title={t('admin.admins.title')}>
-      <p className="text-muted-foreground text-sm">{t('admin.admins.intro')}</p>
-
+    <Page title={t('admin.admins.title')} hint={t('admin.admins.intro')}>
       <form onSubmit={onAdd} className="flex flex-col gap-2 sm:flex-row sm:items-end" noValidate>
         <div className="flex-1 space-y-1.5">
           <Label htmlFor="admin-email">{t('admin.admins.emailLabel')}</Label>
@@ -71,6 +70,7 @@ export function AdminsPage() {
             ref={emailField}
             id="admin-email"
             type="email"
+            maxLength={LIMITS.email}
             autoComplete="off"
             value={email}
             placeholder={t('admin.admins.emailPlaceholder')}
@@ -117,6 +117,7 @@ export function AdminsPage() {
                     </span>
                     {canReset ? (
                       <Button
+                        type="button"
                         variant="ghost"
                         size="icon"
                         aria-label={t('admin.reset.resetPassword', { email: e })}

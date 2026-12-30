@@ -1,5 +1,5 @@
 //! Durable public-book excerpts. Never store discussion or personalized recommendations here.
-use std::{collections::HashMap, time::Duration};
+use std::collections::HashMap;
 
 use futures_util::{StreamExt, stream};
 use sha2::{Digest, Sha256};
@@ -120,7 +120,7 @@ async fn read(
 }
 
 async fn search(state: &AppState, language: &str, candidate: &Candidate) -> Vec<WebBookPage> {
-    let (Some(search), Some(edition)) = (&state.book_web_search, candidate.editions.first()) else {
+    let (Some(_), Some(edition)) = (&state.book_web_search, candidate.editions.first()) else {
         return Vec::new();
     };
     // Reuse the outbound bibliographic field checks; no model-generated search query is accepted.
@@ -131,6 +131,7 @@ async fn search(state: &AppState, language: &str, candidate: &Candidate) -> Vec<
             .clone()
             .filter(|a| !a.trim().is_empty())
             .unwrap_or_else(|| "book".into()),
+        ..Default::default()
     };
     if proposal.query().is_err() {
         return Vec::new();
@@ -147,22 +148,10 @@ async fn search(state: &AppState, language: &str, candidate: &Candidate) -> Vec<
     )
     .trim()
     .to_owned();
-    let pages = match tokio::time::timeout(Duration::from_secs(10), search.search(&query, language))
+    super::verification::search_pages(state, &query, language, None)
         .await
-    {
-        Ok(Ok(pages)) => valid_pages(candidate, pages),
-        _ => Vec::new(),
-    };
-    if !pages.is_empty() {
-        return pages;
-    }
-    let Some(fallback) = &state.book_web_fallback else {
-        return pages;
-    };
-    match tokio::time::timeout(Duration::from_secs(26), fallback.search(&query, language)).await {
-        Ok(Ok(pages)) => valid_pages(candidate, pages),
-        _ => Vec::new(),
-    }
+        .map(|pages| valid_pages(candidate, pages))
+        .unwrap_or_default()
 }
 
 async fn supplement_one(

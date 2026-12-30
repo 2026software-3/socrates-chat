@@ -1,9 +1,10 @@
 import { useInterval } from '@/lib/use-interval'
 import { useMemo, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, Copy, RotateCw } from 'lucide-react'
+import { Check, Copy, RotateCw } from 'lucide-react'
 import { cn } from 'cn'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
+import { Select } from '@/components/vedute/select'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { PERIODS, type Period } from '@/features/admin/diagnostics-model'
@@ -180,7 +181,7 @@ export function AutoRefreshControl({
   const [intervalSec, setIntervalSec] = useState<RefreshInterval>(defaultInterval)
   const [updatedAt, setUpdatedAt] = useState<Date>(() => new Date())
   const timeFmt = useMemo(
-    () => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    () => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }),
     [lang],
   )
 
@@ -192,25 +193,22 @@ export function AutoRefreshControl({
   useInterval(trigger, intervalSec === 0 ? null : intervalSec * 1000)
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-x-1 gap-y-2 sm:gap-x-2">
       <span className="type-note text-ink-soft tabular-nums">
         {t('admin.refresh.updatedAt', { time: timeFmt.format(updatedAt) })}
       </span>
-      <div className="relative">
-        <select
-          aria-label={t('admin.refresh.autoLabel')}
-          className="vedute-input appearance-none pr-7 py-1 text-ink"
+      <div className="w-30 shrink-0">
+        <Select
+          label={t('admin.refresh.autoLabel')}
+          hideLabel
+          inset
           value={String(intervalSec)}
-          onChange={(e) => setIntervalSec(Number(e.target.value) as RefreshInterval)}
-        >
-          <option value="0">{t('admin.refresh.off')}</option>
-          <option value="30">{t('admin.refresh.30s')}</option>
-          <option value="60">{t('admin.refresh.60s')}</option>
-        </select>
-        <ChevronDown
-          className="pointer-events-none absolute right-0 top-1/2 size-4 -translate-y-1/2 text-ink-soft"
-          strokeWidth={1.5}
-          aria-hidden="true"
+          onValueChange={(value) => setIntervalSec(Number(value) as RefreshInterval)}
+          options={[
+            { value: '0', label: t('admin.refresh.off') },
+            { value: '30', label: t('admin.refresh.30s') },
+            { value: '60', label: t('admin.refresh.60s') },
+          ]}
         />
       </div>
       <Button type="button" variant="quiet" disabled={loading} onClick={trigger}>

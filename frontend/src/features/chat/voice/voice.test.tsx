@@ -608,6 +608,28 @@ describe('voice input (S-05.1: confirm before sending)', () => {
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBe(textarea)
   })
 
+  it.each(['button', 'Enter'])('keeps dictation on without carrying sent speech into the next turn (%s)', async (method) => {
+    installRecognition()
+    const posted = mockChat()
+    renderChat()
+    const textarea = await input()
+    await userEvent.type(textarea, '我認為')
+    await userEvent.click(screen.getByRole('button', { name: '語音輸入' }))
+    const first = FakeRecognition.last!
+    act(() => first.say('應該拉桿'))
+    expect(textarea).toHaveValue('我認為 應該拉桿')
+    if (method === 'button') await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    else await userEvent.type(textarea, '{Enter}')
+    await screen.findByText('AI 的追問')
+    expect(screen.getByRole('button', { name: '結束錄音', pressed: true })).toBeInTheDocument()
+    act(() => first.say('應該拉桿。'))
+    expect(textarea).toHaveValue('')
+    act(() => FakeRecognition.last!.say('因為可以救人'))
+    expect(textarea).toHaveValue('因為可以救人')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    await waitFor(() => expect(posted.map((m) => m.content)).toEqual(['我認為 應該拉桿', '因為可以救人']))
+  })
+
   it('fills the input with the recognized text, lets the student edit it, and records the browser-speech source', async () => {
     installRecognition()
     const posted = mockChat()
@@ -1276,7 +1298,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
 
   it('keeps the queued message through a failed reply and sends it after the retry succeeds', async () => {
     const { chat, spoken } = await untilGenerating()
-    server.use(http.get('/api/conversations/c1/stream', () => sse(delta('重試的回覆。'), done)))
+    server.use(http.post('/api/conversations/c1/stream', () => sse(delta('重試的回覆。'), done)))
     chat.push(delta('第一句。第二句。第'))
     await waitFor(() => expect(spoken).toHaveLength(1))
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
@@ -1298,7 +1320,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
 
   it('keeps waiting when the retry fails too', async () => {
     const { chat, spoken } = await untilGenerating()
-    server.use(http.get('/api/conversations/c1/stream', () => sse('event: error\ndata: {"code":"ai_unavailable"}\n\n')))
+    server.use(http.post('/api/conversations/c1/stream', () => sse('event: error\ndata: {"code":"ai_unavailable"}\n\n')))
     chat.push(delta('第一句。第'))
     await waitFor(() => expect(spoken).toHaveLength(1))
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
@@ -1313,7 +1335,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
 
   it('does not send past a failed reply when the student finishes talking after it failed', async () => {
     const { chat, spoken } = await untilGenerating()
-    server.use(http.get('/api/conversations/c1/stream', () => sse(delta('重試的回覆。'), done)))
+    server.use(http.post('/api/conversations/c1/stream', () => sse(delta('重試的回覆。'), done)))
     chat.push(delta('第一句。第'))
     await waitFor(() => expect(spoken).toHaveLength(1))
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
@@ -1348,7 +1370,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
 
   it('reads the retried reply from the start after a midway failure', async () => {
     const { chat, spoken, endCurrent } = await untilGenerating()
-    server.use(http.get('/api/conversations/c1/stream', () => sse(delta('重新回覆。'), done)))
+    server.use(http.post('/api/conversations/c1/stream', () => sse(delta('重新回覆。'), done)))
     chat.push(delta('第一句。第二句。第'))
     await waitFor(() => expect(spoken).toHaveLength(1))
     chat.fail()

@@ -29,6 +29,15 @@ describe('原始色碼', () => {
     expect(rules(lint(source))).toEqual(['raw-color', 'raw-color', 'raw-color', 'raw-color'])
   })
 
+  it('擋下 GLSL 裡的顏色字面值，方向向量與亮度係數不算', () => {
+    const shader = (body: string) => lint(`export const shader = \`${body}\``, 'src/components/vedute/demo/shaders.ts')
+    expect(rules(shader('vec3 paper = vec3(.91, .87, .79);'))).toEqual(['raw-color'])
+    expect(rules(shader('col = mix(col, vec3(0.12, 0.1, 0.09), dark);'))).toEqual(['raw-color'])
+    expect(shader('uniform vec3 uPaper; col = mix(col, uPaper, dark);')).toEqual([])
+    expect(shader('a1 = normalize(vec3(.12, 0., 1.)); vec3 up = vec3(0, 1, 0);')).toEqual([])
+    expect(shader('float light = dot(col, vec3(.2126, .7152, .0722));')).toEqual([])
+  })
+
   it('註解、Issue 編號與 JSX 內文裡的 # 不算色碼', () => {
     const source = `
       // 見 #413 與 #abc

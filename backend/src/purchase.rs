@@ -67,9 +67,13 @@ pub(crate) struct PartView {
     pub(crate) owned: bool,
 }
 
+/// 部件價格上限（點）。
+const MAX_PART_PRICE: i32 = 10_000;
+
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PartUpdate {
+    #[schema(minimum = 0, maximum = 10000)]
     price: i32,
     enabled: bool,
 }
@@ -107,15 +111,13 @@ pub(crate) async fn list(
     Ok(Json(rows))
 }
 
-/// 只有本文是空的才算沒有確認價格。不用 `Option<Json<_>>`：
-/// 它在缺少 Content-Type 時會略過本文，照新價格扣點。
-fn confirmed_price(body: &[u8]) -> Result<Option<i32>, ApiError> {
-    if body.is_empty() {
-        return Ok(None);
-    }
+fn confirmed_price(body: &[u8]) -> Result<i32, ApiError> {
     match Json::<PurchaseRequest>::from_bytes(body) {
-        Ok(Json(request)) => Ok(Some(request.expected_price)),
-        Err(JsonRejection::JsonDataError(_)) => Err(ApiError::new(
+        // Serde 也能把 [30] 依欄位順序解成 struct，但兌換必須明確提供 expected_price。
+        Ok(Json(request)) if body.trim_ascii_start().starts_with(b"{") => {
+            Ok(request.expected_price)
+        }
+        Ok(_) | Err(JsonRejection::JsonDataError(_)) => Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_body",
             "請求內容不符合格式",
@@ -124,7 +126,7 @@ fn confirmed_price(body: &[u8]) -> Result<Option<i32>, ApiError> {
     }
 }
 
-#[utoipa::path(post, path = "/api/parts/{id}/purchase", tag = "parts", summary = "購買部件", description = "本文帶學生確認的價格；與目前價格不同時回 `price_changed`，不扣點。過渡期可以不送本文（送 `null` 會回 422），此時照目前價格扣點；商店前端改為送出後，本文改為必填（#1038）。", params(("id" = String, Path)), request_body = Option<PurchaseRequest>, responses((status = 200, body = PartView), (status = 400, description = "invalid_request：確認的價格為負數；bad_request：本文不是合法的 JSON", body = crate::error::ErrorBody), (status = 409, description = "part_owned：已擁有；price_changed：價格與學生確認的不同；insufficient_points：點數不足", body = crate::error::ErrorBody), (status = 422, description = "invalid_body：有本文但缺少 expected_price，或不是整數", body = crate::error::ErrorBody)))]
+#[utoipa::path(post, path = "/api/parts/{id}/purchase", tag = "parts", summary = "購買部件", description = "必須在 JSON 本文提供學生確認的價格 `expected_price`。與目前價格不同時回 `price_changed`，不扣點。", params(("id" = String, Path)), request_body = PurchaseRequest, responses((status = 200, body = PartView), (status = 400, description = "invalid_request：確認的價格為負數；bad_request：缺少本文或本文不是合法的 JSON", body = crate::error::ErrorBody), (status = 409, description = "part_owned：已擁有；price_changed：價格與學生確認的不同；insufficient_points：點數不足", body = crate::error::ErrorBody), (status = 422, description = "invalid_body：本文格式不符、缺少 expected_price 或價格不是整數", body = crate::error::ErrorBody)))]
 pub(crate) async fn buy(
     RequireStudent(cu): RequireStudent,
     State(state): State<AppState>,
@@ -132,7 +134,7 @@ pub(crate) async fn buy(
     body: Bytes,
 ) -> Result<Json<PartView>, ApiError> {
     let expected_price = confirmed_price(&body)?;
-    if expected_price.is_some_and(|price| price < 0) {
+    if expected_price < 0 {
         return Err(ApiError::bad_request("invalid_request", "價格不可為負"));
     }
     let mut tx = state.pool.begin().await?;
@@ -156,7 +158,7 @@ pub(crate) async fn buy(
         return Err(ApiError::conflict("part_owned", "已擁有此部件"));
     }
     // 先於點數檢查：漲價到買不起時，學生要知道的是價格變了
-    if expected_price.is_some_and(|price| price != part.price) {
+    if expected_price != part.price {
         return Err(ApiError::conflict("price_changed", "部件價格已變更"));
     }
     if points::balance(&mut tx, cu.user.id).await? < i64::from(part.price) {
@@ -203,15 +205,18 @@ pub(crate) async fn update(
     Path(id): Path<String>,
     Json(body): Json<PartUpdate>,
 ) -> Result<Json<Part>, ApiError> {
-    if body.price < 0 {
-        return Err(ApiError::bad_request("invalid_request", "價格不可為負"));
-    }
     let mut tx = state.pool.begin().await?;
     let old: Part = sqlx::query_as("SELECT * FROM store_parts WHERE id=$1 FOR UPDATE")
         .bind(&id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(ApiError::not_found)?;
+    if body.price != old.price && !(0..=MAX_PART_PRICE).contains(&body.price) {
+        return Err(ApiError::bad_request(
+            "invalid_part_price",
+            "價格必須介於 0 到 10,000",
+        ));
+    }
     let new: Part =
         sqlx::query_as("UPDATE store_parts SET price=$2, enabled=$3 WHERE id=$1 RETURNING *")
             .bind(&id)

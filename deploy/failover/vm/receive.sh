@@ -31,7 +31,7 @@ refuse_if_taken_over
 
 file=$(mktemp "$STATE_DIR/.incoming.XXXXXX")
 trap 'rm -f "$file"' EXIT
-# 傳輸時不拿操作鎖：主站傳到一半斷線，不能擋住接手。
+# 傳輸時不拿操作鎖。
 dump_recv "$file" || die "接收失敗"
 
 take_op_lock

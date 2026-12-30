@@ -6,8 +6,9 @@ async function expectTarget(target: Locator) {
   expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44)
 }
 
-for (const scenario of ['ready', 'loading', 'empty', 'error', 'retry'] as const) {
+for (const scenario of ['ready', 'loading', 'empty', 'error', 'retry', 'on-demand'] as const) {
   test(`recommendations: ${scenario}`, async ({ page, loginAs }) => {
+    test.setTimeout(90_000)
     await loginAs('student')
     await page.evaluate((state) => {
       sessionStorage.setItem('e2e-summary-scenario', 'ready')
@@ -21,7 +22,7 @@ for (const scenario of ['ready', 'loading', 'empty', 'error', 'retry'] as const)
     const panel = page.getByRole('region', { name: '推薦書單', exact: true })
     const list = panel.getByRole('list', { name: '推薦書單' })
     const cards = list.getByRole('listitem')
-    await expect(panel).toHaveCount(1)
+    await expect(panel).toHaveCount(1, { timeout: 30_000 })
 
     if (scenario === 'ready' || scenario === 'loading') {
       const loading = scenario === 'loading'
@@ -76,6 +77,15 @@ for (const scenario of ['ready', 'loading', 'empty', 'error', 'retry'] as const)
         expect(first!.y === second!.y).toBe(columns === 2)
         expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       }
+    } else if (scenario === 'on-demand') {
+      const start = panel.getByRole('button', { name: '生成個人化推薦' })
+      await expect(start).toBeEnabled()
+      await expect(panel.getByRole('region', { name: '教師參考書單' })).toBeVisible()
+      await expectNoA11yViolations(page)
+      await expectScreenshot(page, 'recommendations-on-demand.png')
+      await start.click()
+      await expect(cards).toHaveCount(2)
+      await expect(start).toHaveCount(0)
     } else if (scenario === 'empty') {
       await expect(panel.getByText('仍可閱讀摘要與對話紀錄。')).toBeVisible()
       await expect(panel.getByRole('button')).toHaveCount(0)

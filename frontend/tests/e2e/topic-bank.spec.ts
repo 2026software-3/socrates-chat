@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
-import { LONG_TOPIC_TITLE, RELEASE_TOPIC_BANK_READ, TOPIC_BANK_RETRY_READY, TOPIC_BANK_SCENARIO, TOPIC_TITLES } from '../../src/test/e2e-topic-bank-data'
+import { LONG_FORM_QUESTIONS, LONG_TOPIC_TITLE, RELEASE_TOPIC_BANK_READ, TOPIC_BANK_RETRY_READY, TOPIC_BANK_SCENARIO, TOPIC_TITLES } from '../../src/test/e2e-topic-bank-data'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 const path = (role: 'teacher' | 'admin') => `/${role}/topics`
@@ -48,7 +48,7 @@ for (const role of ['teacher', 'admin'] as const) {
     await expect(rows.first().getByText('啟用', { exact: true })).toBeVisible()
     await expect(rows.nth(1).getByText('已停用', { exact: true })).toBeVisible()
     const stamp = rows.first().locator('[data-vedute-stamp]')
-    await expect(stamp).toContainText('QVAEST.')
+    await expect(stamp).toContainText('ΖΗΤ.')
     await expect(stamp).toHaveCSS('width', '64px')
     await expect(stamp).toHaveCSS('height', '64px')
 
@@ -126,6 +126,151 @@ for (const role of ['teacher', 'admin'] as const) {
     }
   })
 }
+
+/** 整個按鈕都在可見範圍內，而且沒有被別的東西蓋住。 */
+async function expectReachable(page: Page, control: Locator, visibleHeight = page.viewportSize()!.height) {
+  await expect44(control)
+  await expect(async () => {
+    const box = (await control.boundingBox())!
+    expect(box.y).toBeGreaterThanOrEqual(0)
+    expect(box.y + box.height).toBeLessThanOrEqual(visibleHeight)
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+  }).toPass()
+  await control.click({ trial: true })
+}
+
+/** 存檔會先試瀏覽器內建翻譯，最久等 5 秒；測試裡一律當作沒有這項功能，由後端翻譯。 */
+const withoutBrowserTranslator = (page: Page) => page.addInitScript(() => Reflect.deleteProperty(window, 'Translator'))
+
+async function openLongForm(page: Page) {
+  await open(page, 'teacher', 'long-form')
+  const opener = row(page, TOPIC_TITLES[0]!).getByRole('button', { name: /編輯/ })
+  await opener.click()
+  const dialog = page.getByRole('dialog', { name: '編輯題目' })
+  await expect(dialog).toBeVisible()
+  return { dialog, opener }
+}
+
+async function expectScrollableForm(page: Page, dialog: Locator) {
+  const actions = [dialog.getByRole('button', { name: '儲存' }), dialog.getByRole('button', { name: '取消' })]
+  for (const action of actions) await expectReachable(page, action)
+  const box = (await dialog.boundingBox())!
+  expect(box.y).toBeGreaterThanOrEqual(0)
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height)
+  expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.wheel(0, 10_000)
+  const last = dialog.getByRole('textbox', { name: `es — ${LONG_FORM_QUESTIONS.at(-1)}` })
+  await expect(last).toBeInViewport({ ratio: 1 })
+  const lastBox = (await last.boundingBox())!
+  expect(lastBox.y + lastBox.height).toBeLessThanOrEqual((await actions[0]!.boundingBox())!.y)
+  for (const action of actions) await expectReachable(page, action)
+}
+
+test('a long topic form scrolls to its end and keeps save and cancel reachable', async ({ page, loginAs }, info) => {
+  await withoutBrowserTranslator(page)
+  await loginAs('teacher')
+  const { dialog, opener } = await openLongForm(page)
+  await expectScrollableForm(page, dialog)
+  for (const button of await dialog.getByRole('button').all()) await expect44(button)
+  await expectNoA11yViolations(page)
+
+  if (info.project.name === 'desktop') {
+    expect((await dialog.boundingBox())!.width).toBeGreaterThanOrEqual(640)
+    await page.setViewportSize({ width: 1280, height: 620 })
+    await dialog.evaluate((el) => el.scrollTo(0, 0))
+    await expectScrollableForm(page, dialog)
+  }
+  await dialog.evaluate((el) => el.scrollTo(0, 0))
+  await expectScreenshot(page, 'topic-edit-dialog.png')
+
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  await opener.press('Enter')
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+
+  await opener.click()
+  const title = dialog.getByRole('textbox', { name: '題目名稱' })
+  await title.fill('公平與正義（修訂）')
+  await dialog.getByRole('button', { name: '儲存' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(row(page, '公平與正義（修訂）')).toBeVisible()
+})
+
+test('tabbing through the topic form never lands behind the fixed actions', async ({ page, loginAs }, info) => {
+  // 視窗越矮，按 Tab 時欄位越容易停在固定按鈕列的後面
+  if (info.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 568 })
+  if (info.project.name === 'desktop') await page.setViewportSize({ width: 1280, height: 620 })
+  await loginAs('teacher')
+  const { dialog } = await openLongForm(page)
+  const cancel = dialog.getByRole('button', { name: '取消' })
+  const footerTop = (await cancel.boundingBox())!.y
+  const last = dialog.getByRole('textbox', { name: `es — ${LONG_FORM_QUESTIONS.at(-1)}` })
+  await expect(dialog.getByRole('textbox', { name: '題目名稱' })).toBeFocused()
+  // 只用 Tab：focus() 會把整個欄位捲進來，瀏覽器對 Tab 停到的多行欄位只保證游標看得到
+  for (let stops = 0; stops < 60; stops += 1) {
+    const focused = dialog.locator(':focus')
+    const box = (await focused.boundingBox())!
+    const name = await focused.evaluate((el) => el.id || el.getAttribute('aria-label'))
+    expect(box.y, `${name} top`).toBeGreaterThanOrEqual(0)
+    expect(box.y + box.height, `${name} bottom`).toBeLessThanOrEqual(footerTop)
+    if (await last.evaluate((el) => el === document.activeElement)) break
+    await page.keyboard.press('Tab')
+  }
+  await expect(last).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(cancel).toBeFocused()
+})
+
+test('the topic form stays above an open phone keyboard', async ({ page, loginAs }, info) => {
+  test.skip(info.project.name !== 'mobile', 'Only phones open an on-screen keyboard')
+  await loginAs('teacher')
+  const { dialog } = await openLongForm(page)
+  const last = dialog.getByRole('textbox', { name: `es — ${LONG_FORM_QUESTIONS.at(-1)}` })
+  await last.focus()
+  // 手機鍵盤只縮小 visual viewport，版面高度不變；桌機瀏覽器沒有鍵盤，直接模擬這個變化。
+  const setKeyboard = (visible: number | null) => page.evaluate((height) => {
+    const viewport = window.visualViewport!
+    if (height === null) Reflect.deleteProperty(viewport, 'height')
+    else Object.defineProperty(viewport, 'height', { configurable: true, get: () => height })
+    viewport.dispatchEvent(new Event('resize'))
+  }, visible)
+  await setKeyboard(460)
+  const save = dialog.getByRole('button', { name: '儲存' })
+  await expectReachable(page, save, 460)
+  await expectReachable(page, dialog.getByRole('button', { name: '取消' }), 460)
+  const box = (await last.boundingBox())!
+  expect(box.y).toBeGreaterThanOrEqual(0)
+  expect(box.y + box.height).toBeLessThanOrEqual((await save.boundingBox())!.y)
+
+  await setKeyboard(null)
+  await expect.poll(async () => (await dialog.boundingBox())!.height).toBeGreaterThan(700)
+})
+
+test('a new topic with five guiding questions can be created', async ({ page, loginAs }) => {
+  await withoutBrowserTranslator(page)
+  await loginAs('teacher')
+  await open(page)
+  await page.getByRole('button', { name: '+ 新增題目' }).click()
+  const dialog = page.getByRole('dialog', { name: '新增題目' })
+  await dialog.getByRole('textbox', { name: '題目名稱' }).fill('合成題目')
+  for (const [i, question] of LONG_FORM_QUESTIONS.entries()) {
+    await dialog.getByRole('button', { name: '新增引導問題' }).click()
+    await dialog.getByRole('textbox', { name: `引導問題 ${i + 1}` }).fill(question)
+  }
+  await expectReachable(page, dialog.getByRole('button', { name: '取消' }))
+  const submit = dialog.getByRole('button', { name: '新增題目', exact: true })
+  await expectReachable(page, submit)
+  await submit.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('.vedute-toast')).toContainText('合成題目')
+})
 
 test.describe('topic bank behavior', () => {
   test.skip(({ viewport }) => viewport?.width !== 1440, 'Functional flows run on desktop')

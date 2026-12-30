@@ -3,8 +3,7 @@ pub mod key_store;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    http::{StatusCode, header},
-    response::IntoResponse,
+    http::StatusCode,
     routing::{get, post, put},
 };
 use chrono::{DateTime, Utc};
@@ -13,15 +12,15 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    ai::providers::{self, KeyCheck},
+    ai::providers,
     ai::usage_api::{self, RangeQuery, UsageReport},
     audit::{self, AuditAction, AuditEntry},
     auth::RequireAdmin,
-    classrooms::ai_settings::{Entry, FALLBACK_TARGETS, check_error, entry},
-    error::ApiError,
+    classrooms::ai_settings::{Entry, check_error, parse_model_entries},
+    error::{ApiError, parse_uuid_or_not_found},
     off_topic,
     system_ai::key_store::{self as store, SystemKey},
-    teacher_keys::store::{KeyStatus, UsableKey},
+    teacher_keys::store::UsableKey,
     teacher_keys::{self, KeyTestResult, ModelList, ModelsQuery, NewKey, ReplaceKey},
 };
 
@@ -182,10 +181,7 @@ async fn overview_of(state: &AppState) -> Result<Overview, ApiError> {
         keys: keys.into_iter().map(|k| item(k, &usage)).collect(),
         providers: providers::providers()
             .iter()
-            .map(|p| teacher_keys::ProviderItem {
-                id: p.id,
-                name: p.name,
-            })
+            .map(teacher_keys::ProviderItem::from)
             .collect(),
     })
 }
@@ -200,7 +196,7 @@ fn item(k: SystemKey, usage: &[(Uuid, i64, i64, i64, i64)]) -> SystemKeyItem {
         id: k.id,
         provider: k.provider,
         mask: k.mask,
-        status: k.status.0.as_str(),
+        status: k.status.as_str(),
         status_at: k.status_at,
         created_at: k.created_at,
         requests_30d: requests,
@@ -220,11 +216,8 @@ fn item(k: SystemKey, usage: &[(Uuid, i64, i64, i64, i64)]) -> SystemKeyItem {
 pub(crate) async fn overview(
     RequireAdmin(_): RequireAdmin,
     State(state): State<AppState>,
-) -> Result<impl IntoResponse, ApiError> {
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(overview_of(&state).await?),
-    ))
+) -> Result<Json<Overview>, ApiError> {
+    Ok(Json(overview_of(&state).await?))
 }
 
 /// 系統用途的 AI 用量：依（供應商、模型）細分的請求次數與 token（各系統 key 加總），格式同教師的用量。
@@ -241,15 +234,12 @@ pub(crate) async fn usage(
     RequireAdmin(_): RequireAdmin,
     State(state): State<AppState>,
     Query(q): Query<RangeQuery>,
-) -> Result<impl IntoResponse, ApiError> {
+) -> Result<Json<UsageReport>, ApiError> {
     let (range, name) = usage_api::parse_range(&q)?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(usage_api::report(
-            name,
-            store::usage_by_model(&state.pool, range).await?,
-        )),
-    ))
+    Ok(Json(usage_api::report(
+        name,
+        store::usage_by_model(&state.pool, range).await?,
+    )))
 }
 
 /// 用系統 key 向供應商取模型清單，給系統模型欄位當輸入建議（不是白名單，儲存時仍會驗證）。
@@ -271,23 +261,11 @@ pub(crate) async fn list_models(
     RequireAdmin(cu): RequireAdmin,
     State(state): State<AppState>,
     Query(query): Query<ModelsQuery>,
-) -> Result<impl IntoResponse, ApiError> {
-    let provider = providers::find(&query.provider).ok_or(ApiError::bad_request(
-        "invalid_provider",
-        "不支援這個供應商",
-    ))?;
-    let cipher = teacher_keys::cipher(&state)?;
-    if state.model_list_limit.try_acquire(cu.user.id).is_none() {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "model_list_rate_limited",
-            "操作太頻繁，請稍後再試",
-        ));
-    }
+) -> Result<Json<ModelList>, ApiError> {
+    let (provider, cipher) = teacher_keys::prepare_model_list(&state, cu.user.id, &query.provider)?;
     let keys = store::keys_for(&state.pool, cipher, provider.id).await?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(teacher_keys::model_list_for(&state, provider, &keys).await),
+    Ok(Json(
+        teacher_keys::model_list_for(&state, provider, &keys).await,
     ))
 }
 
@@ -318,16 +296,13 @@ async fn entries_to_verify(
     admin: Uuid,
     body: &ModelBody,
 ) -> Result<Vec<(Entry, UsableKey)>, ApiError> {
-    if body.fallbacks.len() > store::MAX_FALLBACKS {
-        return Err(ApiError::bad_request(
-            "too_many_fallbacks",
-            "備援模型最多 3 個",
-        ));
-    }
-    let mut entries = vec![entry("primary", &body.provider, &body.model)?];
-    for (i, f) in body.fallbacks.iter().enumerate() {
-        entries.push(entry(FALLBACK_TARGETS[i], &f.provider, &f.model)?);
-    }
+    let entries = parse_model_entries(
+        &body.provider,
+        &body.model,
+        body.fallbacks
+            .iter()
+            .map(|f| (f.provider.as_str(), f.model.as_str())),
+    )?;
     let cipher = teacher_keys::cipher(state)?;
     let mut checks = Vec::new();
     for e in entries {
@@ -562,7 +537,7 @@ pub(crate) async fn replace_key(
     Path(raw_id): Path<String>,
     Json(body): Json<ReplaceKey>,
 ) -> Result<Json<SystemKeyItem>, ApiError> {
-    let id = teacher_keys::parse_id(&raw_id)?;
+    let id = parse_uuid_or_not_found(&raw_id)?;
     let key = teacher_keys::clean_key(&body.key)?;
     let cipher = teacher_keys::cipher(&state)?;
     let mut tx = state.pool.begin().await?;
@@ -598,7 +573,7 @@ pub(crate) async fn delete_key(
     State(state): State<AppState>,
     Path(raw_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let id = teacher_keys::parse_id(&raw_id)?;
+    let id = parse_uuid_or_not_found(&raw_id)?;
     let mut tx = state.pool.begin().await?;
     let provider = store::delete(&mut *tx, id)
         .await?
@@ -626,30 +601,12 @@ pub(crate) async fn test_key(
     State(state): State<AppState>,
     Path(raw_id): Path<String>,
 ) -> Result<Json<KeyTestResult>, ApiError> {
-    let id = teacher_keys::parse_id(&raw_id)?;
+    let id = parse_uuid_or_not_found(&raw_id)?;
     let cipher = teacher_keys::cipher(&state)?;
     let Some((provider_id, key)) = store::get_secret(&state.pool, cipher, id).await? else {
-        return if store::exists(&state.pool, id).await? {
-            Ok(Json(KeyTestResult {
-                result: "connection_failed",
-            }))
-        } else {
-            Err(ApiError::not_found())
-        };
+        return teacher_keys::missing_key_result(store::exists(&state.pool, id).await?).map(Json);
     };
-    if state.key_test_limit.try_acquire(cu.user.id).is_none() {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "key_test_rate_limited",
-            "測試太頻繁，請稍後再試",
-        ));
-    }
-    let result = match crate::books::search_keys::check(&state, false, &provider_id, &key).await? {
-        KeyCheck::Usable => {
-            store::set_status_after(&state.pool, &key, KeyStatus::Ok, None).await?;
-            "usable"
-        }
-        KeyCheck::ConnectionFailed => "connection_failed",
-    };
-    Ok(Json(KeyTestResult { result }))
+    Ok(Json(
+        teacher_keys::run_key_test(&state, cu.user.id, false, &provider_id, &key).await?,
+    ))
 }

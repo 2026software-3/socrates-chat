@@ -482,6 +482,7 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::OK);
     let trans = json_body(res).await;
     assert_eq!(trans["conversation_id"], conv);
+    assert_eq!(trans["turn_count"], 1);
     assert_eq!(trans["messages"].as_array().unwrap().len(), 1);
     assert_eq!(trans["messages"][0]["content"], "這是學生的哲學論點與回答");
 
@@ -492,6 +493,7 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::OK);
     let trans = json_body(res).await;
+    assert_eq!(trans["turn_count"], 1);
     assert_eq!(trans["messages"][0]["content"], "message");
 
     let res = send(

@@ -20,7 +20,7 @@ use crate::{
     auth::RequireStudent,
     catalog::topic_dimensions::{Dimension, Localized},
     chat::owned_conversation,
-    error::{ApiError, db_error_class},
+    error::{ApiError, db_error_class, log_db_failure},
     observability::diagnostics::{self, AiActivity},
     radar::scoring::PROMPT_VERSION,
     radar::store::{CompleteError, Scores},
@@ -278,7 +278,10 @@ async fn run_claimed(state: &AppState, id: Uuid, attempt: i32, job: Job) {
             Ok(false) => job_metric.finish("failed"),
             Err(e) => {
                 tracing::error!(class = %db_error_class(&e), "radar scoring bookkeeping failed");
-                let _ = store::fail(&state.pool, id, attempt).await;
+                log_db_failure(
+                    store::fail(&state.pool, id, attempt).await,
+                    "mark radar scoring failed",
+                );
                 job_metric.finish("failed");
             }
         }

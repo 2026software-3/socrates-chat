@@ -7,7 +7,7 @@ import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 
 /**
- * 直接讀 node_modules 裡的檔案，版本永遠與 msw 套件一致，也不必放進 public/（正式建置不會帶到）。
+ * 直接讀 node_modules 裡的檔案，版本永遠與 msw 套件一致。
  */
 function mswServiceWorker(): Plugin {
   const file = createRequire(import.meta.url).resolve('msw/mockServiceWorker.js')
@@ -42,7 +42,9 @@ function excludeDesignPages(): Plugin {
 const PURE_NODE_TESTS = [
   'scripts/design-lint.test.ts',
   'scripts/frontend-boundaries.test.ts',
+  'scripts/frontend-corrected.test.ts',
   'src/components/vedute/companion/model.test.ts',
+  'src/components/vedute/entry/scene.test.ts',
   'src/components/vedute/scales.test.ts',
   'src/features/admin/metrics-model.test.ts',
   'src/features/admin/trace-model.test.ts',
