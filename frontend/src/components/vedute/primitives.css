@@ -561,7 +561,7 @@ textarea.vedute-dialogue-input {
 }
 
 .vedute-toaster[data-place="slot"] {
-  @apply flex w-full justify-end;
+  @apply flex w-full justify-end empty:hidden;
 }
 
 .vedute-toaster[data-place="viewport"] {
