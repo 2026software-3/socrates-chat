@@ -10,6 +10,8 @@ test.describe('profile tabs (settings, stats, privacy) and activity detail', () 
     await page.goto('/account')
 
     await expect(page.getByRole('heading', { level: 1, name: '個人檔案' })).toBeVisible()
+    await expect(page.getByText('學號', { exact: true })).toBeVisible()
+    await expect(page.getByText('12345678A', { exact: true })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'account-settings.png')
@@ -44,6 +46,8 @@ test.describe('profile tabs (settings, stats, privacy) and activity detail', () 
 
     // 點擊切換至「統計資料」頁籤
     const statsTab = page.getByRole('tab', { name: '統計資料' })
+    // 個人資料列數會影響開啟解除連結視窗時的捲動位置。從頁首切換，固定截圖中的導覽列位置。
+    await page.evaluate(() => window.scrollTo(0, 0))
     await statsTab.click()
     await expect(statsTab).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('heading', { name: '最近完成的討論' })).toBeVisible()
