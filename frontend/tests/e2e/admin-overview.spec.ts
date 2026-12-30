@@ -50,6 +50,66 @@ test('a degraded system says why and leads to each thing to handle', async ({ pa
   await expect(page).toHaveURL(/\/admin\/complaints\?status=open$/)
 })
 
+test('each status reads as working, failing or unknown', async ({ page }) => {
+  await page.goto('/admin')
+  const fact = (label: string) => page.getByRole('region', { name: '整體狀態' }).locator('[data-fact-state]').filter({ hasText: label })
+  await expect(fact('服務')).toHaveAttribute('data-fact-state', 'ok')
+  await fact('服務').hover()
+  await expect(page.locator('[data-vedute-icon-tooltip]')).toHaveText('正常')
+
+  await useScenario(page, 'down')
+  await page.reload()
+  await expect(fact('資料庫')).toHaveAttribute('data-fact-state', 'error')
+  await expect(fact('資料庫').getByText('異常')).toBeVisible()
+  await expect(fact('AI 狀態').getByText('有失敗')).toBeVisible()
+  await expectNoA11yViolations(page)
+
+  await useScenario(page, 'unreadable')
+  await page.reload()
+  await expect(fact('服務').getByText('無法確認')).toBeVisible()
+  await expect(fact('服務')).toHaveAttribute('data-fact-state', 'unknown')
+  await expect(fact('資料庫').getByText('異常')).toBeVisible()
+  await expectNoA11yViolations(page)
+})
+
+test('the unparseable output note opens on its own and the rest of the row still leads on', async ({ page }) => {
+  await useScenario(page, 'busy')
+  await page.goto('/admin')
+  const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: /AI 輸出無法解析/ }) })
+  const hint = row.getByRole('button', { name: 'AI 輸出無法解析說明' })
+  const box = (await hint.boundingBox())!
+  expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+
+  await hint.click()
+  await expect(page.getByRole('tooltip')).toContainText('供應商正常回應')
+  await expect(page).toHaveURL(/\/admin$/)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+
+  await row.getByRole('link').focus()
+  await page.keyboard.press('Tab')
+  await expect(hint).toBeFocused()
+  await expect(page.getByRole('tooltip')).toContainText('供應商正常回應')
+  await page.keyboard.press('Escape')
+
+  const area = (await row.boundingBox())!
+  await page.mouse.click(area.x + area.width - 12, area.y + area.height / 2)
+  await expect(page).toHaveURL(/failure_class=invalid_output/)
+})
+
+for (const lang of ['en', 'es']) {
+  test(`the status card fits in ${lang}`, async ({ page }) => {
+    await page.evaluate((value) => sessionStorage.setItem('e2e-admin-overview-locale', value), lang)
+    for (const name of ['busy', 'down', 'unreadable']) {
+      await useScenario(page, name)
+      await page.goto('/admin')
+      await expect(page.locator('[data-fact-state]').first()).toBeVisible()
+      await expect(page.locator('html')).toHaveAttribute('lang', lang)
+      await noSidewaysScroll(page)
+    }
+  })
+}
+
 test('the request chart is readable by keyboard and by tap', async ({ page }) => {
   await useScenario(page, 'busy')
   await page.goto('/admin')
