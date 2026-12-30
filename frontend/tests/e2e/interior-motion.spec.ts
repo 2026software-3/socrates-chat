@@ -60,6 +60,9 @@ test('filtering keeps the remaining topics usable while they move', async ({ pag
 
 test('the mark of the current page slides through the menu', async ({ page, loginAs }, testInfo) => {
   await loginAs('teacher')
+  // The address changes before a page is there, and the arrival of the page closes an open drawer
+  const arrived = (title: string) => expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+  await arrived('我的教室')
   const phone = testInfo.project.name === 'mobile'
   const drawer = testInfo.project.name === 'tablet'
   const openDrawer = () => page.getByRole('button', { name: '開啟導覽' }).click()
@@ -68,7 +71,7 @@ test('the mark of the current page slides through the menu', async ({ page, logi
   const topics = menu.getByRole('link', { name: /題目庫/ })
   await expect(topics).toBeVisible()
   await topics.click()
-  await expect(page).toHaveURL(/\/teacher\/topics$/)
+  await arrived('題目庫')
   // Choosing a page closes the drawer
   if (drawer) {
     await expect(menu).toHaveCount(0)
