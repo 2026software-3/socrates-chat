@@ -22,6 +22,7 @@ import { cn } from 'cn'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
+import { Expand } from '@/components/vedute/expand'
 import { StackBar } from '@/components/vedute/stack-bar'
 import {
   AdminCard,
@@ -513,8 +514,7 @@ function ServiceCard({
             )}
           </Button>
 
-          {open ? (
-            <div className="mt-2">
+          <Expand open={open} className="pt-2">
               {historyAvailable && row.recent_events.length > 0 ? (
                 <ul className="divide-y divide-ink-faint border-t border-ink-faint">
                   {row.recent_events.map((event, i) => (
@@ -536,8 +536,7 @@ function ServiceCard({
                   {historyAvailable ? t('admin.services.historyEmpty') : t('admin.services.historyUnavailable')}
                 </p>
               )}
-            </div>
-          ) : null}
+          </Expand>
         </div>
       </div>
     </AdminCard>

@@ -1,6 +1,8 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { cn } from 'cn'
+import { useChartMotion } from '@/components/vedute/chart-motion'
 import { Button } from '@/components/vedute/button'
+import { Expand } from '@/components/vedute/expand'
 import { InfoHint } from '@/components/vedute/info-hint'
 import type { HourlyRequestPoint } from '@/features/admin/service-health-model'
 import { useMeasured } from '@/hooks/use-measured'
@@ -29,7 +31,8 @@ function niceMax(value: number): number {
   return [1, 2, 3, 4, 5, 6, 8, 10].map((step) => step * unit).find((step) => step >= value) ?? value
 }
 
-export function RequestChart({ points, bucket }: { points: HourlyRequestPoint[]; bucket: 'hour' | 'day' }) {
+/** `range` names the period on show: another period draws a new chart, a refresh of the same one moves the bars. */
+export function RequestChart({ points, bucket, range = 0 }: { points: HourlyRequestPoint[]; bucket: 'hour' | 'day'; range?: number }) {
   const t = useT()
   const { lang } = useI18n()
   const [selected, setSelected] = useState<number | null>(null)
@@ -37,6 +40,7 @@ export function RequestChart({ points, bucket }: { points: HourlyRequestPoint[];
   const tableId = useId()
   const box = useRef<HTMLDivElement>(null)
   const width = Math.max(useMeasured(box, bucket).width, 240)
+  useChartMotion(box, `${range} ${width}`)
 
   const number = useMemo(() => new Intl.NumberFormat(lang), [lang])
   const time = useMemo(
@@ -179,7 +183,7 @@ export function RequestChart({ points, bucket }: { points: HourlyRequestPoint[];
           {points.map((p, i) => {
             let top = REQUESTS.bottom
             return (
-              <g key={p.bucket}>
+              <g key={`${range} ${p.bucket}`} className="vedute-chart-rise" style={{ transformOrigin: `0 ${REQUESTS.bottom}px` }}>
                 {SERIES.map((series) => {
                   const value = series.value(p)
                   if (value <= 0) return null
@@ -200,7 +204,7 @@ export function RequestChart({ points, bucket }: { points: HourlyRequestPoint[];
               </g>
             )
           })}
-          <path d={line} className="fill-none stroke-ink" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+          <path key={range} data-chart-mark="" d={line} className="vedute-chart-reveal fill-none stroke-ink" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
           {active !== null && activeLatency !== null ? (
             <circle cx={center(active)} cy={latencyY(activeLatency)} r={4} className="fill-ink stroke-surface" strokeWidth={2} />
           ) : null}
@@ -220,7 +224,7 @@ export function RequestChart({ points, bucket }: { points: HourlyRequestPoint[];
         </li>
       </ul>
 
-      {tableOpen ? (
+      <Expand open={tableOpen}>
         <div
           id={tableId}
           role="region"
@@ -256,7 +260,7 @@ export function RequestChart({ points, bucket }: { points: HourlyRequestPoint[];
             </tbody>
           </table>
         </div>
-      ) : null}
+      </Expand>
     </div>
   )
 }

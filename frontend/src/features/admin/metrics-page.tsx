@@ -806,6 +806,7 @@ function HistoryTrendSection({
           <TimeSeriesBarChart
             points={points}
             bucket={data?.bucket ?? 'hour'}
+            range={data?.period_days}
             ariaLabel={t('admin.charts.requestTrendTitle')}
             emptyLabel={t('admin.charts.noRequestData')}
             overlayLabel={t('admin.health.p95')}
