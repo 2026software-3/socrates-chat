@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
@@ -15,6 +15,12 @@ const trolley: Topic = {
   is_active: true,
   title_pending: false,
   pending_questions: [],
+}
+
+async function selectLanguage(dialog: HTMLElement, name: string) {
+  within(dialog).getByRole('combobox', { name: '編輯語言' }).focus()
+  await userEvent.keyboard('{ArrowDown}')
+  await userEvent.click(await screen.findByRole('option', { name }))
 }
 
 describe('teacher topic bank', () => {
@@ -92,13 +98,13 @@ describe('teacher topic bank', () => {
     expect(await within(dialog).findByText('維度尚未完成。題目仍可用於對話。')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: '重新產生維度' }))
     expect(await within(dialog).findByText('已有對話，評分準則已鎖定。')).toBeInTheDocument()
-    await user.selectOptions(within(dialog).getByLabelText('編輯語言'), 'en')
+    await selectLanguage(dialog, 'English')
     const name = within(dialog).getAllByLabelText('維度名稱')[0]!
     expect(name).toHaveValue('Caution')
     await user.clear(name)
     await user.type(name, 'Careful judgment')
     await user.click(within(dialog).getByRole('button', { name: '儲存' }))
-    expect(await within(dialog).findByText('已儲存維度。')).toBeInTheDocument()
+    await waitFor(() => expect(dialog.querySelector('.vedute-toast')).toHaveTextContent('已儲存維度。'))
     expect(submitted).toEqual({
       language: 'en',
       dimensions: ready.dimensions.map(({ id, name, description }) => ({
@@ -144,7 +150,7 @@ describe('teacher topic bank', () => {
     const dialog = await screen.findByRole('dialog')
     await within(dialog).findAllByLabelText('維度名稱')
     expect(within(dialog).queryByRole('button', { name: '重新翻譯' })).not.toBeInTheDocument()
-    await user.selectOptions(within(dialog).getByLabelText('編輯語言'), 'es')
+    await selectLanguage(dialog, 'Español')
     expect(within(dialog).getByText('此語言的翻譯尚待完成，目前顯示原文。')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: '重新翻譯' }))
     expect(await within(dialog).findAllByDisplayValue('Cautela')).toHaveLength(6)
@@ -180,11 +186,14 @@ describe('teacher topic bank', () => {
     const dialog = await screen.findByRole('dialog')
     await within(dialog).findByLabelText('編輯語言')
     expect(within(dialog).getAllByLabelText('1 分')[0]).not.toHaveAttribute('readonly')
+    await user.type(within(dialog).getAllByLabelText('維度名稱')[0]!, '！')
     await user.click(within(dialog).getByRole('button', { name: '儲存' }))
-    await user.selectOptions(within(dialog).getByLabelText('編輯語言'), 'en')
+    await waitFor(() => expect(submitted).toHaveLength(1))
+    await selectLanguage(dialog, 'English')
     expect(within(dialog).getAllByLabelText('1 分')[0]).toHaveAttribute('readonly')
+    await user.type(within(dialog).getAllByLabelText('維度名稱')[0]!, '!')
     await user.click(within(dialog).getByRole('button', { name: '儲存' }))
-    await within(dialog).findByText('已儲存維度。')
+    await waitFor(() => expect(submitted).toHaveLength(2))
     expect(submitted.map((body) => body.dimensions[0]!.rubric)).toEqual([dimension.rubric, undefined])
   })
 
