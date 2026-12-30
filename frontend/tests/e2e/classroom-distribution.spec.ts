@@ -242,6 +242,22 @@ test('shows loading, a retryable error and an empty distribution', async ({ page
   await expect(page.getByRole('button', { name: '重新分組', exact: true })).toHaveCount(0)
 })
 
+test('shows a background regroup failure beside the affected topic', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, activity)
+  const first = topic(page)
+  const regroup = first.getByRole('button', { name: '重新分組', exact: true })
+  await regroup.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: '重新分組', exact: true }).click()
+  await expect(first.getByRole('button', { name: '分組中…' })).toBeDisabled()
+  await page.evaluate(() => sessionStorage.setItem('e2e-distribution-job', 'failed'))
+  await expect(first.getByRole('alert')).toHaveText('AI 暫時無法回覆。', { timeout: 12000 })
+  await expect(regroup).toBeEnabled()
+  await expect(page.getByRole('button', { name: /AI 工作中/ })).toHaveCount(0)
+  await expectNoA11yViolations(page)
+  await capture(page, 'distribution-regroup-failed')
+})
+
 test('keeps the request error in the regroup dialog without losing the claims', async ({ page, loginAs }) => {
   await loginAs('teacher')
   await open(page, activity, 'regroup-error')
