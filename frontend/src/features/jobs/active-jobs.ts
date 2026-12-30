@@ -3,19 +3,10 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { api } from '@/lib/api'
 import { AI_JOBS_WAKE_EVENT } from '@/lib/ai-jobs-events'
 import { AI_USAGE_STALE_EVENT } from '@/lib/ai-usage-events'
-import { usePollJob } from '@/lib/ai-jobs'
+import { usePollJob, type ActiveJob } from '@/lib/ai-jobs'
 import type { PollSpec } from '@/lib/poll-store'
 
-export type ActiveJob = {
-  id: string
-  kind: 'reply' | 'summary' | 'radar' | 'argument_tree' | 'summary_translation' | 'regroup' | 'summary_translation_view' | 'topic_dimensions' | 'achievement_translation' | 'classroom_ai_verify'
-  status: 'pending' | 'ready' | 'failed'
-  label_key: string
-  scope: { conversation_id?: string; activity_id?: string; topic_id?: string; classroom_id?: string; achievement_id?: string }
-  started_at: string
-  finished_at: string | null
-  retryable: boolean
-}
+export type { ActiveJob } from '@/lib/ai-jobs'
 type ActiveJobs = { jobs: ActiveJob[] }
 
 const ACTIVE_POLL_MS = 2000

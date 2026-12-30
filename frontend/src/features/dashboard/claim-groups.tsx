@@ -1,17 +1,17 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { ChevronDown, Users } from 'lucide-react'
+import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { StackBar } from '@/components/vedute/stack-bar'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { Expand } from '@/components/vedute/expand'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { type ClaimTone, claimSegments, statedClaims } from '@/lib/claim-segments'
-import { useI18n, useT } from '@/i18n'
-import type { ActiveJob } from '@/features/jobs/active-jobs'
+import { errorText, useI18n, useT } from '@/i18n'
+import { useWatchedJob } from '@/lib/use-watched-job'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { api } from '@/lib/api'
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
-import { usePollState } from '@/lib/ai-jobs'
 import type { TopicDistribution } from '@/lib/types'
 
 /** 主張欄頭的 2px 底線與理由卡的 3px 左線：顏色與長條相同，長條是斜線紋的用虛線，讓圖例與欄位對得起來。 */
@@ -46,22 +46,24 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
     percentage: pct.format(total > 0 ? group.count / total : 0),
   }))
 
-  const active = usePollState<{ jobs: ActiveJob[] }>('active-jobs')
-  const running = (active.data?.jobs ?? []).some(
-    (j: ActiveJob) => j.kind === 'regroup' && j.status === 'pending' && j.scope.activity_id === activityId && j.scope.topic_id === topic.topic_id,
+  const [jobError, setJobError] = useState<unknown>()
+  const { running, watch } = useWatchedJob(
+    'regroup',
+    (scope) => scope.activity_id === activityId && scope.topic_id === topic.topic_id,
+    (outcome) => {
+      setJobError(outcome.ok ? undefined : outcome.error)
+      if (outcome.ok) onChanged()
+    },
   )
-  const wasRunning = useRef(false)
-  useEffect(() => {
-    if (wasRunning.current && !running) onChanged()
-    wasRunning.current = running
-  }, [running, onChanged])
 
   async function regroup() {
     setPending(true)
+    setJobError(undefined)
     setError(undefined)
     try {
-      await api.post('/api/dashboard/class/regroup', { activity_id: activityId, topic_id: topic.topic_id })
+      const accepted = await api.post<{ job_id: string } | undefined>('/api/dashboard/class/regroup', { activity_id: activityId, topic_id: topic.topic_id })
       setConfirming(false)
+      if (accepted) watch(accepted.job_id)
       wakeAiJobs()
       onChanged()
     } catch (e) {
@@ -116,6 +118,7 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
             </Button>
             <InfoHint kind="ai" label={t('common.hint.about', { topic: t('dashboard.claims.regroup') })}>{t('dashboard.claims.regroupHelp')}</InfoHint>
           </div>
+          {jobError && !running ? <Alert kind="error">{errorText(t, jobError)}</Alert> : null}
           <ConfirmDialog
             open={confirming}
             onOpenChange={setConfirming}
