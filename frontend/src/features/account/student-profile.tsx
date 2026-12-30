@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { KeyRound, Link2, LogIn, MailX, RotateCcw, School, type LucideIcon } from 'lucide-react'
+import { IdCard, KeyRound, Link2, LogIn, MailX, RotateCcw, School, type LucideIcon } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'
 import {
   AlertDialog,
@@ -41,9 +41,16 @@ export function StudentProfile() {
         label={t('account.profileTitle')}
         roleOrder={['student', 'teacher', 'admin']}
         extraRows={
-          <InfoRow icon={School} label={t('account.profile.classrooms')}>
-            <Classrooms classrooms={auth.me.classrooms} />
-          </InfoRow>
+          <>
+            {auth.me.student_number ? (
+              <InfoRow icon={IdCard} label={t('account.profile.studentNumber')}>
+                {auth.me.student_number}
+              </InfoRow>
+            ) : null}
+            <InfoRow icon={School} label={t('account.profile.classrooms')}>
+              <Classrooms classrooms={auth.me.classrooms} />
+            </InfoRow>
+          </>
         }
       />
       <SecuritySettings

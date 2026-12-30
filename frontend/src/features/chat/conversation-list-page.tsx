@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
+import { SkeletonRegion } from '@/components/vedute/skeleton'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
 import { ConversationStamp } from '@/features/chat/conversation-stamp'
@@ -122,10 +123,9 @@ function ConversationList({ archived, cursor, onNext, onPrevious, onRestart }: C
       ) : null}
       <TabsContent value={view} className="col-span-full flex flex-col gap-4 pt-2">
         {loading && !data ? (
-          <div role="status" className="flex flex-col gap-3">
-            <span className="sr-only">{t('common.loading')}</span>
+          <SkeletonRegion loadingLabel={t('common.loading')} className="flex flex-col gap-3">
             {Array.from({ length: 3 }, (_, index) => <DirectoryRowSkeleton key={index} />)}
-          </div>
+          </SkeletonRegion>
         ) : null}
         {error && !data ? (
           <Alert kind="error">

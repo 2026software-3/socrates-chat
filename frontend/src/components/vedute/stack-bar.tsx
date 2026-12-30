@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { cn } from 'cn'
+import { useBarMotion } from './chart-motion'
 import { stackBarProportions } from './scales'
 import { Skeleton } from './skeleton'
 
@@ -61,6 +62,8 @@ export function StackBar({
   ariaLabel,
   className,
 }: StackBarProps) {
+  const bar = useRef<HTMLDivElement>(null)
+  useBarMotion(bar)
   const proportions = stackBarProportions(segments.map((s) => s.value))
   const hasData = proportions.some((p) => p > 0)
   const barHeight = size === 'sm' ? 'h-2' : 'h-2.5'
@@ -81,9 +84,10 @@ export function StackBar({
       className={cn('flex w-full flex-col gap-2.5', className)}
     >
       <div
+        ref={bar}
         aria-hidden="true"
         // Figma E12：各段之間留 2px 紙色空隙；用 flex-grow 依比例分配，扣掉空隙後仍剛好填滿
-        className={cn('flex w-full gap-0.5 overflow-hidden', barHeight, !hasData && emptyTrack)}
+        className={cn('flex w-full gap-0.5 overflow-hidden', barHeight, hasData ? 'vedute-chart-reveal' : emptyTrack)}
       >
         {hasData &&
           resolved.map((segment, index) =>

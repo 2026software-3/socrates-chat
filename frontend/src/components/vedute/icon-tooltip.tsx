@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { Portal } from 'radix-ui'
 import { Popper } from 'radix-ui/internal'
 
@@ -7,7 +7,7 @@ const OPEN_DELAY = 400
 const CLOSE_DELAY = 120
 
 type Handlers = Pick<
-  ComponentProps<'button'>,
+  HTMLAttributes<HTMLElement>,
   'onPointerMove' | 'onPointerLeave' | 'onPointerDown' | 'onKeyUp' | 'onBlur' | 'onClick'
 >
 

@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { cn } from 'cn'
 import { useT } from '@/i18n'
 import { FREQUENT_AREA_IDS, type ShellArea, type ShellRole } from './areas'
+import { useNavMark } from './nav-mark'
 
 export type TabBarProps = {
   role: ShellRole
@@ -27,6 +28,8 @@ function PlazaMiniIcon() {
 export function TabBar({ role, areas, currentArea, sheetOpen, onOpenSheet }: TabBarProps) {
   const t = useT()
   const plazaBtnRef = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLElement>(null)
+  useNavMark(menu)
   const frequentIds = FREQUENT_AREA_IDS[role]
   const frequentAreas = areas.filter((a) => frequentIds.includes(a.id))
   const isElsewhere = currentArea !== undefined && !frequentIds.includes(currentArea.id)
@@ -35,6 +38,7 @@ export function TabBar({ role, areas, currentArea, sheetOpen, onOpenSheet }: Tab
 
   return (
     <nav
+      ref={menu}
       data-guide-shell="bottom"
       aria-label={t('shell.nav.tabBar')}
       className="vedute-double-rule-t vedute-tabbar fixed inset-x-0 bottom-0 z-25 grid grid-cols-4 bg-paper md:hidden"
@@ -47,12 +51,12 @@ export function TabBar({ role, areas, currentArea, sheetOpen, onOpenSheet }: Tab
             to={area.to}
             aria-current={isCurrent ? 'page' : undefined}
             className={cn(
-              'relative flex min-h-[60px] flex-col items-center justify-center gap-px px-0.5 pt-2 pb-1.5 no-underline focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-chalk',
+              'vedute-nav-text relative flex min-h-[60px] flex-col items-center justify-center gap-px px-0.5 pt-2 pb-1.5 no-underline focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-chalk',
               isCurrent ? 'text-chalk-deep' : 'text-ink-soft',
             )}
           >
             {isCurrent && (
-              <span aria-hidden="true" className="absolute top-0 left-1/2 h-0.5 w-11.5 -translate-x-1/2 bg-chalk" />
+              <span aria-hidden="true" data-nav-mark="" className="absolute top-0 left-1/2 h-0.5 w-11.5 -translate-x-1/2 bg-chalk" />
             )}
             <span aria-hidden="true" className="type-greek-label">
               {area.numeral}
@@ -73,12 +77,12 @@ export function TabBar({ role, areas, currentArea, sheetOpen, onOpenSheet }: Tab
         aria-current={isElsewhere ? 'page' : undefined}
         onClick={() => onOpenSheet(plazaBtnRef.current)}
         className={cn(
-          'relative flex min-h-[60px] cursor-pointer flex-col items-center justify-center gap-px border-0 bg-transparent px-0.5 pt-2 pb-1.5 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-chalk',
+          'vedute-nav-text relative flex min-h-[60px] cursor-pointer flex-col items-center justify-center gap-px border-0 bg-transparent px-0.5 pt-2 pb-1.5 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-chalk',
           isElsewhere ? 'text-chalk-deep' : 'text-ink-soft',
         )}
       >
         {isElsewhere && (
-          <span aria-hidden="true" className="absolute top-0 left-1/2 h-0.5 w-11.5 -translate-x-1/2 bg-chalk" />
+          <span aria-hidden="true" data-nav-mark="" className="absolute top-0 left-1/2 h-0.5 w-11.5 -translate-x-1/2 bg-chalk" />
         )}
         <PlazaMiniIcon />
         <span className={cn('type-note max-w-full truncate', isElsewhere && 'font-bold')}>

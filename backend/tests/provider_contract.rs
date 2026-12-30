@@ -2428,6 +2428,38 @@ mod web_search_contract {
         }
     }
 
+    #[tokio::test]
+    async fn paid_fallback_requires_both_environment_keys_to_be_exhausted() {
+        use socrates_chat_backend::books::web_search::BookSearchError;
+        let app = Router::new().route(
+            "/",
+            get(|headers: HeaderMap| async move {
+                let code = if headers["x-subscription-token"] == "limited" {
+                    "RATE_LIMITED"
+                } else {
+                    "QUOTA_LIMITED"
+                };
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({"error":{"code":code}})),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        for (backup, exhausted) in [("limited", false), ("exhausted", true)] {
+            let client = BraveBookSearch::with_url("primary".into(), url.clone())
+                .with_backup(Some(backup.into()));
+            let result = client.search("Synthetic", "en").await;
+            assert_eq!(
+                matches!(result, Err(BookSearchError::QuotaExhausted)),
+                exhausted
+            );
+        }
+        server.abort();
+    }
+
     #[test]
     fn only_accept_completed_search_with_a_single_cited_source() {
         let mut body = json!({"status":"completed","output":[{"type":"web_search_call","status":"completed","action":{"type":"search","sources":[{"url":"https://example.test/a"}]}},{"type":"message","content":[{"type":"output_text","text":"Synthetic author and title","annotations":[{"type":"url_citation","url":"https://example.test/a","title":"Synthetic"}]}]}]});

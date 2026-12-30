@@ -3,6 +3,7 @@ import { useMe } from '@/auth/auth-context'
 import { Page } from '@/components/page'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from './book-states'
 import { BookOpen, Eye, Languages, Pencil, Plus, Search, ToggleLeft, Trash2 } from 'lucide-react'
+import { SlidingList } from '@/components/vedute/sliding-list'
 import { WorkRow } from '@/components/vedute/work-row'
 import { EditionRow } from '@/components/vedute/edition-row'
 import { Select } from '@/components/vedute/select'
@@ -108,7 +109,7 @@ export function BooksPage() {
             </p>
           )}
           {shown?.length === 0 && <EmptyBlock>{t(all.length ? 'books.noMatch' : 'books.empty')}</EmptyBlock>}
-          {shown?.map((work, index) => {
+          <SlidingList as="div" className="space-y-3">{shown?.map((work, index) => {
             const first = work.editions[0]
             const languages = [
               ...new Set(work.editions.map((book) => languageLabel(t, bookLanguage(book.language), lang))),
@@ -224,7 +225,7 @@ export function BooksPage() {
                 ))}
               </WorkRow>
             )
-          })}
+          })}</SlidingList>
         </TabsContent>
       </Tabs>
       {related ? (
