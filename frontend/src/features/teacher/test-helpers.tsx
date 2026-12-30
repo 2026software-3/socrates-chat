@@ -1,5 +1,4 @@
 import type { ReactElement } from 'react'
-import { Toaster } from '@/components/ui/sonner'
 import type { Lang } from '@/i18n/define'
 import { http, HttpResponse } from 'msw'
 import type { Classroom, Roles, StudentRow } from '@/lib/types'
@@ -39,25 +38,6 @@ export function mockClassrooms(list: Classroom[] = [classroom(ROOM_A, '2026 春�
 }
 
 export function renderTeacherPage(ui: ReactElement, lang?: Lang, roles: Partial<Roles> = { teacher: true }) {
-  // sonner 需要 matchMedia，jsdom 沒有
-  if (typeof window.matchMedia !== 'function') {
-    window.matchMedia = ((query: string) => ({
-      matches: true,
-      media: query,
-      onchange: null,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      dispatchEvent: () => false,
-    })) as typeof window.matchMedia
-  }
   mockMe(makeMe(roles, { language: lang ?? 'zh-TW' }))
-  return renderApp(
-    <>
-      {ui}
-      <Toaster />
-    </>,
-    { lang },
-  )
+  return renderApp(ui, { lang })
 }

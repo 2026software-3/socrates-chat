@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import type { AdminTeacherKey } from '@/lib/types'
-import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
+import { apiError, findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const item = (over: Partial<AdminTeacherKey> = {}): AdminTeacherKey => ({
@@ -86,7 +86,7 @@ describe('AdminKeysPage', () => {
     await userEvent.click(trigger)
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '確認刪除' }))
     await waitFor(() => expect(calls).toEqual(['k-1']))
-    expect(await screen.findByText('已刪除 teacher-a@example.com 的 key，並通知該教師。')).toBeInTheDocument()
+    expect(await findToast('已刪除 teacher-a@example.com 的 key，並通知該教師。')).toBeInTheDocument()
     expect(await screen.findByText('還沒有任何教師新增 key。')).toBeInTheDocument()
   })
 

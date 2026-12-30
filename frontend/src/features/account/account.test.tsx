@@ -322,7 +322,7 @@ describe('the account page for teachers and admins (Vedute layout)', () => {
     noChangeButton()
     expect(screen.queryByLabelText('目前密碼')).not.toBeInTheDocument()
     expect(within(securitySection()).queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.queryAllByRole('alert').map((el) => el.textContent)).toEqual([''])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it.each([
@@ -555,7 +555,7 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(screen.getByRole('button', { name: '編輯顯示名稱' })).toBeInTheDocument()
     noChangeButton()
     expect(within(screen.getByRole('region', { name: '安全設定' })).getByText('這個帳號不能在這裡更改密碼。')).toBeInTheDocument()
-    expect(screen.queryAllByRole('alert').map((el) => el.textContent)).toEqual([''])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('explains it to a student who is also a teacher, too', async () => {

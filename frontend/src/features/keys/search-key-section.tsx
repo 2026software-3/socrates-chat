@@ -3,6 +3,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { Button } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
 import { InfoHint } from '@/components/vedute/info-hint'
+import { useToast } from '@/components/vedute/toast-context'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { searchServices } from './search-services'
@@ -16,7 +17,7 @@ function SearchKeyForm({ service, system, reload }: Scope & { service: Service }
   const [secret, setSecret] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
-  const [saved, setSaved] = useState(false)
+  const toast = useToast()
 
   function close() {
     setOpen(false)
@@ -34,7 +35,7 @@ function SearchKeyForm({ service, system, reload }: Scope & { service: Service }
         provider: service.id, key: secret.trim(),
       })
       close()
-      setSaved(true)
+      toast.success(t('keys.add.done', { provider: service.name }))
       reload()
     } catch (err) {
       setError(err)
@@ -44,12 +45,9 @@ function SearchKeyForm({ service, system, reload }: Scope & { service: Service }
   }
 
   if (!open) return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Button variant="quiet" onClick={() => { setSaved(false); setOpen(true) }}>
-        {t('keys.search.add', { provider: service.name })}
-      </Button>
-      <span role="status" className="type-note">{saved ? t('keys.add.done', { provider: service.name }) : null}</span>
-    </div>
+    <Button variant="quiet" onClick={() => setOpen(true)}>
+      {t('keys.search.add', { provider: service.name })}
+    </Button>
   )
   return (
     <form onSubmit={add} className="space-y-3" aria-label={t('keys.search.add', { provider: service.name })}>

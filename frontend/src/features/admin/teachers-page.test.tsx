@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { TeachersPage } from '@/features/admin/teachers-page'
-import { apiError, renderApp } from '@/test/render'
+import { apiError, findToast, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 function mockTeachers(initial: string[]) {
@@ -85,7 +85,7 @@ describe('TeachersPage', () => {
     await screen.findByText('a@example.com')
     await userEvent.type(screen.getByLabelText('教師電子郵件'), 'a@example.com')
     await userEvent.click(screen.getByRole('button', { name: '新增教師' }))
-    await screen.findByText('已新增 a@example.com。')
+    await findToast('已新增 a@example.com。')
     expect(screen.getAllByText('a@example.com')).toHaveLength(1)
     expect(screen.getByText('共 1 位教師')).toBeInTheDocument()
   })

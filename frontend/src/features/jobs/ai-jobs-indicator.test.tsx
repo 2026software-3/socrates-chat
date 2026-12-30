@@ -1,15 +1,14 @@
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AiJobsIndicator } from '@/features/jobs/ai-jobs-indicator'
 import type { ActiveJob } from '@/features/jobs/active-jobs'
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
-import { renderApp } from '@/test/render'
+import { findToast, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn() } }))
-vi.mock('sonner', () => ({ toast }))
+const notices = () => [...document.querySelectorAll('.vedute-toast p')].map((el) => el.textContent)
 
 const C1 = '11111111-1111-4111-8111-111111111111'
 const C2 = '22222222-2222-4222-8222-222222222222'
@@ -43,11 +42,6 @@ async function wake() {
 }
 
 describe('AiJobsIndicator', () => {
-  beforeEach(() => {
-    toast.success.mockClear()
-    toast.error.mockClear()
-  })
-
   it('lists jobs that are not tied to a conversation (achievement translation) with a label and a working link', async () => {
     serve([[{
       id: 'j-ach', kind: 'achievement_translation', status: 'pending', label_key: 'jobs.achievement_translation',
@@ -72,7 +66,7 @@ describe('AiJobsIndicator', () => {
     await screen.findByRole('button', { name: /AI 工作狀態更新中斷/ })
     expect(screen.queryByText(/AI 工作中/)).toBeNull()
     window.dispatchEvent(new Event('online'))
-    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    await findToast('對話總結已完成')
     expect(screen.queryByText(/AI 工作狀態更新中斷/)).toBeNull()
   })
 
@@ -106,8 +100,7 @@ describe('AiJobsIndicator', () => {
     renderApp(<AiJobsIndicator />, { route: '/somewhere-else' })
     await screen.findByRole('button', { name: /AI 工作中（1）/ })
     await wake()
-    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
-    expect(toast.success.mock.calls[0]![0]).toBe('對話總結已完成')
+    await findToast('對話總結已完成')
     expect(screen.queryByText(/AI 工作中/)).toBeNull()
   })
 
@@ -116,7 +109,26 @@ describe('AiJobsIndicator', () => {
     renderApp(<AiJobsIndicator />)
     await screen.findByRole('button', { name: /AI 工作中（1）/ })
     await wake()
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('邏輯樹失敗', expect.anything()))
+    await findToast('邏輯樹失敗')
+    expect(screen.getByRole('alert')).toHaveTextContent('邏輯樹失敗')
+  })
+
+  it('keeps an unread failure when another job finishes, and drops notices of a page once it is opened', async () => {
+    serve([
+      [job('argument_tree', C1, 'pending'), job('summary', C2, 'pending')],
+      [job('argument_tree', C1, 'failed'), job('summary', C2, 'pending')],
+      [job('argument_tree', C1, 'failed'), job('summary', C2, 'ready')],
+    ])
+    const { router } = renderApp(<AiJobsIndicator />, { route: '/somewhere-else' })
+    await screen.findByRole('button', { name: /AI 工作中（2）/ })
+    await wake()
+    await findToast('邏輯樹失敗')
+    await wake()
+    await waitFor(() => expect(screen.queryByText(/AI 工作中/)).toBeNull())
+    expect(notices()).toEqual(['邏輯樹失敗'])
+    await userEvent.click(screen.getByRole('button', { name: '查看' }))
+    expect(router.state.location.pathname).toBe(`/conversations/${C1}`)
+    await waitFor(() => expect(notices()).toEqual(['對話總結已完成']))
   })
 
   it('does not notify when the user is already on the source page', async () => {
@@ -125,16 +137,15 @@ describe('AiJobsIndicator', () => {
     await screen.findByRole('button', { name: /AI 工作中（1）/ })
     await wake()
     await waitFor(() => expect(screen.queryByText(/AI 工作中/)).toBeNull())
-    expect(toast.success).not.toHaveBeenCalled()
+    expect(notices()).toEqual([])
   })
 
   it('does not notify about work that was already finished when first loaded', async () => {
     serve([[job('summary', C1, 'ready'), job('radar', C1, 'failed')]])
     renderApp(<AiJobsIndicator />)
-    await waitFor(() => expect(toast.success).not.toHaveBeenCalled())
+    expect(notices()).toEqual([])
     await wake()
-    expect(toast.success).not.toHaveBeenCalled()
-    expect(toast.error).not.toHaveBeenCalled()
+    expect(notices()).toEqual([])
   })
 
   it('keeps polling while something is running and stops once nothing is', async () => {

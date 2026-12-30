@@ -239,6 +239,10 @@ const e2eHandlers = [
   }),
   http.get('/api/points', () => HttpResponse.json({ balance: 128 })),
   http.get('/api/tasks', () => HttpResponse.json([])),
+  http.get('/api/ai-jobs/active', () => {
+    const jobs = sessionStorage.getItem('e2e-ai-jobs')
+    if (jobs) return HttpResponse.json({ jobs: JSON.parse(jobs) as unknown })
+  }),
   http.get('/api/conversations', () => {
     const items = sessionStorage.getItem(S02_SCENARIO) === 'list' && location.pathname.startsWith('/classrooms/')
       ? [makeConversation({ id: 'e2e-conv-1', activity_id: 'act-1', topic_id: 'topic-justice' })] : []

@@ -1,21 +1,19 @@
 import { useCallback, useRef, type ReactNode } from 'react'
 import { Dialog } from 'radix-ui'
-import { Toast, type ToastNotification } from './toast'
+import { Toast, ToastSlot, type ToastNotification } from './toast'
 
 type ActionsToast = { notification: ToastNotification | null; dismissLabel: string; onDismiss: () => void }
 
 /**
  * 視窗最下方的按鈕列：內容再長也固定看得到。要放在內容的最後。
- * 視窗開著時頁面上的通知按不到也報讀不到，所以視窗內的操作結果用 toast 顯示在按鈕列上方。
+ * 視窗內的操作結果用 `toast` 顯示在按鈕列上方；視窗開著時，全站共用的通知也移到這裡。
  */
 export function BookDialogActions({ children, toast }: { children: ReactNode; toast?: ActionsToast }) {
   return (
     <div className="sticky -bottom-4 -mx-4 -mb-4 flex flex-wrap items-center justify-end gap-3 border-t border-ink-faint bg-surface px-4 py-3 md:-bottom-7 md:-mx-7 md:-mb-7 md:px-7">
-      {toast ? (
-        <div className="absolute inset-x-4 top-0 md:inset-x-7">
-          <Toast placement="anchor" {...toast} />
-        </div>
-      ) : null}
+      <div className="absolute inset-x-4 top-0 md:inset-x-7">
+        <ToastSlot>{toast ? <Toast {...toast} /> : null}</ToastSlot>
+      </div>
       {children}
     </div>
   )
