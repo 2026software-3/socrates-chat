@@ -4,7 +4,7 @@ import { useLocation } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { AppRoutes } from '@/app/routes'
 import type { Roles } from '@/lib/types'
-import { makeMe, mockMe, renderApp } from '@/test/render'
+import { findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 function Probe() {
@@ -58,7 +58,7 @@ describe('the retired /dashboard URL', () => {
 
   it('shows the Google link result of an old bookmark or an in-flight link flow', async () => {
     await visit({ student: true }, '/dashboard?link=ok')
-    expect(await screen.findByText('已連結 Google 帳號。')).toBeInTheDocument()
+    expect(await findToast('已連結 Google 帳號。')).toBeInTheDocument()
   })
 
   it('does not leave /dashboard in the history: the redirect replaces the entry', async () => {

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import type { Classroom, ClassroomAiSettings, TeacherKey } from '@/lib/types'
-import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
+import { apiError, findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const CID = '11111111-1111-4111-8111-111111111111'
@@ -127,7 +127,7 @@ describe('ClassroomAiSettingsPage', () => {
     await userEvent.type(model, 'my-new-model')
     await userEvent.click(screen.getByRole('checkbox', { name: /我已確認符合我的授課與隱私需求/ }))
     await userEvent.click(screen.getByRole('button', { name: '驗證並儲存' }))
-    expect(await screen.findByText('已儲存。')).toBeInTheDocument()
+    expect(await findToast('已儲存。')).toBeInTheDocument()
     expect(puts).toEqual([{ provider: 'openai', model: 'my-new-model', fallbacks: [], data_flow_confirmed: true }])
   })
 
@@ -171,7 +171,7 @@ describe('ClassroomAiSettingsPage', () => {
     await userEvent.click(confirm)
     expect(save).toBeEnabled()
     await userEvent.click(save)
-    expect(await screen.findByText('已儲存。')).toBeInTheDocument()
+    expect(await findToast('已儲存。')).toBeInTheDocument()
     expect(puts).toEqual([{ provider: 'openai', model: 'gpt-main', fallbacks: [], data_flow_confirmed: true }])
   })
 
@@ -183,7 +183,7 @@ describe('ClassroomAiSettingsPage', () => {
     await userEvent.clear(screen.getByDisplayValue('gpt-main'))
     await userEvent.type(screen.getByLabelText('模型 ID', { selector: '#primary-model' }), 'gpt-other')
     await userEvent.click(screen.getByRole('button', { name: '驗證並儲存' }))
-    await screen.findByText('已儲存。')
+    await findToast('已儲存。')
     expect(puts).toEqual([
       { provider: 'openai', model: 'gpt-other', fallbacks: [{ provider: 'anthropic', model: 'claude-fb' }], data_flow_confirmed: true },
     ])
@@ -232,7 +232,7 @@ describe('ClassroomAiSettingsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '上移備援 2' }))
     await userEvent.click(screen.getByRole('button', { name: '移除備援 3' }))
     await userEvent.click(screen.getByRole('button', { name: '驗證並儲存' }))
-    await screen.findByText('已儲存。')
+    await findToast('已儲存。')
     expect(puts).toEqual([
       {
         provider: 'openai',
@@ -282,7 +282,7 @@ describe('ClassroomAiSettingsPage', () => {
     )
     await open()
     expect(await screen.findByRole('button', { name: '驗證中…' })).toBeDisabled()
-    expect(await screen.findByText('已儲存。', {}, { timeout: 8000 })).toBeInTheDocument()
+    expect(await findToast('已儲存。')).toBeInTheDocument()
     expect(screen.queryByText(/目前生效的模型與本次提交不同/)).not.toBeInTheDocument()
   }, 15_000)
 
@@ -304,7 +304,7 @@ describe('ClassroomAiSettingsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '驗證並儲存' }))
     expect(await screen.findByRole('button', { name: '驗證中…' })).toBeDisabled()
     expect(await screen.findByText(/可離開此頁/)).toBeInTheDocument()
-    expect(await screen.findByText('已儲存。', {}, { timeout: 8000 })).toBeInTheDocument()
+    expect(await findToast('已儲存。')).toBeInTheDocument()
     await waitFor(() => expect(reloads).toBeGreaterThan(before))
   }, 15_000)
 

@@ -15,6 +15,7 @@ import {
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
+import { Expand } from '@/components/vedute/expand'
 import { Field } from '@/components/vedute/field'
 import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
@@ -409,11 +410,9 @@ export function DiagnosticsPage() {
                         }
                       />
                     </div>
-                    {open ? (
-                      <div className="border-t border-ink-faint pt-3">
-                        <EventDetails event={event} onFilter={(next) => apply({ ...applied, ...next })} />
-                      </div>
-                    ) : null}
+                    <Expand open={open} className="border-t border-ink-faint pt-3">
+                      <EventDetails event={event} onFilter={(next) => apply({ ...applied, ...next })} />
+                    </Expand>
                     <div className="border-t border-ink-faint pt-2">
                       <Button
                         type="button"

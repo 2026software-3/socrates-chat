@@ -274,6 +274,115 @@ describe('system overview', () => {
   })
 })
 
+describe('system status icons', () => {
+  const HEALTH = {
+    status: 'healthy', period_days: 1,
+    database: { status: 'healthy', response_time_ms: 3 },
+    services: { total: 0, healthy: 0, unhealthy: 0, unknown: 0 },
+    pool: { size: 4, idle: 3, max: 10 },
+    process: { started_at: '2026-11-20T00:00:00Z', uptime_seconds: 60, version: 'abc1234' },
+    maintenance: false, cleanup: { last_success_at: new Date().toISOString() }, stats_available: true,
+    requests: { total: 10, error_5xx_ratio: 0, p95_ms: 480 }, open_complaints: 0, active_error_fingerprints: 0,
+  }
+  const useHealth = (overrides: object = {}) =>
+    server.use(http.get('/api/admin/health', () => HttpResponse.json({ ...HEALTH, ...overrides })))
+  const fact = async (label: string) =>
+    within(await screen.findByRole('region', { name: '整體狀態' })).getByText(label).closest<HTMLElement>('[data-fact-state]')!
+  const check = (el: HTMLElement) => el.querySelector('.lucide-circle-check')
+  const warning = (el: HTMLElement) => el.querySelector('.lucide-triangle-alert')
+
+  it('shows a check for what works, with the word for screen readers and on hover', async () => {
+    mockMe(makeMe({ admin: true }))
+    useHealth()
+    mockStatus(() => status({ statistics: { ...STATS, ai_status: 'ok' } }))
+    const user = userEvent.setup()
+    renderApp(<AdminHome />)
+
+    for (const label of ['服務', '資料庫', 'AI 狀態']) {
+      const el = await fact(label)
+      expect(el).toHaveAttribute('data-fact-state', 'ok')
+      expect(check(el)).toHaveClass('text-aerugo')
+      expect(within(el).getByText('正常')).toHaveClass('sr-only')
+    }
+    await user.hover(await fact('服務'))
+    await waitFor(() => expect(document.querySelector('[data-vedute-icon-tooltip]')).toHaveTextContent('正常'))
+  })
+
+  it('shows a warning icon and visible words for what fails', async () => {
+    mockMe(makeMe({ admin: true }))
+    useHealth({ status: 'unhealthy', database: { status: 'unhealthy', response_time_ms: null } })
+    mockStatus()
+    renderApp(<AdminHome />)
+
+    const database = await fact('資料庫')
+    expect(warning(database)).toBeInTheDocument()
+    expect(check(database)).toBeNull()
+    expect(within(database).getByText('異常')).not.toHaveClass('sr-only')
+    expect(within(database).getByText('異常').closest('dd')).toHaveClass('text-error')
+    const ai = await fact('AI 狀態')
+    expect(warning(ai)).toBeInTheDocument()
+    expect(within(ai).getByText('有失敗')).not.toHaveClass('sr-only')
+    expect(within(ai).getByText('有失敗').closest('dd')).toHaveClass('text-ochra')
+  })
+
+  it('keeps no data neutral: words only, neither a check nor a warning', async () => {
+    mockMe(makeMe({ admin: true }))
+    useHealth()
+    mockStatus(() => status({ statistics: { ...STATS, ai_status: 'no_data' } }))
+    renderApp(<AdminHome />)
+
+    const ai = await fact('AI 狀態')
+    expect(within(ai).getByText('尚無資料')).not.toHaveClass('sr-only')
+    expect(check(ai)).toBeNull()
+    expect(warning(ai)).toBeNull()
+  })
+
+  it('tells unknown from unavailable when only the public health checks are left', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockStatus(() => apiError(500, 'internal'))
+    server.use(
+      http.get('/api/admin/health', () => apiError(500, 'internal')),
+      http.get('/health', () => HttpResponse.error()),
+      http.get('/ready', () => HttpResponse.json({ error: { code: 'database_unavailable' } }, { status: 503 })),
+    )
+    renderApp(<AdminHome />)
+
+    await waitFor(async () => expect(await fact('資料庫')).toHaveAttribute('data-fact-state', 'error'))
+    const service = await fact('服務')
+    expect(within(service).getByText('無法確認')).not.toHaveClass('sr-only')
+    expect(check(service)).toBeNull()
+    expect(warning(service)).toBeNull()
+  })
+
+  it('explains unparseable output behind an icon that does not leave the page', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockStatus()
+    const user = userEvent.setup()
+    const { router } = renderApp(<AdminHome />)
+
+    const hint = await screen.findByRole('button', { name: 'AI 輸出無法解析說明' })
+    expect(hint.closest('a')).toBeNull()
+    expect(screen.queryByText(/供應商正常回應/)).not.toBeInTheDocument()
+    await user.click(hint)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('供應商正常回應')
+    expect(router.state.location.pathname).toBe('/')
+    await user.click(attention('AI 輸出無法解析'))
+    expect(router.state.location.pathname).toBe('/admin/diagnostics')
+  })
+
+  it('gives every thing to handle its own icon', async () => {
+    mockMe(makeMe({ admin: true }))
+    useHealth({ services: { total: 4, healthy: 3, unhealthy: 1, unknown: 0 }, open_complaints: 2, active_error_fingerprints: 3 })
+    mockStatus()
+    renderApp(<AdminHome />)
+
+    await screen.findByText('未處理客訴')
+    const icons = within(overall()).getAllByRole('link').map((link) => link.querySelector('svg')?.getAttribute('class')?.match(/lucide-[a-z-]+/)?.[0])
+    expect(icons).toHaveLength(7)
+    expect(new Set(icons).size).toBe(7)
+  })
+})
+
 describe('admin home six area links', () => {
   function mockAllAreaCounts() {
     const now = '2026-01-01T00:00:00Z'

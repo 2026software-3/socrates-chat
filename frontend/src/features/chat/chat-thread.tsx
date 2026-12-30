@@ -113,7 +113,7 @@ export function ChatThread({
       </div>
       <p role="status" aria-atomic="true" className="sr-only">{completed && rawText ? `${t('chat.thread.ai')}: ${rawText}` : ''}</p>
       {showComposer ? (
-        <div data-testid="composer-area" className="relative flex flex-col gap-2 border-t border-paper-deep px-2 pt-2 pb-1 lg:mx-6 lg:border-ink-faint lg:px-3 lg:pb-14">
+        <div data-testid="composer-area" className="relative flex flex-col gap-2 border-t border-paper-deep px-2 pt-2 pb-1 lg:mx-6 lg:border-ink-faint lg:px-3 lg:pb-3">
           {unseenReply && <VeduteButton variant="quiet" className="absolute end-3 top-0 -translate-y-full" onClick={() => {
             const element = viewport.current
             if (!element) return

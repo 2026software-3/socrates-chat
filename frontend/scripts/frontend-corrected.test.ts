@@ -49,6 +49,13 @@ const cases: { rule: string; name: string; bad?: string; good?: string; path?: s
   { rule: 'greek-decoration', name: 'text', bad: '<p>ΑΓΟΡΑ</p>', good: '<div aria-hidden><p>ΑΓΟΡΑ</p></div>' },
   { rule: 'greek-decoration', name: 'label', bad: '<nav aria-label="ΑΓΟΡΑ" />', good: "<nav aria-label={t('shell.nav')} />" },
   {
+    rule: 'shared-toast',
+    name: 'sonner',
+    bad: "import { toast } from 'sonner'\nexport const x = () => toast('done')",
+    good: "import { useToast } from '@/components/vedute/toast-context'\nexport const useX = () => useToast()",
+  },
+  { rule: 'shared-toast', name: 'dynamic', bad: "export const x = () => import('sonner')" },
+  {
     rule: 'screenshot-helper',
     name: 'e2e',
     path: 'tests/e2e/demo.spec.ts',

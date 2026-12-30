@@ -46,6 +46,24 @@ export function mockTranscript(worker: SetupWorker, scenario: string, admin: boo
     ])))
   }
   worker.use(
+    http.get(`/api/summaries/${TRANSCRIPT_ID}/argument-tree`, () => {
+      if (admin) return new HttpResponse(null, { status: 403 })
+      if (scenario === 'tree-missing') return HttpResponse.json({ status: 'missing', tree: null, prompt_version: null, completed_at: null })
+      return HttpResponse.json({
+        status: 'ready', prompt_version: 'main-argument-tree-v3.0.0/zh-TW', completed_at: ended_at,
+        tree: {
+          topic_id: 'TREE', title, node_count: 2, review_status: 'unreviewed',
+          root: {
+            id: 'TREE-C0', kind: 'claim', label: '公平需要考量個別差異', source_round: 2,
+            evidence: TRANSCRIPT_MESSAGES[3], parent: null, relation: null, origin: 'user',
+            children: [{
+              id: 'TREE-P1', kind: 'premise', label: '規則未必人人都能使用', source_round: 1,
+              evidence: TRANSCRIPT_MESSAGES[1], parent: 'TREE-C0', relation: 'support', origin: 'user', children: [],
+            }],
+          },
+        },
+      })
+    }),
     http.get('/api/summaries', ({ request }) => {
       const { searchParams } = new URL(request.url)
       const inScope = searchParams.get('classroom_id') === ROSTER_ROOM && searchParams.get('student') === ROSTER_STUDENT

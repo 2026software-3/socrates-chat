@@ -1,4 +1,6 @@
-import type { Ref } from 'react'
+import { useRef, type Ref } from 'react'
+import { useChartMotion } from '@/components/vedute/chart-motion'
+import { toggleDetails } from '@/components/vedute/toggle-details'
 import { useI18n, useT } from '@/i18n'
 import type { RadarView } from '@/lib/types'
 import { LABEL_LINE_HEIGHT, labelLines } from './stance-labels'
@@ -9,6 +11,8 @@ const levelKeys = ['chat.stance.negative2', 'chat.stance.negative1', 'chat.stanc
 export function StanceRadar({ radar, detailsRef }: { radar: RadarView; detailsRef?: Ref<HTMLElement> }) {
   const t = useT()
   const { lang } = useI18n()
+  const chart = useRef<SVGSVGElement>(null)
+  useChartMotion(chart)
   const dimensions = radar.dimensions
   const scores = radar.scores
   if (!dimensions?.length || !scores || Object.entries(scores).some(([id, score]) =>
@@ -28,13 +32,13 @@ export function StanceRadar({ radar, detailsRef }: { radar: RadarView; detailsRe
     <div className="space-y-3">
       {empty ? <p role="status" className="text-sm font-medium">{t('chat.stance.noEvidence')}</p> : null}
       <figure className="m-0 space-y-3">
-        <svg viewBox="0 0 440 320" role="img" aria-label={t('chat.stance.chartLabel')} className="mx-auto h-auto w-full max-w-md" data-testid="radar-chart">
+        <svg ref={chart} viewBox="0 0 440 320" role="img" aria-label={t('chat.stance.chartLabel')} className="mx-auto h-auto w-full max-w-md" data-testid="radar-chart">
           {[-1, 0, 1, 2].map((level) => <polygon key={level} points={polygon(dimensions.map(() => radius(level)))} className="fill-none stroke-border" strokeWidth={level === 0 ? 2 : 1} />)}
           {dimensions.map((d, i) => {
             const [x, y] = point(i, 100)
             return <line key={d.id} x1={220} y1={160} x2={x} y2={y} className="stroke-border" />
           })}
-          {complete ? <polygon data-testid="radar-shape" points={polygon(orderedScores.map(radius))} className="fill-primary/25 stroke-primary" strokeWidth={2} /> : dimensions.map((d, i) => {
+          {complete ? <polygon data-testid="radar-shape" data-chart-mark="" pathLength={1} points={polygon(orderedScores.map(radius))} className="vedute-chart-outline fill-primary/25 stroke-primary" strokeWidth={2} /> : dimensions.map((d, i) => {
             const next = (i + 1) % dimensions.length
             const a = orderedScores[i]
             const b = orderedScores[next]
@@ -47,7 +51,7 @@ export function StanceRadar({ radar, detailsRef }: { radar: RadarView; detailsRe
             const score = scores[d.id]
             if (score === undefined) return null
             const [x, y] = point(i, radius(score))
-            return <circle key={d.id} data-testid="stance-point" cx={x} cy={y} r={3.5} className="fill-primary" />
+            return <circle key={d.id} data-testid="stance-point" data-chart-mark="" cx={x} cy={y} r={3.5} className="vedute-chart-dot fill-primary" />
           })}
           {[-2, -1, 0, 1, 2].map((level) => <text key={level} x={224} y={160 - radius(level)} className="fill-foreground" fontSize={10} aria-hidden="true">{level}</text>)}
           {dimensions.map((d, i) => {
@@ -74,7 +78,7 @@ export function StanceRadar({ radar, detailsRef }: { radar: RadarView; detailsRe
               return (
                 <li key={d.id}>
                   <details className="rounded-lg border px-3 open:pb-3">
-                    <summary ref={index === 0 ? detailsRef : undefined} className="min-h-11 cursor-pointer py-3 text-sm font-medium break-words">
+                    <summary onClick={toggleDetails} ref={index === 0 ? detailsRef : undefined} className="min-h-11 cursor-pointer py-3 text-sm font-medium break-words">
                       {d.name[labels[lang]]}{' '}
                       <span className="text-muted-foreground font-normal">{score === undefined || !levelKey ? t('chat.stance.unknown') : t('chat.stance.value', { value: score, label: t(levelKey) })}</span>
                     </summary>

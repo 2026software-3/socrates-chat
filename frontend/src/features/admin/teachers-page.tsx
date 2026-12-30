@@ -11,11 +11,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { SlidingList } from '@/components/vedute/sliding-list'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ResetPasswordDialog } from '@/features/admin/reset-password-dialog'
+import { useToast } from '@/components/vedute/toast-context'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { LIMITS } from '@/lib/limits'
@@ -24,13 +26,13 @@ import type { EmailList } from '@/lib/types'
 
 export function TeachersPage() {
   const t = useT()
+  const toast = useToast()
   const { lang } = useI18n()
   const { data, error, loading, reload } = useFetch<EmailList>('/api/admin/teachers')
 
   const [email, setEmail] = useState('')
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState<unknown>()
-  const [notice, setNotice] = useState<string>()
   const [query, setQuery] = useState('')
   const [toRemove, setToRemove] = useState<string>()
   const [removing, setRemoving] = useState(false)
@@ -52,11 +54,10 @@ export function TeachersPage() {
     if (!value || adding) return
     setAdding(true)
     setAddError(undefined)
-    setNotice(undefined)
     try {
       await api.post('/api/admin/teachers', { email: value })
       setEmail('')
-      setNotice(t('admin.teachers.added', { email: value }))
+      toast.success(t('admin.teachers.added', { email: value }))
       reload()
     } catch (err) {
       setAddError(err)
@@ -69,7 +70,6 @@ export function TeachersPage() {
     if (!toRemove || removing) return
     setRemoving(true)
     setRemoveError(undefined)
-    setNotice(undefined)
     try {
       await api.delete(`/api/admin/teachers/${encodeURIComponent(toRemove)}`)
       setToRemove(undefined)
@@ -119,11 +119,6 @@ export function TeachersPage() {
             <AlertTitle>{errorText(t, addError)}</AlertTitle>
           </Alert>
         ) : null}
-        {notice ? (
-          <p role="status" className="text-sm text-green-700 dark:text-green-400">
-            {notice}
-          </p>
-        ) : null}
       </div>
 
       {removeError && toRemove === undefined ? (
@@ -162,7 +157,7 @@ export function TeachersPage() {
           ) : shown.length === 0 ? (
             <EmptyBlock>{t('admin.teachers.noMatch')}</EmptyBlock>
           ) : (
-            <ul aria-label={t('admin.teachers.list')} className="divide-y rounded-md border">
+            <SlidingList aria-label={t('admin.teachers.list')} className="divide-y rounded-md border">
               {shown.map((e) => (
                 <li key={e} className="flex items-center justify-between gap-2 px-3 py-2">
                   <span className="min-w-0 break-all text-sm">{e}</span>
@@ -191,7 +186,7 @@ export function TeachersPage() {
                   </div>
                 </li>
               ))}
-            </ul>
+            </SlidingList>
           )}
         </div>
       ) : null}

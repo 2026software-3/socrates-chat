@@ -291,6 +291,16 @@ export function resolveFocusConfig(pathname: string, role: ShellRole, hash = '')
       building: 'zeus',
     }
   }
+  const teacherTree = pathname.match(/^(\/teacher\/classrooms\/[^/]+\/conversations\/[^/]+)\/argument-tree$/)
+  if (teacherTree) {
+    return {
+      backTo: teacherTree[1]!,
+      backLabelKey: 'shell.focus.backToTranscript',
+      titleKey: 'shell.focus.argumentTree',
+      numeral: 'Ε',
+      building: 'zeus',
+    }
+  }
   const transcript = pathname.match(TRANSCRIPT_RE)
   if (transcript) {
     const [, prefix, classroomId] = transcript

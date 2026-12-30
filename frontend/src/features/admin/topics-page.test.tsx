@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { TopicsPage } from '@/features/admin/topics-page'
 import type { Topic } from '@/lib/types'
-import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
+import { apiError, findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const topic = (id: string, over: Partial<Topic> = {}): Topic => ({
@@ -214,11 +214,30 @@ describe('TopicsPage', () => {
     const { calls } = mockTopics([topic('1', { translations: { en: { title: 'Before' }, es: { title: 'Antes' } } })])
     render()
     await userEvent.click(await screen.findByRole('button', { name: '編輯「Topic 1」' }))
-    const field = screen.getByRole('textbox', { name: 'en — Topic 1' })
+    const field = screen.getByRole('textbox', { name: 'English — Topic 1' })
     await userEvent.clear(field)
     await userEvent.type(field, 'After')
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
     await waitFor(() => expect(calls[0]?.body).toEqual({ translations: { en: { title: 'After' } } }))
+  })
+
+  it('groups the edit form and keeps the explanations behind hint icons', async () => {
+    mockTopics([topic('1', { guiding_questions: ['Q1'], translations: { en: { title: 'Before' }, es: { title: 'Antes' } } })])
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: '編輯「Topic 1」' }))
+    const dialog = await screen.findByRole('dialog', { name: '編輯題目' })
+    for (const name of ['題目', '引導問題', '譯文']) expect(within(dialog).getByRole('group', { name })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '譯文說明' })).toHaveAttribute('data-vedute-info-hint', 'ai')
+    expect(within(dialog).queryByText('譯文由 AI 產生，可以修改。')).not.toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: '引導問題說明' }))
+    expect((await screen.findAllByText('最多 5 個、每個最多 200 字，學生開始討論前會看到。')).length).toBeGreaterThan(0)
+  })
+
+  it('has no translation section when adding a topic', async () => {
+    mockTopics([])
+    render()
+    await screen.findByText('題目庫還沒有題目。請按右上角新增。')
+    expect(within(await openCreate()).queryByRole('group', { name: '譯文' })).not.toBeInTheDocument()
   })
 
   it('shows loading and empty states', async () => {
@@ -274,7 +293,9 @@ describe('TopicsPage', () => {
     const dialog = await openCreate()
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), 'x')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('標題不可為空，且最多 100 個字元。')
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('標題不可為空，且最多 100 個字元。'))
+    expect(dialog.querySelector('.vedute-toast')).toHaveTextContent('標題不可為空，且最多 100 個字元。')
+    expect(dialog.querySelector('.vedute-alert')).toBeNull()
     expect(within(dialog).getByLabelText('題目名稱')).toHaveValue('x')
   })
 
@@ -315,6 +336,27 @@ describe('TopicsPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(calls).toEqual([{ method: 'PATCH', url: '/api/topics/1', body: { title: 'Renamed' } }])
     expect(screen.getByText('Renamed')).toBeInTheDocument()
+    await waitFor(() => expect(toastText()).toContain('已儲存題目「Renamed」。'))
+  })
+
+  it('enables save only while the edit form differs from what is stored', async () => {
+    mockTopics([topic('1', { guiding_questions: ['Q1', 'Q2'], translations: { en: { title: 'Before' } } })])
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: '編輯「Topic 1」' }))
+    const dialog = await screen.findByRole('dialog')
+    const save = within(dialog).getByRole('button', { name: '儲存' })
+    expect(save).toBeDisabled()
+    // 前後空白與空的引導問題不會送出，不算變更
+    await userEvent.type(within(dialog).getByLabelText('題目名稱'), ' ')
+    await userEvent.click(within(dialog).getByRole('button', { name: '新增引導問題' }))
+    expect(save).toBeDisabled()
+    const english = within(dialog).getByRole('textbox', { name: 'English — Topic 1' })
+    await userEvent.type(english, '!')
+    expect(save).toBeEnabled()
+    await userEvent.type(english, '{Backspace}')
+    expect(save).toBeDisabled()
+    await userEvent.type(within(dialog).getByLabelText('引導問題 2'), '?')
+    expect(save).toBeEnabled()
   })
 
   it('shows invalid_title in the edit dialog and keeps it open', async () => {
@@ -326,7 +368,9 @@ describe('TopicsPage', () => {
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), '!')
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('標題不可為空，且最多 100 個字元。')
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('標題不可為空，且最多 100 個字元。'))
+    expect(dialog.querySelector('.vedute-toast')).toHaveTextContent('標題不可為空，且最多 100 個字元。')
+    expect(dialog.querySelector('.vedute-alert')).toBeNull()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
@@ -442,8 +486,9 @@ describe('TopicsPage', () => {
     await screen.findByText('Topic 1')
     await userEvent.click(screen.getByRole('button', { name: '編輯「Topic 1」' }))
     const dialog = await screen.findByRole('dialog')
-    await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    // 儲存停用時，在欄位按 Enter 也不送出
+    await userEvent.type(within(dialog).getByLabelText('題目名稱'), '{Enter}')
+    expect(dialog).toBeInTheDocument()
     expect(calls).toEqual([])
   })
 
@@ -480,13 +525,14 @@ describe('TopicsPage', () => {
       await userEvent.type(boxes[boxes.length - 1]!, text)
     }
     expect(within(dialog).getByText('3 / 5')).toBeInTheDocument()
-    expect(within(dialog).getAllByText(/^1 \/ 200$/)).toHaveLength(3)
+    // 字數只在接近上限時才顯示
+    expect(within(dialog).queryByText(/ \/ 200$/)).not.toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: '上移引導問題 3' }))
     await userEvent.click(within(dialog).getByRole('button', { name: '移除引導問題 1' }))
     expect(within(dialog).getByText('2 / 5')).toBeInTheDocument()
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), 'T')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
-    await screen.findByText('已新增題目「T」。')
+    await findToast('已新增題目「T」。')
     expect(calls[0]!.body).toEqual({ title: 'T', guiding_questions: ['C', 'B'] })
   })
 
@@ -509,11 +555,11 @@ describe('TopicsPage', () => {
     const dialog = await openCreate()
     const add = within(dialog).getByRole('button', { name: '新增引導問題' })
     for (let i = 0; i < 5; i++) await userEvent.click(add)
-    expect(add).toBeDisabled()
+    expect(add).not.toBeInTheDocument()
     expect(within(dialog).getByText('5 / 5')).toBeInTheDocument()
     expect(within(dialog).getByText('最多 5 個引導問題。')).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: '移除引導問題 5' }))
-    expect(add).toBeEnabled()
+    expect(within(dialog).getByRole('button', { name: '新增引導問題' })).toBeEnabled()
   })
 
   it('keeps over-long text, explains the limit and does not send it', async () => {
@@ -554,7 +600,7 @@ describe('TopicsPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '新增引導問題' }))
     await userEvent.type(within(dialog).getByLabelText('引導問題 1'), '   ')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
-    await screen.findByText('已新增題目「T」。')
+    await findToast('已新增題目「T」。')
     expect(calls[0]!.body).toEqual({ title: 'T' })
   })
 
@@ -563,14 +609,10 @@ describe('TopicsPage', () => {
     render()
     await screen.findByText('Topic 1')
     await userEvent.click(screen.getByRole('button', { name: '編輯「Topic 1」' }))
-    let dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByLabelText('引導問題 1')).toHaveValue('Q1')
     expect(within(dialog).getByLabelText('引導問題 2')).toHaveValue('Q2')
-    await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(calls).toEqual([])
-    await userEvent.click(screen.getByRole('button', { name: '編輯「Topic 1」' }))
-    dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: '儲存' })).toBeDisabled()
     await userEvent.click(within(dialog).getByRole('button', { name: '移除引導問題 1' }))
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())

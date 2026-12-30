@@ -1,5 +1,4 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -13,6 +12,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useToast } from '@/components/vedute/toast-context'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 import type { StudentRow } from '@/lib/types'
@@ -23,6 +23,7 @@ export function CorrectStudentNumberDialog({ student, onClose, onCorrected }: {
   onCorrected: () => void
 }) {
   const t = useT()
+  const toast = useToast()
   const [number, setNumber] = useState(student.student_number)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()

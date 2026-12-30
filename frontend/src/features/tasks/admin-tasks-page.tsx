@@ -3,6 +3,7 @@ import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useToast } from '@/components/vedute/toast-context'
 import { useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { LIMITS } from '@/lib/limits'
@@ -16,15 +17,15 @@ function TaskForm({ task, reload }: { task: Task; reload: () => void }) {
   const [reward, setReward] = useState(String(task.reward))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
-  const [saved, setSaved] = useState(false)
+  const toast = useToast()
   const maxGoal = task.condition === 'active_days' ? LIMITS.activeDaysGoal : LIMITS.taskGoal
   async function save(event: FormEvent) {
     event.preventDefault()
     if (busy) return
-    setBusy(true); setError(undefined); setSaved(false)
+    setBusy(true); setError(undefined)
     try {
       await api.patch(`/api/admin/tasks/${encodeURIComponent(task.id)}`, { goal: Number(goal), reward: Number(reward) })
-      setSaved(true); reload()
+      toast.success(t('tasks.saved')); reload()
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   return <form aria-labelledby={`${task.id}-name`} onSubmit={(event) => void save(event)} className="space-y-3 rounded-md border p-4">
@@ -35,7 +36,6 @@ function TaskForm({ task, reload }: { task: Task; reload: () => void }) {
     <Label htmlFor={`${task.id}-reward`}>{t('tasks.points')}</Label>
     <Input id={`${task.id}-reward`} type="number" min="1" max={Math.max(LIMITS.taskReward, task.reward)} step="1" required value={reward} onChange={(e) => setReward(e.target.value)} />
     <Button type="submit" disabled={busy}>{t('common.save')}</Button>
-    {saved ? <p role="status">{t('tasks.saved')}</p> : null}
     {error ? <ErrorBlock error={error} onRetry={() => setError(undefined)} /> : null}
   </form>
 }

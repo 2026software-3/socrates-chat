@@ -23,6 +23,7 @@ import { FallbackFields, ModelFields, whereLabel } from '@/features/keys/ai-sett
 import { OffTopicModelForm } from '@/features/keys/off-topic-model-form'
 import { StatusBadge } from '@/features/keys/keys-page'
 import { UsagePanel } from '@/features/keys/usage-panel'
+import { useToast } from '@/components/vedute/toast-context'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isAbortError, isApiError } from '@/lib/api'
 import { useAbortOnUnmount } from '@/lib/use-abort-on-unmount'
@@ -33,6 +34,7 @@ const BASE = '/api/admin/system-ai'
 
 export function SystemAiPage() {
   const t = useT()
+  const toast = useToast()
   const { lang } = useI18n()
   const data = useFetch<SystemAiOverview>(BASE)
   const nf = useMemo(() => new Intl.NumberFormat(lang), [lang])
@@ -42,7 +44,6 @@ export function SystemAiPage() {
   const [editedFallbacks, setEditedFallbacks] = useState<ModelRef[]>()
   const [busy, setBusy] = useState<string>()
   const [error, setError] = useState<unknown>()
-  const [notice, setNotice] = useState<string>()
   const [toReplace, setToReplace] = useState<SystemAiKey>()
   const [replaceSecret, setReplaceSecret] = useState('')
   const [toDelete, setToDelete] = useState<SystemAiKey>()
@@ -59,10 +60,9 @@ export function SystemAiPage() {
     if (busy) return
     setBusy(name)
     setError(undefined)
-    setNotice(undefined)
     try {
       await action()
-      if (done) setNotice(done)
+      if (done) toast.success(done)
       close?.()
       data.reload()
     } catch (err) {
@@ -160,11 +160,6 @@ export function SystemAiPage() {
   return (
     <Page title={t('systemAi.title')} hint={t('systemAi.intro')}>
       <div aria-live="polite" className="space-y-2">
-        {notice ? (
-          <p role="status" className="text-sm text-green-700 dark:text-green-400">
-            {notice}
-          </p>
-        ) : null}
         {error && !toDelete && !toReplace ? (
           <Alert variant="destructive" role="alert">
             <AlertTitle>{errorWhere ? t('aiSettings.errorAt', { where: errorWhere, message: errorText(t, error) }) : errorText(t, error)}</AlertTitle>
