@@ -20576,7 +20576,7 @@
           },
           "errors": {
             "type": "integer",
-            "description": "格式錯誤的總筆數",
+            "description": "沒有匯入的總筆數：格式錯誤，或該列是教室的建立者",
             "minimum": 0
           },
           "existing": {

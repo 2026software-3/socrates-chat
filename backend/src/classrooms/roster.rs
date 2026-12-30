@@ -12,7 +12,7 @@ use crate::{
     audit::{self, AuditAction, AuditEntry},
     auth::password,
     auth::{RequireAdmin, RequireTeacher, hash_blocking},
-    classrooms::roster_store,
+    classrooms::roster_store::{self, Enrollment},
     classrooms::visible_classroom,
     error::ApiError,
     input_text::{Lines, MAX_PERSON_NAME_CHARS, clean},
@@ -430,7 +430,7 @@ pub fn parse_student_roster(text: &str) -> ParsedStudentRoster {
 pub(crate) struct ImportResult {
     added: usize,
     existing: usize,
-    /// 格式錯誤的總筆數
+    /// 沒有匯入的總筆數：格式錯誤，或該列是教室的建立者
     errors: usize,
     /// 只列出前 20 筆
     invalid: Vec<StudentImportError>,
@@ -492,8 +492,6 @@ pub(crate) async fn import_roster(
     let mut added = 0;
     let mut existing = 0;
     let mut invalid = parsed.invalid;
-    let errors = invalid.len();
-    invalid.truncate(MAX_REPORTED_ERRORS);
     let mut credentials = Vec::new();
     let mut tx = state.pool.begin().await?;
     // 封存檢查與寫入同一個交易：教室列的共享鎖持續到提交，封存不會插在中間
@@ -521,18 +519,26 @@ pub(crate) async fn import_roster(
             });
             id
         };
-        if roster_store::add_user(&mut tx, classroom.id, user_id).await? {
-            added += 1;
-            audit::record(
-                &mut tx,
-                AuditEntry::new(cu.user.id, AuditAction::RosterAdded, &user_id.to_string()),
-            )
-            .await?;
-        } else {
-            existing += 1;
+        match roster_store::add_user(&mut tx, classroom.id, user_id).await? {
+            Enrollment::Added => {
+                added += 1;
+                audit::record(
+                    &mut tx,
+                    AuditEntry::new(cu.user.id, AuditAction::RosterAdded, &user_id.to_string()),
+                )
+                .await?;
+            }
+            Enrollment::Existing => existing += 1,
+            Enrollment::ClassroomOwner => invalid.push(StudentImportError {
+                line: row.line,
+                reason: "classroom_owner".to_string(),
+            }),
         }
     }
     tx.commit().await?;
+    let errors = invalid.len();
+    invalid.sort_by_key(|error| error.line);
+    invalid.truncate(MAX_REPORTED_ERRORS);
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(ImportResult {

@@ -349,7 +349,7 @@ export type Classroom = {
 export type ClassroomListItem = Classroom &
   Required<Pick<Classroom, 'ai_model_missing' | 'student_count' | 'active_activity_count' | 'next_closes_at'>>
 
-export type ImportErrorReason = 'missing_fields' | 'invalid_format'
+export type ImportErrorReason = 'missing_fields' | 'invalid_format' | 'classroom_owner'
 
 export type RosterImportResult = {
   added: number
