@@ -45,9 +45,11 @@ function SearchKeyForm({ service, system, reload }: Scope & { service: Service }
   }
 
   if (!open) return (
-    <Button variant="quiet" onClick={() => setOpen(true)}>
-      {t('keys.search.add', { provider: service.name })}
-    </Button>
+    <div>
+      <Button variant="quiet" onClick={() => setOpen(true)}>
+        {t('keys.search.add', { provider: service.name })}
+      </Button>
+    </div>
   )
   return (
     <form onSubmit={add} className="space-y-3" aria-label={t('keys.search.add', { provider: service.name })}>

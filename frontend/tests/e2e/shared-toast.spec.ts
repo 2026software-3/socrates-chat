@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { ACTIVITY_ROOM } from '../../src/test/e2e-classroom-activities-data'
-import { expect, expectNoA11yViolations, test } from './fixtures'
+import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 const toast = (page: Page) => page.locator('.vedute-toast')
 const close = (page: Page) => toast(page).getByRole('button', { name: '關閉通知' })
@@ -47,6 +47,7 @@ test('stays clear of the bottom tab bar, survives a page change and is cleared o
     expect(area.y + area.height).toBeLessThanOrEqual(tabs!.y)
   }
   await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'shared-toast-page.png', { fullPage: false })
 
   await page.getByRole('tab', { name: '已封存' }).click()
   await expect(toast(page)).toContainText('邏輯樹失敗')
@@ -65,6 +66,7 @@ test('sits above the composer without covering it', async ({ page, loginAs }) =>
   await expect(toast(page)).toContainText('邏輯樹失敗')
   const [area, field] = [await box(page), (await input.boundingBox())!]
   expect(area.y + area.height).toBeLessThanOrEqual(field.y)
+  await expectScreenshot(page, 'shared-toast-composer.png', { fullPage: false })
   await close(page).click()
   await expect(toast(page)).toHaveCount(0)
 })
@@ -79,6 +81,7 @@ test('can be read and closed while a dialog is open, without closing the dialog'
   await finishJob(page, 'failed')
   await expect(dialog.locator('.vedute-toast')).toContainText('邏輯樹失敗')
   await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'shared-toast-dialog.png', { fullPage: false, settle: dialog })
   await dialog.getByRole('button', { name: '發布活動' }).scrollIntoViewIfNeeded()
   await dialog.getByRole('button', { name: '發布活動' }).click({ trial: true })
 
