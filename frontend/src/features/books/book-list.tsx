@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Plus, RotateCcw, UserMinus, X } from 'lucide-react'
 import { EditionRow } from '@/components/vedute/edition-row'
 import { Select } from '@/components/vedute/select'
+import { SlidingList } from '@/components/vedute/sliding-list'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Button } from '@/components/vedute/button'
 import { BookDialog, BookDialogActions } from '@/components/vedute/book-dialog'
@@ -240,7 +241,7 @@ export function BookListEditor({
             {library.loading && !library.data && <LoadingBlock />}
             {library.error && <ErrorBlock error={library.error} onRetry={library.reload} />}
             {available?.length === 0 && <EmptyBlock>{t('books.noMatch')}</EmptyBlock>}
-            <div className="max-h-72 overflow-auto">{available?.map((work) => row(work, true))}</div>
+            <SlidingList as="div" className="max-h-72 overflow-auto">{available?.map((work) => row(work, true))}</SlidingList>
             <Button variant="quiet" disabled={pending} onClick={() => setCreating(true)}>
               <Plus />
               {t('books.new')}
