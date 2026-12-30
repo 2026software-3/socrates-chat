@@ -3,6 +3,7 @@ import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useToast } from '@/components/vedute/toast-context'
 import { useI18n } from '@/i18n'
 import { api } from '@/lib/api'
 import { LIMITS } from '@/lib/limits'
@@ -15,12 +16,12 @@ function PartForm({ part, reload }: { part: Part; reload: () => void }) {
   const [enabled, setEnabled] = useState(part.enabled)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
-  const [saved, setSaved] = useState(false)
+  const toast = useToast()
   async function save(event: FormEvent) {
     event.preventDefault()
     if (busy) return
-    setBusy(true); setError(undefined); setSaved(false)
-    try { await api.patch(`/api/admin/parts/${encodeURIComponent(part.id)}`, { price: Number(price), enabled }); setSaved(true); reload() }
+    setBusy(true); setError(undefined)
+    try { await api.patch(`/api/admin/parts/${encodeURIComponent(part.id)}`, { price: Number(price), enabled }); toast.success(t('parts.saved')); reload() }
     catch (err) { setError(err) } finally { setBusy(false) }
   }
   return <form onSubmit={(event) => void save(event)} className="space-y-3 rounded-md border p-4">
@@ -29,7 +30,6 @@ function PartForm({ part, reload }: { part: Part; reload: () => void }) {
     <Input id={`${part.id}-price`} type="number" min="0" max={Math.max(LIMITS.partPrice, part.price)} step="1" required value={price} onChange={(e) => setPrice(e.target.value)} />
     <label className="flex items-center gap-2"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{t('parts.enabled')}</label>
     <Button type="submit" disabled={busy}>{t('common.save')}</Button>
-    {saved ? <p role="status">{t('parts.saved')}</p> : null}
     {error ? <ErrorBlock error={error} onRetry={() => setError(undefined)} /> : null}
   </form>
 }

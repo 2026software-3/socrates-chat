@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import {
   Archive,
   ArrowRight,
@@ -40,6 +40,7 @@ import { Switch } from '@/components/vedute/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Textarea } from '@/components/vedute/textarea'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import { useToast } from '@/components/vedute/toast-context'
 import { WorkRow, WorkRowSkeleton } from '@/components/vedute/work-row'
 import cover from '@/assets/plates/south-sm.webp'
 import { ActivityExamples, OverlayExamples } from './examples'
@@ -69,21 +70,8 @@ const argumentSegments = [
 export function DesignOverview() {
   const [page, setPage] = useState(1)
   const [plateCardLoaded, setPlateCardLoaded] = useState(false)
-  const [notification, setNotification] = useState<ToastNotification | null>(null)
-  const notificationId = useRef(0)
-
-  function notify(kind: ToastNotification['kind']) {
-    setNotification({
-      id: ++notificationId.current,
-      kind,
-      message: {
-        success: '討論活動已儲存。',
-        info: '教室連結已複製。',
-        error: '儲存失敗，請重試。',
-      }[kind],
-      action: kind === 'error' ? { label: '重試', onClick: () => notify('success') } : undefined,
-    })
-  }
+  const toast = useToast()
+  const [copied, setCopied] = useState<ToastNotification | null>(null)
 
   return (
     <main className="mx-auto grid max-w-4xl gap-6 px-4 pt-6 pb-36 md:px-6" lang="zh-Hant">
@@ -195,13 +183,16 @@ export function DesignOverview() {
       <section className="relative grid gap-3 border-t border-ink-faint pt-3" aria-labelledby="notifications">
         <h2 id="notifications" className="type-h3">操作通知</h2>
         <div className="flex flex-wrap gap-2">
-          <Button variant="quiet" onClick={() => notify('success')}>儲存活動</Button>
-          <Button variant="quiet" onClick={() => notify('info')}>複製連結</Button>
-          <Button variant="quiet" onClick={() => notify('error')}>顯示儲存失敗</Button>
+          <Button variant="quiet" onClick={() => toast.success('討論活動已儲存。')}>儲存活動</Button>
+          <Button variant="quiet" onClick={() => setCopied({ id: Date.now(), kind: 'info', message: '教室連結已複製。' })}>複製連結</Button>
+          <Button variant="quiet" onClick={() => toast.error('儲存失敗，請重試。', {
+            action: { label: '重試', onClick: () => toast.success('討論活動已儲存。') },
+          })}>顯示儲存失敗</Button>
         </div>
-        <Toast placement={notification?.kind === 'info' ? 'anchor' : 'viewport'}
-          notification={notification} dismissLabel="關閉通知"
-          onDismiss={(id) => setNotification((current) => current?.id === id ? null : current)} />
+        {/* 只示範就地顯示的位置；不用 ToastSlot，共用通知才會照平常出現在畫面右下 */}
+        <div className="vedute-toast-slot">
+          <Toast notification={copied} dismissLabel="關閉通知" onDismiss={() => setCopied(null)} />
+        </div>
       </section>
 
       <OverlayExamples />

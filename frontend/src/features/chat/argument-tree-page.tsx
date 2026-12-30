@@ -3,13 +3,46 @@ import { Link, useParams } from 'react-router'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
-import { treeLanguage } from '@/features/chat/argument-tree'
+import { TeacherTreeContext } from '@/features/chat/tree-place'
+import { treeLanguage, type ArgumentTreeView } from '@/features/chat/argument-tree'
 import { ArgumentTreeExplorer } from '@/features/chat/argument-tree-explorer'
 import { useArgumentTree } from '@/features/chat/use-argument-tree'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
 import type { ConversationDetail } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
+
+export function TeacherArgumentTreePage() {
+  const { conversationId = '' } = useParams()
+  return <SavedTree key={conversationId} conversationId={conversationId} />
+}
+
+function SavedTree({ conversationId }: { conversationId: string }) {
+  const t = useT()
+  const { data, loading, error, reload } = useFetch<ArgumentTreeView>(
+    `/api/summaries/${encodeURIComponent(conversationId)}/argument-tree`,
+  )
+  if (loading) return <SkeletonRegion loadingLabel={t('common.loading')}><TreeSkeleton /></SkeletonRegion>
+  if (error || !data) return <ErrorNotice error={error} onRetry={reload} />
+  if (data.status !== 'ready' || !data.tree) {
+    const title = data.status === 'pending' ? t('teacher.tree.pending')
+      : data.status === 'failed' ? t('teacher.tree.failed') : t('teacher.tree.missing')
+    return (
+      <Notice title={title}>
+        {data.status === 'pending' && <Button variant="quiet" onClick={reload}>{t('chat.treePage.check')}</Button>}
+      </Notice>
+    )
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-4 wrap-anywhere">
+      <h1 className="type-h2 text-ink">{data.tree.title}</h1>
+      <p className="type-note text-ink-soft">{t('teacher.tree.about')}</p>
+      <TeacherTreeContext value={true}>
+        <ArgumentTreeExplorer tree={data.tree} labelLang={treeLanguage(data.prompt_version)} />
+      </TeacherTreeContext>
+    </div>
+  )
+}
 
 /** 學生自己已結束對話的邏輯樹。 */
 export function ArgumentTreePage() {

@@ -115,7 +115,7 @@ test('normal conversation shows the responsive workspace and keyboard controls',
   await expect(page.getByRole('button', { name: '送出' })).toHaveCount(0)
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: '切換到語音對話' })).toBeFocused()
-  await expect(page.getByText('教師可以看到你在活動中的對話內容與學習總結；個人練習不會被看到。')).toHaveCount(0)
+  await expect(page.getByText('教師可查看已結束的活動對話、學習總結和已產生的邏輯樹。個人練習不開放。')).toHaveCount(0)
   for (const button of [page.getByRole('button', { name: '語音輸入' }), page.getByRole('button', { name: '切換到語音對話' }), page.getByRole('button', { name: '結束討論' }), page.getByRole('button', { name: '隱私說明' }), page.getByRole('button', { name: '更多操作' })]) {
     const box = await button.boundingBox()
     expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
@@ -257,7 +257,7 @@ test('the privacy notice opens from the lock icon on tap', async ({ page }) => {
   await page.goto('/conversations/dialogue-normal')
   const lock = page.getByRole('button', { name: '隱私說明' })
   await lock.click()
-  await expect(page.getByRole('tooltip')).toHaveText('教師可以看到你在活動中的對話內容與學習總結；個人練習不會被看到。')
+  await expect(page.getByRole('tooltip')).toHaveText('教師可查看已結束的活動對話、學習總結和已產生的邏輯樹。個人練習不開放。')
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation-privacy.png')
   await page.keyboard.press('Escape')

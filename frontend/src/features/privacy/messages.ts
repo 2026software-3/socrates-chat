@@ -3,7 +3,7 @@ import { defineMessages } from '@/i18n/define'
 export const privacyMessages = defineMessages({
   'zh-TW': {
     'privacyPage.teacher': '教師看得到什麼',
-    'privacyPage.teacher.ended': '自己教室裡已結束的活動對話：完整原文和 AI 總結。',
+    'privacyPage.teacher.ended': '自己教室裡已結束的活動對話：完整原文、AI 總結和已產生的邏輯樹。',
     'privacyPage.teacher.hidden': '進行中的對話和個人練習，教師看不到。',
     'privacyPage.teacher.identity': '教室學生的姓名、學號和電子郵件。',
 
@@ -40,7 +40,7 @@ export const privacyMessages = defineMessages({
   },
   en: {
     'privacyPage.teacher': 'What teachers can see',
-    'privacyPage.teacher.ended': 'Finished activity conversations in their own classrooms: the full text and the AI summary.',
+    'privacyPage.teacher.ended': 'For finished activity conversations in their own classrooms, teachers can see the transcript, AI summary and any saved argument tree.',
     'privacyPage.teacher.hidden': 'Teachers cannot see conversations still in progress or personal practice.',
     'privacyPage.teacher.identity': 'The names, student IDs and email addresses of students in their classrooms.',
 
@@ -77,7 +77,7 @@ export const privacyMessages = defineMessages({
   },
   es: {
     'privacyPage.teacher': 'Qué pueden ver los docentes',
-    'privacyPage.teacher.ended': 'Las conversaciones de actividad terminadas de sus propias aulas: el texto completo y el resumen de la IA.',
+    'privacyPage.teacher.ended': 'En las conversaciones de actividades finalizadas en sus aulas, pueden ver la transcripción, el resumen de IA y el árbol de argumentos guardado.',
     'privacyPage.teacher.hidden': 'Los docentes no pueden ver las conversaciones en curso ni la práctica personal.',
     'privacyPage.teacher.identity': 'El nombre, el número de estudiante y el correo electrónico de los estudiantes de sus aulas.',
 
