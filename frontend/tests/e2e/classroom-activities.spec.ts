@@ -230,7 +230,7 @@ test('E32 creates an ordered draft and validates changes to its schedule', async
   })
   const item = row(page, createdTitle)
   await expect(item.getByText('草稿', { exact: true })).toBeVisible()
-  await expect(page.getByText('活動已建立（草稿）。', { exact: true })).toBeHidden({ timeout: 8000 })
+  await expect(page.locator('.vedute-toast').getByText('活動已建立（草稿）。', { exact: true })).toBeHidden({ timeout: 8000 })
   await choose(page, item, '編輯')
   const edit = page.getByRole('dialog', { name: '編輯活動' })
   await expect(edit.getByLabel('活動標題')).toHaveValue(createdTitle)

@@ -85,8 +85,15 @@ const summary: TeacherSummary = {
 
 const seen: URL[] = []
 
+const detailRoom = {
+  ...classroom(ROOM_A, '2026 春季班'),
+  student_count: 27, joined_count: 19, never_logged_in_count: 8,
+}
+
 function mockApi(data: ClassDashboard = dashboard) {
   server.use(
+    http.get('/api/classrooms/:id', ({ params }) =>
+      params.id === ROOM_A ? HttpResponse.json(detailRoom) : apiError(404, 'not_found')),
     http.get('/api/classrooms', () => HttpResponse.json([classroom(ROOM_A, '2026 春季班')])),
     http.get('/api/topics', () => HttpResponse.json([])),
     http.get('/api/activities', ({ request }) => {
@@ -120,6 +127,30 @@ async function openClassroomLink(name: string) {
 }
 
 describe('classroom statistics', () => {
+  it.each(['teacher', 'admin'])('shows current roster counts independently of completed conversations for %s', async (role) => {
+    mockApi(role === 'admin' ? adminDashboard : dashboard)
+    renderAt(`/${role}/classrooms/${ROOM_A}`, { [role]: true })
+    expect((await screen.findByText('學生人數')).parentElement).toHaveTextContent('27')
+    expect(screen.getByText('已加入').parentElement).toHaveTextContent('19')
+    expect(screen.getByText('尚未登入').parentElement).toHaveTextContent('8')
+    expect((await screen.findByText('完成過對話的學生')).parentElement).toHaveTextContent('12')
+  })
+
+  it('retries a classroom read and shows zero counts even when archived', async () => {
+    mockApi()
+    server.use(
+      http.get('/api/classrooms/:id', () => apiError(500, 'internal'), { once: true }),
+      http.get('/api/classrooms/:id', () => HttpResponse.json({
+        ...detailRoom, is_archived: true, student_count: 0, joined_count: 0, never_logged_in_count: 0,
+      })),
+    )
+    renderAt(`/teacher/classrooms/${ROOM_A}`)
+    await userEvent.click(await screen.findByRole('button', { name: '重試' }))
+    for (const label of ['學生人數', '已加入', '尚未登入']) {
+      expect((await screen.findByText(label)).parentElement).toHaveTextContent('0')
+    }
+  })
+
   it.each([
     ['zh-TW', '完成過對話的學生', '30 位學生中有 13 位已參與'],
     ['en', 'Students with a completed conversation', '13 of 30 students have participated'],
@@ -221,10 +252,11 @@ describe('classroom → activity → student navigation', () => {
 
     await userEvent.click(await openClassroomLink('2026 春季班'))
     expect(await screen.findByRole('heading', { level: 1, name: '2026 春季班' })).toBeInTheDocument()
-    expect(await screen.findByText('30')).toBeInTheDocument()
+    expect(await screen.findByText('27')).toBeInTheDocument()
+    const activityLink = await screen.findByRole('link', { name: '第一週討論' })
     expect(seen.some((u) => u.pathname === '/api/activities' && u.searchParams.get('classroom_id') === ROOM_A)).toBe(true)
 
-    await userEvent.click(await screen.findByRole('link', { name: '第一週討論' }))
+    await userEvent.click(activityLink)
     expect(await screen.findAllByTestId('claim-group')).toHaveLength(3)
     await screen.findByText('王小明')
     const call = seen.find((u) => u.pathname === '/api/summaries')!
@@ -253,6 +285,12 @@ describe('classroom → activity → student navigation', () => {
       return rooms.find((room) => room.id === id)
     }
     server.use(
+      http.get('/api/classrooms/:id', ({ params }) => {
+        const room = rooms.find((item) => item.id === params.id)
+        return room ? HttpResponse.json({
+          ...classroom(room.id, room.name), student_count: room.count, joined_count: 1, never_logged_in_count: room.count - 1,
+        }) : apiError(404, 'not_found')
+      }),
       http.get('/api/classrooms', () => HttpResponse.json(rooms.map(({ id, name }) => classroom(id, name)))),
       http.get('/api/topics', () => HttpResponse.json([])),
       http.get('/api/activities', ({ request }) => {
@@ -432,7 +470,7 @@ describe('Vedute classroom detail and student roster', () => {
   it('disables student number correction in an archived classroom', async () => {
     mockApi()
     server.use(
-      http.get('/api/classrooms', () => HttpResponse.json([{ ...classroom(ROOM_A, '合成封存教室'), is_archived: true }])),
+      http.get('/api/classrooms/:id', () => HttpResponse.json({ ...detailRoom, is_archived: true })),
       http.get(rosterPath, () => pageOf([enrolled], null, { total: 1 })),
     )
     renderAt(`${detail}/students`)
@@ -445,6 +483,9 @@ describe('Vedute classroom detail and student roster', () => {
     const bodies: unknown[] = []
     server.use(
       http.get(rosterPath, () => pageOf([enrolled], null, { total: 1 })),
+      http.get('/api/classrooms/:id', () => HttpResponse.json({
+        ...detailRoom, student_count: 27 + bodies.length, never_logged_in_count: 8 + bodies.length,
+      })),
       http.post(`/api/classrooms/${ROOM_A}/roster/import`, async ({ request }) => {
         bodies.push(await request.json())
         return HttpResponse.json({ added: 1, existing: 0, errors: 0, invalid: [], credentials: [] })
@@ -463,6 +504,8 @@ describe('Vedute classroom detail and student roster', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '匯入' }))
     expect(await within(dialog).findByText('匯入結果')).toBeVisible()
     expect(bodies).toEqual([{ text: '合成學生,12345678A' }])
+    expect(await screen.findByText('28')).toBeInTheDocument()
+    expect(screen.getByText('尚未登入').parentElement).toHaveTextContent('9')
   })
 
   it.each([
@@ -562,10 +605,31 @@ describe('Vedute classroom detail and student roster', () => {
     expect(alert).toHaveClass('vedute-alert')
   })
 
+  it('refreshes membership counts after removing a student', async () => {
+    mockApi()
+    let removed = false
+    server.use(
+      http.get('/api/classrooms/:id', () => HttpResponse.json(removed
+        ? { ...detailRoom, student_count: 26, joined_count: 18 } : detailRoom)),
+      http.get(rosterPath, () => pageOf(removed ? [] : [enrolled], null, { total: removed ? 0 : 1 })),
+      http.delete('/api/classrooms/:id/roster/:student', () => {
+        removed = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    renderAt(`${detail}/students`)
+    await userEvent.click(await screen.findByRole('button', { name: /的更多操作$/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: '移除' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: '移除' }))
+    expect(await screen.findByText('26')).toBeVisible()
+    expect(screen.getByText('已加入').parentElement).toHaveTextContent('18')
+  })
+
   it('keeps the archived roster readable without offering enabled roster mutations', async () => {
     mockApi()
     server.use(
-      http.get('/api/classrooms', () => HttpResponse.json([{ ...classroom(ROOM_A, '合成封存班'), is_archived: true }])),
+      http.get('/api/classrooms/:id', () => HttpResponse.json({ ...detailRoom, is_archived: true })),
       http.get(rosterPath, () => pageOf([enrolled], null, { total: 1 })),
     )
     renderAt(`${detail}/students`)
@@ -618,6 +682,7 @@ describe('classroom activity management tab', () => {
   it('keeps activity details readable when classroom edits and lifecycle actions are disabled by archive', async () => {
     const base = `/teacher/classrooms/${ROOM_A}`
     mockApi()
+    server.use(http.get('/api/classrooms/:id', () => HttpResponse.json({ ...detailRoom, is_archived: true })))
     server.use(http.get('/api/classrooms', () => HttpResponse.json([{ ...classroom(ROOM_A, '合成封存教室'), is_archived: true }])))
     renderAt(base)
 
@@ -1133,13 +1198,12 @@ describe('admin classroom participation overview (Vedute migration)', () => {
     mockApi(adminDashboard)
     renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
 
-    // 兩張統計卡：教室學生總數（30）與完成過對話的學生（12）
-    const totalCard = (await screen.findByText('教室學生總數')).closest('[data-vedute-stat-card]') as HTMLElement
+    const totalCard = (await screen.findByText('學生人數')).closest('[data-vedute-stat-card]') as HTMLElement
     expect(totalCard).not.toBeNull()
-    expect(within(totalCard).getByText('30')).toBeInTheDocument()
+    expect(within(totalCard).getByText('27')).toBeInTheDocument()
     expect(totalCard.querySelector('svg')).not.toBeNull()
 
-    const participatingCard = screen.getByText('完成過對話的學生').closest('[data-vedute-stat-card]') as HTMLElement
+    const participatingCard = (await screen.findByText('完成過對話的學生')).closest('[data-vedute-stat-card]') as HTMLElement
     expect(participatingCard).not.toBeNull()
     expect(within(participatingCard).getByText('12')).toBeInTheDocument()
     expect(participatingCard.querySelector('svg')).not.toBeNull()

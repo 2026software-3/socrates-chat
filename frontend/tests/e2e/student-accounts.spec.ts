@@ -321,13 +321,14 @@ test('admin checks disable, restore and one-time password result', async ({ page
   expect((await disabling).postDataJSON()).toEqual({ disabled: true, reason: '合成測試原因' })
   await expect(dialog).toHaveCount(0)
   await choose(page, '復原')
-  await expect(page.getByText('帳號已復原。')).toBeVisible()
+  await expect(page.locator('.vedute-toast').getByText('帳號已復原。')).toBeVisible()
   await expect(dialog).toHaveCount(0)
 
   await choose(page, '重設密碼')
   await recordDialog(page, dialog, `E76-reset-confirm-${info.project.name}`)
   await dialog.getByRole('button', { name: '重設密碼', exact: true }).click()
   await expect(dialog.getByLabel('臨時密碼')).toHaveValue(ACCOUNT_PASSWORD)
+  await expect(dialog).toHaveCount(1) // 確認視窗淡出後才只剩結果視窗
   await expect(dialog).not.toContainText(/寄送成功|已寄送密碼/)
   await recordDialog(page, dialog, `E77-reset-result-${info.project.name}`)
   const close = dialog.getByRole('button', { name: '我已記下，關閉' })

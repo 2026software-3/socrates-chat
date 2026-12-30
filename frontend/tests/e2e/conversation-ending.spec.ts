@@ -118,6 +118,8 @@ test('a discussion ended elsewhere shows the saved conversation and says the mes
     const button = (await page.getByRole('button', { name: '查看摘要' }).boundingBox())!
     return toast.y + toast.height <= button.y
   }).toBe(true)
+  // 滑鼠停在送出鍵的位置，會壓到換上來的「查看摘要」，截圖前移開
+  await page.mouse.move(0, 0)
   await expectScreenshot(page, 'ended-elsewhere.png', { fullPage: false })
   await page.getByRole('button', { name: '關閉', exact: true }).click()
   await expect(page.locator('.vedute-toast')).toHaveCount(0)

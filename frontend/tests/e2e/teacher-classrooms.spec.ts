@@ -165,6 +165,12 @@ test('creates, edits, archives, restores and deletes a classroom', async ({ page
   await edit.getByLabel('教室名稱').fill('合成編輯教室')
   await edit.getByRole('button', { name: '儲存變更' }).click()
 
+  // 先驗證並關閉儲存結果，避免封存視窗截圖取決於通知自動消失的時間。
+  const saved = page.locator('.vedute-toast').filter({ hasText: '教室資料已更新。' })
+  await expect(saved).toBeVisible()
+  await saved.getByRole('button', { name: '關閉通知' }).click()
+  await expect(saved).toHaveCount(0)
+
   const edited = card(page, '合成編輯教室')
   await choose(page, '合成編輯教室', '封存教室')
   const archive = page.getByRole('alertdialog')

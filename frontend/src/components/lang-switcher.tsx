@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { toast } from 'sonner'
 import { rememberLoginPick, useAuth } from '@/auth/auth-context'
+import { useToast } from '@/components/vedute/toast-context'
 import { LANGS, LANG_LABELS, type Lang } from '@/i18n/define'
 import { errorText, useI18n } from '@/i18n'
 import { api } from '@/lib/api'
@@ -9,6 +9,7 @@ import type { Me } from '@/lib/types'
 export function LangSwitcher() {
   const { lang, setLang, t } = useI18n()
   const auth = useAuth()
+  const toast = useToast()
   const [saving, setSaving] = useState(false)
 
   async function change(next: Lang) {

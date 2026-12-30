@@ -153,6 +153,28 @@ test('teacher transcript stays readable, keyboard-accessible and read-only at ev
   }
 })
 
+test('teachers can explore saved trees and return to the transcript', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page)
+  const link = page.getByRole('link', { name: '查看邏輯樹' })
+  await link.click()
+  const list = page.getByRole('button', { name: '改看清單' })
+  await expect(list).toBeVisible()
+  await expect(page.locator('button[data-card]').first()).toBeVisible()
+  await page.mouse.move(0, 0)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'teacher-tree.png')
+  await list.click()
+  await page.getByText('公平需要考量個別差異', { exact: true }).click()
+  await expect(page.getByText('學生在第 2 回合說')).toBeVisible()
+  await expect(page.getByRole('link', { name: /回到第/ })).toHaveCount(0)
+  await page.getByRole('link', { name: '返回對話原文' }).click()
+  await expect(page).toHaveURL(transcript)
+  await open(page, transcript, 'tree-missing')
+  await link.click()
+  await expect(page.getByText('學生尚未產生邏輯樹。')).toBeVisible()
+})
+
 test.describe('transcript flows independent of viewport', () => {
   test.skip(({ viewport }) => viewport?.width !== 1440, 'Functional flows use the desktop project')
 
@@ -182,6 +204,7 @@ test.describe('transcript flows independent of viewport', () => {
   test('keeps every administrator message masked', async ({ page, loginAs }) => {
     await loginAs('admin')
     await open(page, transcript.replace('/teacher/', '/admin/'))
+    await expect(page.getByRole('link', { name: '查看邏輯樹' })).toHaveCount(0)
     await expect(messages(page).getByText('message', { exact: true })).toHaveCount(TRANSCRIPT_MESSAGES.length)
     expect(await bodies(messages(page)).allTextContents()).toEqual(TRANSCRIPT_MESSAGES.map(() => 'message'))
     await expect(page.getByRole('main').getByText('message', { exact: true })).toHaveCount(TRANSCRIPT_MESSAGES.length + 3)

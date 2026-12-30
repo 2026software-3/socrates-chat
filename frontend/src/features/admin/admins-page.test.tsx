@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { AdminsPage } from '@/features/admin/admins-page'
-import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
+import { apiError, findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 function mockAdmins(
@@ -101,7 +101,7 @@ describe('AdminsPage', () => {
     render()
     await userEvent.type(await screen.findByLabelText('管理者電子郵件'), 'old@example.com')
     await userEvent.click(screen.getByRole('button', { name: '新增管理者' }))
-    expect(await screen.findByText('已將 old@example.com 設為管理者，密碼未變動。')).toBeInTheDocument()
+    expect(await findToast('已將 old@example.com 設為管理者，密碼未變動。')).toBeInTheDocument()
     expect(screen.queryByLabelText('臨時密碼')).not.toBeInTheDocument()
   })
 

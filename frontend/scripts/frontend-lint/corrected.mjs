@@ -149,6 +149,23 @@ function greekDecoration(context) {
   }
 }
 
+/** 操作結果只有一種通知；另一套會同時出現在畫面上，樣式和規則也不同。 */
+function sharedToast(context) {
+  const check = (source) => {
+    if (source?.value !== 'sonner') return
+    context.report({
+      node: source,
+      message: "Show results with useToast from '@/components/vedute/toast-context'; sonner was removed so every notice looks and behaves the same (DESIGN.md, Toast).",
+    })
+  }
+  return {
+    ImportDeclaration: (node) => check(node.source),
+    ExportNamedDeclaration: (node) => check(node.source),
+    ExportAllDeclaration: (node) => check(node.source),
+    ImportExpression: (node) => check(node.source),
+  }
+}
+
 export const corrected = {
   'button-type': { create: buttonType },
   'native-file-input': { create: nativeFileInput },
@@ -156,4 +173,5 @@ export const corrected = {
   'screenshot-helper': { create: screenshotHelper },
   'copied-after-write': { create: copiedAfterWrite },
   'greek-decoration': { create: greekDecoration },
+  'shared-toast': { create: sharedToast },
 }
