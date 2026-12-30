@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { TeacherTreeContext } from '@/features/chat/tree-place'
+import { useContext, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/vedute/button'
@@ -24,6 +25,7 @@ export function ArgumentTreeWhole({ tree, labelLang, lens, plan, width, position
   position: CameraPosition
   onMove: (next: CameraPosition) => void
 }) {
+  const teacher = useContext(TeacherTreeContext)
   const t = useT()
   const view = useRef<HTMLDivElement>(null)
   const dock = useRef<HTMLElement>(null)
@@ -117,12 +119,12 @@ export function ArgumentTreeWhole({ tree, labelLang, lens, plan, width, position
         </ul>
       </div>
       {thought ? (
-        <section key={selected} ref={showDock} tabIndex={-1} aria-label={t(thought.bySocrates ? 'chat.tree.asked' : 'chat.tree.said', { count: thought.round })}
+        <section key={selected} ref={showDock} tabIndex={-1} aria-label={t(thought.bySocrates ? 'chat.tree.asked' : teacher ? 'teacher.tree.said' : 'chat.tree.said', { count: thought.round })}
           className="sticky bottom-0 z-20 mt-4 max-h-[45vh] overflow-auto border border-ink bg-surface px-4 py-3 text-ink wrap-anywhere">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p lang={labelLang} className="type-body-strong">{thought.label}</p>
-              <p className="type-note text-ink-soft">{t(thought.bySocrates ? 'chat.tree.asked' : 'chat.tree.said', { count: thought.round })}</p>
+              <p className="type-note text-ink-soft">{t(thought.bySocrates ? 'chat.tree.asked' : teacher ? 'teacher.tree.said' : 'chat.tree.said', { count: thought.round })}</p>
             </div>
             <Button variant="icon" className="shrink-0" aria-label={t('chat.tree.close')} onClick={close}><X aria-hidden /></Button>
           </div>

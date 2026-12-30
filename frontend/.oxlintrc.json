@@ -24,7 +24,8 @@
         "frontend/native-file-input": "error",
         "frontend/no-inner-html": "error",
         "frontend/copied-after-write": "error",
-        "frontend/greek-decoration": "error"
+        "frontend/greek-decoration": "error",
+        "frontend/shared-toast": "error"
       }
     },
     {
