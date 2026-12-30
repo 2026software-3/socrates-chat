@@ -36,7 +36,7 @@ test.describe('學生：登入 → 選活動 → 對話', () => {
   test('密碼錯誤時留在登入頁並顯示後端的錯誤', async ({ page }) => {
     await page.goto('/login')
     await page.getByLabel('學號或電子郵件').fill(ACCOUNTS.student)
-    await page.getByLabel('密碼').fill('wrong-password')
+    await page.getByLabel('密碼', { exact: true }).fill('wrong-password')
     await page.getByRole('button', { name: '登入', exact: true }).click()
     await expect(page.getByRole('alert')).toHaveText('學號、電子郵件或密碼錯誤。')
   })

@@ -15,7 +15,7 @@ fn config(classrooms: Vec<Uuid>) -> socrates_chat_backend::config::Config {
 }
 
 fn batch() -> Value {
-    json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[],"debt_operations":[],"progress_class":"NO_PROGRESS","engagement":"answer","next_question":null,"current_topic_status":"clarified","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":null})
+    json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[],"debt_operations":[],"progress_class":"NO_PROGRESS","engagement":"answer","next_question":null,"current_topic_status":"clarified","wrapup_intent":"none","major_change":false,"context_incomplete":false})
 }
 
 fn first() -> Value {
@@ -114,14 +114,10 @@ async fn dynamic_reply_streams_reply_field_of_structured_json_and_updates_explor
         let exploration = schemas[0].schema["properties"]["exploration"]["properties"]
             .as_object()
             .unwrap();
-        assert!(
-            !exploration.contains_key("strategy"),
-            "strategy only appears when strategy mode is on"
-        );
         assert_eq!(
             exploration["events"]["items"]["properties"]["previous_question_id"],
             json!({"anyOf": [{"type": "string"}, {"type": "null"}]}),
-            "without strategy mode the model cites the question it answers"
+            "the model may cite the question it answers"
         );
         let requests = ai.requests.lock().unwrap();
         let system = &requests[0].system;
@@ -554,6 +550,28 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
                 "the opening stays out of the transcript"
             );
         }
+        // 只回「不行」時，模型會去懷疑題目的前提或反問「不行」指什麼；第一回合在學生訊息後面再提醒一次
+        let reminder = opening::FIRST_ANSWER_REMINDER;
+        let last = |i: usize| requests[i].messages.last().unwrap().content.as_str();
+        assert!(last(0).starts_with("我覺得不算") && last(0).contains(reminder));
+        // 短回答又沒有理由：引用學生的話，問他自己的理由，不提示任何理由；已經有理由就直接說故事
+        for rule in [
+            "Do not rephrase their answer",
+            "after a blank line",
+            "Suggest no reason, not even one other people give",
+            "do not ask only \"why?\"",
+            "at most about 40 Chinese characters",
+            "If it already gives a reason or a condition, tell a story",
+        ] {
+            assert!(last(0).contains(rule), "{rule}");
+        }
+        assert!(
+            requests[1]
+                .messages
+                .iter()
+                .all(|m| !m.content.contains(reminder)),
+            "later turns answer the AI's own question, not the opening one"
+        );
         assert_eq!(
             requests[0].system, requests[1].system,
             "the system prompt stays identical so providers can cache it"
@@ -567,7 +585,9 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
     .await
     .unwrap();
     assert!(
-        versions.iter().all(|v| v.ends_with("+opening-question-v1")),
+        versions
+            .iter()
+            .all(|v| v.ends_with("+opening-question-v10")),
         "{versions:?}"
     );
 }

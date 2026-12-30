@@ -76,23 +76,47 @@ pub async fn record(
     Ok(())
 }
 
-pub async fn totals_for_key(
-    pool: &PgPool,
-    key_id: Uuid,
-    range: Range,
-) -> Result<Totals, sqlx::Error> {
-    let (requests, input_tokens, output_tokens, unreported_requests): (i64, i64, i64, i64) =
-        sqlx::query_as(
-            "SELECT COALESCE(SUM(requests), 0)::bigint, COALESCE(SUM(input_tokens), 0)::bigint,
-                    COALESCE(SUM(output_tokens), 0)::bigint, COALESCE(SUM(unreported_requests), 0)::bigint
-               FROM teacher_key_usage
-              WHERE key_id = $1
-                AND ($2::int IS NULL OR day > (now() AT TIME ZONE 'Asia/Taipei')::date - $2::int)",
+enum UsageScope {
+    Key(Uuid),
+    Classroom(Uuid),
+}
+
+macro_rules! totals_sql {
+    ($col:literal) => {
+        concat!(
+            "SELECT COALESCE(SUM(requests), 0)::bigint, COALESCE(SUM(input_tokens), 0)::bigint, ",
+            "COALESCE(SUM(output_tokens), 0)::bigint, COALESCE(SUM(unreported_requests), 0)::bigint ",
+            "FROM teacher_key_usage WHERE ",
+            $col,
+            " = $1 AND ($2::int IS NULL OR day > (now() AT TIME ZONE 'Asia/Taipei')::date - $2::int)"
         )
-        .bind(key_id)
-        .bind(range.days())
-        .fetch_one(pool)
-        .await?;
+    };
+}
+
+macro_rules! by_model_sql {
+    ($col:literal) => {
+        concat!(
+            "SELECT provider, model, SUM(requests)::bigint, SUM(input_tokens)::bigint, ",
+            "SUM(output_tokens)::bigint, SUM(unreported_requests)::bigint ",
+            "FROM teacher_key_usage WHERE ",
+            $col,
+            " = $1 AND ($2::int IS NULL OR day > (now() AT TIME ZONE 'Asia/Taipei')::date - $2::int) ",
+            "GROUP BY provider, model ORDER BY provider, model"
+        )
+    };
+}
+
+async fn totals_for(pool: &PgPool, scope: UsageScope, range: Range) -> Result<Totals, sqlx::Error> {
+    let (sql, id) = match scope {
+        UsageScope::Key(id) => (totals_sql!("key_id"), id),
+        UsageScope::Classroom(id) => (totals_sql!("classroom_id"), id),
+    };
+    let (requests, input_tokens, output_tokens, unreported_requests): (i64, i64, i64, i64) =
+        sqlx::query_as(sql)
+            .bind(id)
+            .bind(range.days())
+            .fetch_one(pool)
+            .await?;
     Ok(Totals {
         requests,
         input_tokens,
@@ -101,29 +125,20 @@ pub async fn totals_for_key(
     })
 }
 
+pub async fn totals_for_key(
+    pool: &PgPool,
+    key_id: Uuid,
+    range: Range,
+) -> Result<Totals, sqlx::Error> {
+    totals_for(pool, UsageScope::Key(key_id), range).await
+}
+
 pub async fn totals_for_classroom(
     pool: &PgPool,
     classroom_id: Uuid,
     range: Range,
 ) -> Result<Totals, sqlx::Error> {
-    let (requests, input_tokens, output_tokens, unreported_requests): (i64, i64, i64, i64) =
-        sqlx::query_as(
-            "SELECT COALESCE(SUM(requests), 0)::bigint, COALESCE(SUM(input_tokens), 0)::bigint,
-                    COALESCE(SUM(output_tokens), 0)::bigint, COALESCE(SUM(unreported_requests), 0)::bigint
-               FROM teacher_key_usage
-              WHERE classroom_id = $1
-                AND ($2::int IS NULL OR day > (now() AT TIME ZONE 'Asia/Taipei')::date - $2::int)",
-        )
-        .bind(classroom_id)
-        .bind(range.days())
-        .fetch_one(pool)
-        .await?;
-    Ok(Totals {
-        requests,
-        input_tokens,
-        output_tokens,
-        unreported_requests,
-    })
+    totals_for(pool, UsageScope::Classroom(classroom_id), range).await
 }
 
 /// 某個（供應商、模型）的累計；備援模型的用量歸在它自己的（供應商、模型）。
@@ -155,24 +170,29 @@ pub(crate) fn model_usage(rows: Vec<ModelRow>) -> Vec<ModelUsage> {
         .collect()
 }
 
+async fn by_model_for(
+    pool: &PgPool,
+    scope: UsageScope,
+    range: Range,
+) -> Result<Vec<ModelUsage>, sqlx::Error> {
+    let (sql, id) = match scope {
+        UsageScope::Key(id) => (by_model_sql!("key_id"), id),
+        UsageScope::Classroom(id) => (by_model_sql!("classroom_id"), id),
+    };
+    let rows: Vec<ModelRow> = sqlx::query_as(sql)
+        .bind(id)
+        .bind(range.days())
+        .fetch_all(pool)
+        .await?;
+    Ok(model_usage(rows))
+}
+
 pub async fn by_model_for_key(
     pool: &PgPool,
     key_id: Uuid,
     range: Range,
 ) -> Result<Vec<ModelUsage>, sqlx::Error> {
-    let rows: Vec<ModelRow> = sqlx::query_as(
-        "SELECT provider, model, SUM(requests)::bigint, SUM(input_tokens)::bigint,
-                SUM(output_tokens)::bigint, SUM(unreported_requests)::bigint
-           FROM teacher_key_usage
-          WHERE key_id = $1
-            AND ($2::int IS NULL OR day > (now() AT TIME ZONE 'Asia/Taipei')::date - $2::int)
-          GROUP BY provider, model ORDER BY provider, model",
-    )
-    .bind(key_id)
-    .bind(range.days())
-    .fetch_all(pool)
-    .await?;
-    Ok(model_usage(rows))
+    by_model_for(pool, UsageScope::Key(key_id), range).await
 }
 
 pub async fn by_model_for_classroom(
@@ -180,17 +200,5 @@ pub async fn by_model_for_classroom(
     classroom_id: Uuid,
     range: Range,
 ) -> Result<Vec<ModelUsage>, sqlx::Error> {
-    let rows: Vec<ModelRow> = sqlx::query_as(
-        "SELECT provider, model, SUM(requests)::bigint, SUM(input_tokens)::bigint,
-                SUM(output_tokens)::bigint, SUM(unreported_requests)::bigint
-           FROM teacher_key_usage
-          WHERE classroom_id = $1
-            AND ($2::int IS NULL OR day > (now() AT TIME ZONE 'Asia/Taipei')::date - $2::int)
-          GROUP BY provider, model ORDER BY provider, model",
-    )
-    .bind(classroom_id)
-    .bind(range.days())
-    .fetch_all(pool)
-    .await?;
-    Ok(model_usage(rows))
+    by_model_for(pool, UsageScope::Classroom(classroom_id), range).await
 }

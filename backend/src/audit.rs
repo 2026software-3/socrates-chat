@@ -40,6 +40,7 @@ audit_actions! {
     AccountEnabled => "account_enabled",
     StudentDeleted => "student_deleted",
     StudentNumberCorrected => "student_number_corrected",
+    PointsGranted => "points_granted",
     AdminAdded => "admin_added",
     TeacherAdded => "teacher_added",
     TeacherRemoved => "teacher_removed",

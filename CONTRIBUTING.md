@@ -301,7 +301,7 @@ npx --yes -p @commitlint/cli -p @commitlint/config-conventional commitlint --fro
      | `security` | `Security` |
 
    - PR 的 label 依對應 Issue 的面向套用；有多個 label 時，任一個對應 team 的成員都可以核准。沒有上述 label 的 PR（例如只改文件）需由維護者核准。
-   - 核准者的資格由 `Reviewer approval`（`.github/workflows/approval.yml`）檢查；加上或移除 label、新的 review 都會重新檢查。它目前不是 ruleset 的必要檢查，不會擋下合併，合併前請自行確認它已通過。
+   - 核准者的資格由 `Reviewer approval`（`.github/workflows/approval.yml`）檢查；加上或移除 label、新的 review（經 `approval-review.yml` 轉發）都會重新檢查。檢查規則一律取自 `main`，在 PR 裡修改這幾個檔案要合併後才生效；查詢 team 成員的 `TEAM_READ_TOKEN` 放在只允許 `main` 的 environment `approval`。等待核准時顯示黃燈（pending），核准後轉為綠燈；紅燈代表檢查本身出錯。它目前不是 ruleset 的必要檢查，不會擋下合併，合併前請自行確認它是綠燈。
    - 改到 `.github/` 或 `commitlint.config.mjs`（CI 與核准規則本身）時，一律需要維護者核准，由 `.github/CODEOWNERS` 強制執行，開 PR 時也會自動請維護者 review。
    - GitHub 不允許核准自己的 PR，需由另一位符合資格的成員核准。
    - 有新的 push 後，之前的 approve 會失效，需要重新 review。

@@ -29,7 +29,7 @@ it('resumes rendering when a stream retries with the same assistant message ID',
 
   rerender({ text: '舊回覆', running: false, failed: true })
   paint(50)
-  expect(result.current.text).toBe('舊回')
+  expect(result.current.text).toBe('舊回覆')
 
   rerender({ text: '', running: true, failed: false })
   paint(64)

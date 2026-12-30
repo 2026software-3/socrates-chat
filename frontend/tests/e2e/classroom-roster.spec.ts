@@ -68,7 +68,7 @@ test('opens the roster with the keyboard and fits long student data at every wid
     panel.getByRole('button', { name: '載入更多' }), importButton,
   ]) await expect44(target)
   // Figma E03：搜尋說明寫在 placeholder，沒有另外的搜尋鈕
-  await expect(panel.getByRole('searchbox')).toHaveAttribute('placeholder', '搜尋姓名或電子郵件')
+  await expect(panel.getByRole('searchbox')).toHaveAttribute('placeholder', '搜尋姓名、學號或電子郵件')
   await expect(panel.getByRole('button', { name: '搜尋' })).toHaveCount(0)
 
   for (const text of [name, link.locator('..')]) {
@@ -99,7 +99,7 @@ test('opens the roster with the keyboard and fits long student data at every wid
   ]) await expect44(target)
   await expect(dialog.getByLabel('名單（姓名,學號）')).toBeEditable()
   await expectNoA11yViolations(page)
-  await expectScreenshot(page, 'classroom-roster-import.png')
+  await expectScreenshot(page, 'classroom-roster-import.png', { settle: dialog })
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
 
@@ -123,7 +123,7 @@ test('opens the existing roster URL, searches and paginates in the same classroo
   const roster = page.getByRole('tab', { name: '學生名單', selected: true })
   await expect(roster).toBeVisible()
   const panel = page.getByRole('tabpanel', { name: '學生名單' })
-  const search = panel.getByRole('searchbox', { name: '搜尋電子郵件或姓名' })
+  const search = panel.getByRole('searchbox', { name: '搜尋姓名、學號或電子郵件' })
   await expect(panel.getByRole('link', { name: LONG_NAME })).toBeVisible()
   await expect(panel.getByRole('link', { name: '合成第二頁學生' })).toHaveCount(0)
   await search.fill('合成')

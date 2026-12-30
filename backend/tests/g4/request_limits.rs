@@ -105,9 +105,11 @@ async fn retry_stream_is_not_cut_off_by_the_general_timeout(pool: PgPool) {
     let app = test_app_with_config(pool, ai, short_timeout());
     let res = send(
         &app,
-        get(
+        json_req(
+            "POST",
             &format!("/api/conversations/{conv}/stream"),
             Some(&a.student),
+            None,
         ),
     )
     .await;
@@ -126,4 +128,40 @@ async fn long_timeout_routes_exist(pool: PgPool) {
             "{route} is not a route anymore"
         );
     }
+}
+
+#[tokio::test]
+async fn request_timeout_returns_408_traceparent_and_increments_metrics() {
+    use std::sync::Arc;
+
+    use axum::{Router, routing::get as route_get};
+    use socrates_chat_backend::{AppState, config::Config, observability::telemetry};
+    use sqlx::postgres::PgPoolOptions;
+    use tower::ServiceExt;
+
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+        .unwrap();
+    let config = Config {
+        // flaky-ok: 假 handler 永遠 pending，必逾時，機器變慢只會更早超過 5ms，不會誤判
+        request_timeout: Duration::from_millis(5),
+        ..test_config()
+    };
+    let state = AppState::new(pool, config, Arc::new(FakeIdentity), FakeAi::with(vec![]));
+    let router = state.clone().wrap_router(
+        Router::new().route("/api/hang", route_get(std::future::pending::<StatusCode>)),
+    );
+
+    let res = router
+        .oneshot(Request::get("/api/hang").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::REQUEST_TIMEOUT);
+    assert!(res.headers().contains_key(telemetry::TRACEPARENT_HEADER));
+
+    let prom = state.metrics().render(&state);
+    assert!(prom.contains("socrates_http_request_timeouts_total{route=\"/api/hang\"} 1"));
+    assert!(prom.contains(
+        "socrates_http_request_errors_total{route=\"/api/hang\",error_code=\"request_timeout\"} 1"
+    ));
 }

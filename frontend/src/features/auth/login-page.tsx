@@ -1,15 +1,16 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate, useSearchParams } from 'react-router'
-import { useAuth } from '@/auth/auth-context'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
+import { hasAnyRole, useAuth } from '@/auth/auth-context'
 import { LangSwitcher } from '@/components/lang-switcher'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Entry, EntryHeading } from '@/components/vedute/entry/entry'
 import { Field } from '@/components/vedute/field'
+import { PasswordField } from '@/components/vedute/password-field'
 import { dictionaries, errorText, useT, type MessageKey } from '@/i18n'
 import { AnnouncementBanners } from '@/features/announcements/announcement-banner'
 import { useAnnouncements } from '@/features/announcements/use-announcements'
-import { api } from '@/lib/api'
+import { ANSWER_LIMIT_MS, api, ApiError, isApiError } from '@/lib/api'
 import { hasLoggedInBefore } from '@/lib/returning'
 import { DemoAccounts } from './demo-accounts'
 
@@ -30,25 +31,36 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<unknown>(null)
 
+  const navigate = useNavigate()
+  const signedIn = auth.status === 'authed' ? auth.me : null
+
   async function submit(e: FormEvent) {
     e.preventDefault()
     setSubmitting(true)
     setFormError(null)
     try {
       await api.post('/api/auth/login', { account: account.trim(), password })
-      await auth.refresh()
+      const limit = AbortSignal.timeout(ANSWER_LIMIT_MS)
+      const failure = await auth.refresh(limit)
+      if (!failure) return // 接著由轉場或換頁離開這裡
+      if (isApiError(failure) && (failure.code === 'maintenance' || failure.code === 'account_disabled')) return void navigate('/', { replace: true })
+      throw limit.aborted ? new ApiError(0, 'network', '') : failure
     } catch (err) {
       setFormError(err)
       setSubmitting(false)
     }
   }
 
-  if (auth.status === 'authed') return <Navigate to="/" replace />
+  // 剛在這裡登入、可以進內頁的人才有轉場；要先改密碼或尚未開通的人直接換頁
+  const entersShell = submitting && signedIn && !signedIn.must_change_password && hasAnyRole(signedIn.roles)
+  if (signedIn && !entersShell) return <Navigate to="/" replace />
 
   return (
     <Entry
       start={params.has('error') || params.has('login') || hasLoggedInBefore() ? 'login' : 'story'}
       busy={submitting}
+      leaving={!!entersShell}
+      onLeave={() => void navigate('/', { replace: true })}
       actions={<LangSwitcher />}
     >
       <form onSubmit={(e) => void submit(e)} className="entry-form">
@@ -72,10 +84,11 @@ export function LoginPage() {
           />
         </div>
         <div className="entry-field">
-          <Field
+          <PasswordField
             id="login-password"
             label={t('login.password')}
-            type="password"
+            revealLabel={t('login.showPassword')}
+            concealLabel={t('login.hidePassword')}
             autoComplete="current-password"
             required
             aria-invalid={formError ? true : undefined}
@@ -88,7 +101,6 @@ export function LoginPage() {
         <Button type="submit" disabled={submitting}>{t('login.submit')}</Button>
         <p className="entry-or" aria-hidden="true">{t('login.or')}</p>
         <Button variant="quiet" onClick={() => window.location.assign('/api/auth/google/login')}>{t('login.google')}</Button>
-        <p className="entry-hint">{t('login.noSignup')}</p>
         <DemoAccounts
           onPick={(a, p) => {
             setAccount(a)
@@ -96,6 +108,11 @@ export function LoginPage() {
             setFormError(null)
           }}
         />
+        <p className="entry-privacy">
+          <Button variant="link" asChild>
+            <Link to="/privacy" state={{ from: '/login?login' }}>{t('shell.colophon.privacy')}</Link>
+          </Button>
+        </p>
       </form>
     </Entry>
   )

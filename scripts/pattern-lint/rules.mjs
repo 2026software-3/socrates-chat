@@ -155,7 +155,7 @@ export const RULES = {
 
   'optional-json-body': {
     from: '#1090',
-    why: '不要用 `Option<Json<_>>` 接請求內容：缺少 Content-Type 時它會直接略過本文，使用者送的條件就不見了。收 `Bytes`，只有空的本文才當成沒送（見 purchase.rs 的 `confirmed_price`）。',
+    why: '不要用 `Option<Json<_>>` 接請求內容：缺少 Content-Type 時它會直接略過本文，使用者送的條件就不見了。收 `Bytes` 並自行解析；只有契約允許省略本文時，才把空本文當成沒送。',
     applies: isBackendSource,
     *check(source) {
       const { code } = tokenize(source)
