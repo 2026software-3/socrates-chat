@@ -9,6 +9,7 @@ pub mod key_pool;
 pub mod lang_check;
 mod meta;
 #[doc(hidden)]
+pub mod newline_entities;
 pub mod openai;
 pub mod pii;
 mod prompts;

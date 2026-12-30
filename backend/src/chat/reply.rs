@@ -11,7 +11,7 @@ use axum::{
     Router,
     extract::{Path, State},
     response::sse::Event,
-    routing::get,
+    routing::post,
 };
 use futures_util::FutureExt;
 use serde_json::json;
@@ -49,7 +49,7 @@ use stream::{Guard, attempt, log_attempt_failure};
 const CLASSROOM_UNAVAILABLE: &str = "classroom_ai_unavailable";
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/conversations/{id}/stream", get(stream))
+    Router::new().route("/api/conversations/{id}/stream", post(stream))
 }
 
 async fn load_history_or_release(state: &AppState, id: Uuid) -> Result<Vec<Message>, ApiError> {
@@ -64,7 +64,7 @@ async fn load_history_or_release(state: &AppState, id: Uuid) -> Result<Vec<Messa
 
 /// 重試：學生訊息已保存但還沒有 AI 回覆時，再開一次串流。
 #[utoipa::path(
-    get,
+    post,
     path = "/api/conversations/{id}/stream",
     tag = "conversations",
     summary = "重試或接回 AI 回覆（SSE）",

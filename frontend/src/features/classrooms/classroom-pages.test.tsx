@@ -118,6 +118,22 @@ async function openClassroomLink(name: string) {
   return within(card).getByRole('link', { name: '進入教室' })
 }
 
+describe('classroom statistics', () => {
+  it.each([
+    ['zh-TW', '完成過對話的學生', '30 位學生中有 13 位已參與'],
+    ['en', 'Students with a completed conversation', '13 of 30 students have participated'],
+    ['es', 'Con alguna conversación completada', undefined],
+  ] as const)('does not call students with a finished summary "participating" in %s', async (lang, label, participation) => {
+    // 總結已產生的 12 人與開始過對話的 13 人是兩種算法，用字要分開（#814、#1110）
+    mockApi()
+    server.use(http.get('/api/activities', () => pageOf([{ ...activity, students_participating: 13 }])))
+    renderAt(`/teacher/classrooms/${ROOM_A}`, { teacher: true }, lang)
+    const term = await screen.findByText(label)
+    expect(term.parentElement).toHaveTextContent('12')
+    if (participation) expect(await screen.findByRole('img', { name: participation })).toBeInTheDocument()
+  })
+})
+
 describe('student summary detail', () => {
   it('keeps each discussion separate and offers a return to the teacher summary list', async () => {
     mockApi()
@@ -1068,13 +1084,13 @@ describe('admin classroom participation overview (Vedute migration)', () => {
     mockApi(adminDashboard)
     renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
 
-    // 兩張統計卡：教室學生總數（30）與參與學生總數（12）
+    // 兩張統計卡：教室學生總數（30）與完成過對話的學生（12）
     const totalCard = (await screen.findByText('教室學生總數')).closest('[data-vedute-stat-card]') as HTMLElement
     expect(totalCard).not.toBeNull()
     expect(within(totalCard).getByText('30')).toBeInTheDocument()
     expect(totalCard.querySelector('svg')).not.toBeNull()
 
-    const participatingCard = screen.getByText('參與學生總數').closest('[data-vedute-stat-card]') as HTMLElement
+    const participatingCard = screen.getByText('完成過對話的學生').closest('[data-vedute-stat-card]') as HTMLElement
     expect(participatingCard).not.toBeNull()
     expect(within(participatingCard).getByText('12')).toBeInTheDocument()
     expect(participatingCard.querySelector('svg')).not.toBeNull()
@@ -1099,7 +1115,7 @@ describe('admin classroom participation overview (Vedute migration)', () => {
     mockApi({ ...adminDashboard, students_participating: 0, activities: [] })
     renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
 
-    const card = (await screen.findByText('參與學生總數')).closest('[data-vedute-stat-card]') as HTMLElement
+    const card = (await screen.findByText('完成過對話的學生')).closest('[data-vedute-stat-card]') as HTMLElement
     expect(within(card).getByText('0')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '參與概況' })).toHaveAttribute('aria-selected', 'true')
     expect(within(screen.getByRole('tabpanel')).getByText('這間教室還沒有活動。')).toBeInTheDocument()

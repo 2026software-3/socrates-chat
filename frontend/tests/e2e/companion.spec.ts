@@ -70,6 +70,14 @@ test('wears the painter parts', async ({ page }) => {
   await expectScreenshot(page, 'companion-painter.png')
 })
 
+test('wears the doctor set', async ({ page }) => {
+  await page.goto('/__design/companion')
+  await page.getByRole('slider', { name: /蘇格拉底/ }).waitFor()
+  await wear(page, { 衣服: 'doctor_coat', 鞋子: 'doctor_shoes', 配件: 'face_mask' })
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'companion-doctor.png')
+})
+
 test('wears the Christmas parts', async ({ page }) => {
   await page.goto('/__design/companion')
   await page.getByRole('slider', { name: /蘇格拉底/ }).waitFor()

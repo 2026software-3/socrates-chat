@@ -162,7 +162,7 @@ export function sendMessage(
 }
 
 export async function* streamReply(conversationId: string, signal?: AbortSignal): AsyncGenerator<ReplyEvent> {
-  for await (const ev of openStream(`/api/conversations/${conversationId}/stream`, {}, signal)) {
+  for await (const ev of openStream(`/api/conversations/${conversationId}/stream`, { method: 'POST' }, signal)) {
     if (ev.type !== 'sent') yield ev
   }
 }

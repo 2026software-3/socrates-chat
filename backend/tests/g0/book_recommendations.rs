@@ -409,7 +409,7 @@ impl socrates_chat_backend::books::web_search::BookWebSearch for ContentSearch {
             wait.notified().await;
         }
         if self.fail {
-            Err(socrates_chat_backend::books::web_search::BookSearchError)
+            Err(socrates_chat_backend::books::web_search::BookSearchError::Unavailable)
         } else {
             Ok(self.pages.clone())
         }
@@ -504,19 +504,30 @@ async fn content_fixture(
     choices: VecDeque<&'static str>,
     search: Arc<ContentSearch>,
 ) -> (Router, Actors, Arc<ScriptedAi>) {
+    content_fixture_with_fallback(pool, choices, search, None).await
+}
+
+async fn content_fixture_with_fallback(
+    pool: &PgPool,
+    choices: VecDeque<&'static str>,
+    search: Arc<dyn socrates_chat_backend::books::web_search::BookWebSearch>,
+    fallback: Option<Arc<dyn socrates_chat_backend::books::web_search::BookWebSearch>>,
+) -> (Router, Actors, Arc<ScriptedAi>) {
     register_fixture_pool(pool);
     let ai = Arc::new(ScriptedAi {
         choices: Mutex::new(choices),
         ..ScriptedAi::default()
     });
-    let app = app(AppState::new(
+    let mut state = AppState::new(
         pool.clone(),
         scripted_config(),
         Arc::new(FakeIdentity),
         ai.clone(),
     )
     .with_book_source(Arc::new(Sources::default()))
-    .with_book_web_search(search));
+    .with_book_web_search(search);
+    state.book_web_fallback = fallback;
+    let app = app(state);
     let actors = seed_actors(&app).await;
     store::create(
         pool,
@@ -531,6 +542,56 @@ async fn content_fixture(
     .await
     .unwrap();
     (app, actors, ai)
+}
+
+#[sqlx::test]
+async fn content_search_only_pays_after_explicit_quota_exhaustion(pool: PgPool) {
+    use socrates_chat_backend::books::web_search::BraveBookSearch;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let router = Router::new().route(
+        "/",
+        axum::routing::get(move || {
+            let n = count.fetch_add(1, Ordering::Relaxed);
+            async move {
+                match n {
+                    0 => (StatusCode::OK, axum::Json(json!({"query":{}}))),
+                    1 => (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        axum::Json(json!({"error":{"code":"RATE_LIMITED"}})),
+                    ),
+                    _ => (
+                        StatusCode::PAYMENT_REQUIRED,
+                        axum::Json(json!({"error":{"code":"CREDIT_EXHAUSTED"}})),
+                    ),
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let fallback = Arc::new(ContentSearch::default());
+    let (app, actors, _) = content_fixture_with_fallback(
+        &pool,
+        [REQUEST_CONTENT; 3].into(),
+        Arc::new(BraveBookSearch::with_url("synthetic".into(), url)),
+        Some(fallback.clone()),
+    )
+    .await;
+    for expected in [0, 0, 1] {
+        let conversation = start_conversation(&app, &actors).await;
+        seed_student_message(&pool, &conversation, "什麼是公平？").await;
+        finish_dialogue(&app, &actors, &conversation).await;
+        assert_eq!(
+            settled(&app, &actors, &conversation).await["status"],
+            "ready"
+        );
+        assert_eq!(fallback.calls.lock().unwrap().len(), expected);
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    server.abort();
 }
 
 #[sqlx::test]
@@ -2027,6 +2088,7 @@ async fn assert_web_failure_fallback(pool: &PgPool, web_failure_status: StatusCo
         pool,
         VerificationScenario {
             fail_first_web: true,
+            web_fallback: true,
             web_failure_status,
             ..Default::default()
         },
@@ -2062,6 +2124,7 @@ struct VerificationScenario {
     fail_first_web: bool,
     web_fallback: bool,
     web_failure_status: StatusCode,
+    quota_exhausted: bool,
     catalog_choice: &'static str,
 }
 impl Default for VerificationScenario {
@@ -2083,6 +2146,7 @@ impl Default for VerificationScenario {
             fail_first_web: false,
             web_fallback: false,
             web_failure_status: StatusCode::SERVICE_UNAVAILABLE,
+            quota_exhausted: false,
             catalog_choice: NEEDS_SOURCE,
         }
     }
@@ -2123,6 +2187,7 @@ async fn verification_fixture(
             let mut calls=web_counted.lock().unwrap();calls.push(params["q"].clone());
             let fail=scenario.fail_first_web && calls.len()==1;
             async move {
+                if fail && scenario.quota_exhausted {return (StatusCode::TOO_MANY_REQUESTS,axum::Json(json!({"error":{"code":"QUOTA_LIMITED"}})));}
                 if fail {return (scenario.web_failure_status,axum::Json(json!({"error":"synthetic"})));}
                 (StatusCode::OK,axum::Json(json!({"web":{"results":[{"title":"正义与社会","url":"https://www.books.com.tw/products/synthetic","description":"合成　作者｜ISBN 978-0-306-40615-7 简体中文"},{"title":"其他書","url":"https://www.books.com.tw/products/second","description":"另一位作者 ISBN 9780140449334"}]}})))
             }
@@ -3267,12 +3332,25 @@ async fn google_first_reuses_verified_edition_before_precheck(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn web_fallback_rechecks_public_book_after_provider_failure(pool: PgPool) {
+async fn web_fallback_skips_unconfirmed_books(pool: PgPool) {
+    let f = verification_fixture(&pool, VerificationScenario {
+        web_fallback: true,
+        verification: r#"{"books":[{"id":0,"status":"uncertain","title":null,"author":null,"isbn":null,"source_index":null}]}"#,
+        ..Default::default()
+    }).await;
+    finish_dialogue(&f.app, &f.actors, &f.conv).await;
+    let _ = settled(&f.app, &f.actors, &f.conv).await;
+    assert_eq!(f.web_calls.lock().unwrap().len(), 1);
+}
+
+#[sqlx::test]
+async fn web_fallback_rechecks_public_book_after_quota_exhaustion(pool: PgPool) {
     let f = verification_fixture(
         &pool,
         VerificationScenario {
             web_fallback: true,
             fail_first_web: true,
+            quota_exhausted: true,
             ..Default::default()
         },
     )

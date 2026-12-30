@@ -8,6 +8,7 @@ use crate::{
         continuation_instruction, continuation_instruction_structured,
         json_reply::{ReplySplitter, Subject},
         language_retry_instruction,
+        newline_entities::{self, NewlineEntities},
     },
     observability::diagnostics::Failure,
 };
@@ -55,6 +56,17 @@ fn emit(reply: &LiveReply, sent: &mut String, emitted: &mut bool, piece: &str) {
         *emitted = true;
         sent.push_str(piece);
         reply.delta(piece);
+    }
+}
+
+/// 帳本要求 `next_question` 與回覆裡的問句逐字相同，所以跟回覆做一樣的轉換。
+fn decode_next_question(meta: &mut TurnMeta) {
+    if let Some(serde_json::Value::String(question)) = meta
+        .exploration
+        .as_mut()
+        .and_then(|e| e.pointer_mut("/next_question/text"))
+    {
+        *question = newline_entities::decode(question);
     }
 }
 
@@ -107,6 +119,8 @@ pub(super) async fn attempt(
         let mut got_chunk = false;
         let mut got_text = false;
         let mut splitter = ReplySplitter::new(structured);
+        // 模型寫成 HTML 代碼的換行；在送出與保存共用的這一處轉換，文字與語音都經過
+        let mut newlines = NewlineEntities::default();
         // 維度規則的對話：拿掉給學生看的文字裡的內部代號與「（關鍵詞：…）」標註（只在這裡，存檔與串流一致）
         let mut filter = scrub.then(crate::chat::dimension_dialogue::ReplyFilter::default);
         let mut rejected = None;
@@ -139,6 +153,7 @@ pub(super) async fn attempt(
                         meta.subject = subject;
                         return Ok((String::new(), meta));
                     }
+                    out = newlines.push(&out);
                     if let Some(filter) = filter.as_mut() {
                         out = filter.push(&out);
                     }
@@ -173,6 +188,8 @@ pub(super) async fn attempt(
             let delimited = splitter.has_meta();
             let subject = splitter.subject();
             let (mut rest, meta_raw) = splitter.finish();
+            rest = newlines.push(&rest);
+            rest.push_str(&newlines.finish());
             if let Some(mut filter) = filter {
                 rest = filter.push(&rest);
                 rest.push_str(&filter.finish());
@@ -216,6 +233,7 @@ pub(super) async fn attempt(
                     let mut meta =
                         crate::ai::parse_turn_meta(delimited, &meta_raw, text.chars().count());
                     meta.subject = subject;
+                    decode_next_question(&mut meta);
                     return Ok((text, meta));
                 }
                 Err(r) => rejected = Some(r),
@@ -295,4 +313,25 @@ pub(super) fn log_attempt_failure(
         elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
         "chat reply attempt failed"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_recorded_question_still_matches_the_decoded_reply() {
+        let mut meta = crate::ai::parse_meta(
+            r##"{"exploration":{"next_question":{"text":"小華呢？&#10;為什麼？&lt;"}}}"##,
+        );
+        decode_next_question(&mut meta);
+        assert_eq!(
+            meta.exploration.unwrap()["next_question"]["text"],
+            "小華呢？\n為什麼？&lt;"
+        );
+        let mut without_question =
+            crate::ai::parse_meta(r#"{"exploration":{"next_question":null}}"#);
+        decode_next_question(&mut without_question);
+        assert!(without_question.exploration.unwrap()["next_question"].is_null());
+    }
 }
