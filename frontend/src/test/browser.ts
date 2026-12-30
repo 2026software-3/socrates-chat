@@ -704,7 +704,7 @@ export function startWorker() {
         }),
         http.post(`${path}/retry`, () => {
           retried = true
-          return HttpResponse.json(ready)
+          return HttpResponse.json(ready, { status: 202 })
         }),
       )
     }

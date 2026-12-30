@@ -35,7 +35,7 @@ export function mockTopicBank(worker: SetupWorker, scenario: string) {
       return HttpResponse.json(topics)
     }),
     http.post<never, Partial<Topic>>('/api/topics', async ({ request }) => {
-      const created: Topic = { id: `bank-${topics.length + 1}`, title: '', description: '', guiding_questions: [], is_active: true, ...await request.json() }
+      const created: Topic = { id: `bank-${topics.length + 1}`, title: '', description: '', guiding_questions: [], is_active: true, title_pending: false, pending_questions: [], ...await request.json() }
       topics.push(created)
       return HttpResponse.json(created, { status: 201 })
     }),
