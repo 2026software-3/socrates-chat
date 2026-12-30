@@ -6,7 +6,6 @@ use sha2::{Digest, Sha256};
 use crate::error::ApiError;
 
 /// PostgreSQL 的 timestamptz 最早能存的時間：西元前 4714 年 11 月 24 日 00:00 UTC（格里曆）。
-/// 晚的一端不必檢查：chrono 能表示的最晚時間仍在資料庫範圍內。
 const EARLIEST_DB_TIMESTAMP: i64 = -210_866_803_200;
 
 /// 資料庫存得下的時間。查詢條件與游標的時間都用這個型別，超出範圍的值在解析時就被拒絕。
@@ -74,6 +73,32 @@ impl Pagination {
         }
         Ok(Some(key))
     }
+
+    /// 驗證游標所屬資源與篩選指紋一致；不一致時回 `400 invalid_cursor`。
+    pub fn filtered_cursor<T: DeserializeOwned>(
+        &self,
+        resource: &str,
+        filter: &str,
+        cursor_filter: impl FnOnce(&T) -> &str,
+    ) -> Result<Option<T>, ApiError> {
+        let cursor: Option<T> = self.cursor(resource)?;
+        if let Some(ref c) = cursor
+            && cursor_filter(c) != filter
+        {
+            return Err(ApiError::invalid_cursor());
+        }
+        Ok(cursor)
+    }
+}
+
+/// 驗證時間篩選區間：`from` 必須嚴格早於 `to`，否則回 `400 invalid_filter`。
+pub fn validate_time_range(from: Option<DbTime>, to: Option<DbTime>) -> Result<(), ApiError> {
+    if let (Some(from), Some(to)) = (from, to)
+        && from >= to
+    {
+        return Err(ApiError::invalid_filter());
+    }
+    Ok(())
 }
 
 /// 查詢 limit + 1 筆，僅在還有下一頁時，以本頁最後一筆產生游標。

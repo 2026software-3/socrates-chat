@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { posix, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { corrected } from './corrected.mjs'
 
 const legacy = JSON.parse(readFileSync(new URL('./legacy.json', import.meta.url), 'utf8'))
 const frontend = fileURLToPath(new URL('../../', import.meta.url))
@@ -134,5 +135,6 @@ export default {
   rules: {
     'import-boundaries': { create: architecture },
     'feature-runtime': { create: featureRuntime },
+    ...corrected,
   },
 }

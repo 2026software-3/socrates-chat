@@ -15,8 +15,9 @@ export const studentFeature: Feature = {
     { path: '/topics/:topicId', element: <TopicDetailPage />, access: 'member' },
     { path: '/tasks', element: <TasksPage />, access: 'member' },
     ...(openScreens.companion ? [
-      { path: '/companion', element: <CompanionPage />, access: 'member' as const },
-      { path: '/companion/dress', element: <CompanionPage dressing />, access: 'member' as const },
+      // Separate keys, so each page reads the outfits again and shows what the other one just saved.
+      { path: '/companion', element: <CompanionPage key="looks" />, access: 'member' as const },
+      { path: '/companion/dress', element: <CompanionPage key="dress" dressing />, access: 'member' as const },
     ] : []),
     { path: '/parts', element: <PartsPage />, access: 'member' },
   ],

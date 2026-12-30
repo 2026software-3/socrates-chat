@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import {
-  ACTIVITY_CURSOR, ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM,
+  ACTIVITY_CURSOR, ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM, CLOSING_ACTIVITIES,
 } from '../../src/test/e2e-classroom-activities-data'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
@@ -151,6 +151,36 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
   }
 })
 
+test('E31 lists the activities closing soon and extends one from the card', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, detail, 'closing')
+  const card = page.getByRole('region', { name: '待處理' })
+  const titles = card.getByRole('heading', { level: 3 })
+  const [first, second, third, fourth] = CLOSING_ACTIVITIES.map(([title]) => title)
+  await expect(titles).toHaveText([first!, second!, third!])
+  await expect(card.getByText('今天 上午 9:30 截止')).toBeVisible()
+  await expect(card.getByText(/還有 3 天$/)).toBeVisible()
+  const extend = button(card, `延長截止：${first}`)
+  await expect(extend).toBeEnabled()
+  for (const control of [extend, card.getByRole('link', { name: `查看活動：${first}` })]) await expect44(control)
+  await expectNoA11yViolations(page)
+  await screenshot(page, 'activities-closing-soon')
+  const size = page.viewportSize()!
+  await page.setViewportSize({ width: 320, height: size.height })
+  await expectNoOverflow(page.locator('html'))
+  await expectNoOverflow(card)
+  await page.setViewportSize(size)
+
+  await extend.click()
+  const form = page.getByRole('dialog', { name: '編輯活動' })
+  const end = form.getByLabel('結束時間（選填）')
+  await expect(end).toBeFocused()
+  await end.fill('2026-11-20T18:00')
+  await button(form, '儲存').click()
+  await expect(form).toHaveCount(0)
+  await expect(titles).toHaveText([second!, third!, fourth!])
+})
+
 test('E31 status tabs load their own list and follow a status change', async ({ page, loginAs }) => {
   await loginAs('teacher')
   await open(page)
@@ -290,6 +320,65 @@ for (const [screen, title, action, confirmation, file, status] of [
   })
 }
 
+test('checks the deadline again when confirming reopening and focuses the end time', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, detail, 'expires')
+  const closed = row(page, ACTIVITY_TITLES.closed)
+  await button(closed, '重新開放').click()
+  const confirm = button(page.getByRole('alertdialog'), '確認重新開放')
+  await expect(confirm).toBeVisible()
+  await page.clock.setFixedTime(new Date('2026-11-02T02:00:00Z'))
+  await confirm.click()
+  const warning = page.getByRole('alertdialog', { name: '截止時間已過' })
+  await expect(button(warning, '取消')).toBeFocused()
+  await expect(warning).toContainText('10:00')
+  await expectNoOverflow(warning)
+  await expectNoA11yViolations(page)
+  await screenshot(page, 'activities-expired', warning)
+  await button(warning, '取消').click()
+  await button(closed, '重新開放').click()
+  await button(warning, '修改時間').click()
+  const editor = page.getByRole('dialog', { name: '編輯活動' })
+  const end = editor.getByLabel('結束時間（選填）')
+  await expect(end).toBeFocused()
+  await end.fill('2026-11-09T18:00')
+  await button(editor, '儲存').click()
+  await expect(editor).toHaveCount(0)
+  await button(closed, '重新開放').click()
+  await confirm.click()
+  await expect(closed.getByText('進行中', { exact: true })).toBeVisible()
+})
+
+test('asks for a new end time before opening an activity whose deadline has passed', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page)
+  const draft = row(page, ACTIVITY_TITLES.draft)
+  const editor = page.getByRole('dialog', { name: '編輯活動' })
+  await choose(page, draft, '編輯')
+  await editor.getByLabel('結束時間（選填）').fill('2026-11-02T10:00')
+  await button(editor, '儲存').click()
+  await expect(editor).toHaveCount(0)
+
+  await page.clock.setFixedTime(new Date('2026-11-02T03:00:00Z'))
+  await button(draft, '發布').click()
+  const warning = page.getByRole('alertdialog', { name: '截止時間已過' })
+  await expect(warning).toBeVisible()
+  await expect(button(warning, '取消')).toBeFocused()
+  await expectNoOverflow(warning)
+  await expectNoA11yViolations(page)
+  await button(warning, '修改時間').click()
+
+  await expect(warning).toHaveCount(0)
+  await expect(editor).toBeVisible()
+  await expect(editor.getByLabel('結束時間（選填）')).toBeFocused()
+  await editor.getByLabel('結束時間（選填）').fill('')
+  await button(editor, '儲存').click()
+  await expect(editor).toHaveCount(0)
+  await button(draft, '發布').click()
+  await button(page.getByRole('alertdialog', { name: '確認發布活動？' }), '確認發布').click()
+  await expect(draft.getByText('進行中', { exact: true })).toBeVisible()
+})
+
 test('archives, restores and deletes according to the existing classroom rules', async ({ page, loginAs }) => {
   await loginAs('teacher')
   await open(page)
@@ -313,7 +402,7 @@ test('archives, restores and deletes according to the existing classroom rules',
     await expect(page.getByRole('menuitem', { name: label, exact: true })).toHaveAttribute('aria-disabled', 'true')
   }
   await page.keyboard.press('Escape')
-  await expect(draft.getByRole('link', { name: ACTIVITY_TITLES.draft })).toBeVisible()
+  await expect(moreOf(draft)).toBeFocused()
   await choose(page, draft, '刪除')
   const confirmation = page.getByRole('dialog', { name: '永久刪除活動？' })
   await expect(button(confirmation, '永久刪除')).toBeDisabled()
@@ -365,7 +454,7 @@ test('administrator retains tabs, keyboard navigation, detail and return URLs', 
   const tabs = page.getByRole('tablist').first()
   await expect(tabs.getByRole('tab')).toHaveCount(3)
   await tab(page).press('ArrowRight')
-  await expect(tabs.getByRole('tab', { name: /論點分[布佈]/ })).toBeFocused()
+  await expect(tabs.getByRole('tab', { name: '參與概況' })).toBeFocused()
   await page.keyboard.press('ArrowRight')
   await expect(tabs.getByRole('tab', { name: '學生名單' })).toBeFocused()
   await page.keyboard.press('ArrowRight')

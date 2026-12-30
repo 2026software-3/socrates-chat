@@ -249,7 +249,7 @@ if [[ ! -f "$PEM_PATH" ]] || ! grep -q "BEGIN RSA PRIVATE KEY\|BEGIN PRIVATE KEY
   warn "這不是私鑰檔：$PEM_PATH"
   exit 1
 fi
-# 私鑰放在只允許 main 分支的 environment，而不是 repo 層級 secret：別的分支上的 workflow 檔拿不到它。
+# 私鑰放在只允許 main 分支的 environment：別的分支上的 workflow 檔拿不到它。
 gh api -X PUT "repos/$REPO/environments/staging-sync" \
   -F 'deployment_branch_policy[protected_branches]=false' \
   -F 'deployment_branch_policy[custom_branch_policies]=true' >/dev/null

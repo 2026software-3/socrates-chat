@@ -3,8 +3,7 @@ name: Release
 # 正式部署成功後，建立 GitHub Release（vYYYY.MM.DD，同一天第二版起加 .2、.3），並把映像標上同樣的版本與 latest。
 # 只做紀錄：失敗不影響已完成的部署，修好後用 workflow_dispatch 補建即可。說明見 docs/ops/release-pipeline.md。
 #
-# 為什麼放在 main 並用 GitHub App token：workflow_run 只認預設分支；部署分支含有 main 沒有的 workflow 檔，
-# 在那些 commit 上建 tag 需要 Workflows 權限，GITHUB_TOKEN 沒有。App 與 staging-sync 共用。
+# GitHub App 與 staging-sync 共用。
 on:
   workflow_run:
     workflows: ["Production deploy (msi_cubi)"]

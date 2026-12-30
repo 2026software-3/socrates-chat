@@ -1,9 +1,12 @@
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/logs.rs"]
+mod logs;
 
 mod achievements;
 mod admin_audit;
 mod admin_health;
+mod admin_points;
 mod audit;
 mod audit_coverage;
 mod audit_rollback;

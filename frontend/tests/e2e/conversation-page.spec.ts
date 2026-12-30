@@ -168,6 +168,41 @@ test('a single line sits in the vertical middle of the message input', async ({ 
   await expectCentered(page)
 })
 
+test('continuous dictation starts a clean transcript after sending', async ({ page }) => {
+  await page.addInitScript(() => {
+    // 模擬瀏覽器每次回傳同一段錄音內的所有已確認結果。
+    class FakeRecognition {
+      results: { 0: { transcript: string }; isFinal: boolean }[] = []
+      onresult: ((event: { results: FakeRecognition['results'] }) => void) | null = null
+      hear = (event: Event) => {
+        this.results.push({ 0: { transcript: (event as CustomEvent<string>).detail }, isFinal: true })
+        this.onresult?.({ results: this.results })
+      }
+      start() { window.addEventListener('dictate', this.hear) }
+      stop() { window.removeEventListener('dictate', this.hear) }
+      abort() { this.stop() }
+    }
+    Object.assign(window, { SpeechRecognition: FakeRecognition })
+  })
+  const say = (text: string) => page.evaluate((detail) => {
+    window.dispatchEvent(new CustomEvent('dictate', { detail }))
+  }, text)
+  await page.goto('/conversations/dialogue-normal')
+  const input = page.getByRole('textbox', { name: '訊息輸入' })
+  const send = page.getByRole('button', { name: '送出', exact: true })
+  await page.getByRole('button', { name: '語音輸入' }).click()
+  await say('我會拉桿')
+  await expect(input).toHaveValue('我會拉桿')
+  await send.click()
+  await expect(page.getByRole('log')).toContainText('我會拉桿')
+  await expect(input).toBeEnabled()
+  await say('因為可以救人')
+  await expect(input).toHaveValue('因為可以救人')
+  const request = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/messages'))
+  await send.click()
+  expect((await request).postDataJSON()).toMatchObject({ content: '因為可以救人', source: 'speech-browser' })
+})
+
 test('the input area is a single row in text and voice mode (#1025)', async ({ page }, testInfo) => {
   // 語音對話需要瀏覽器語音辨識：放一個不會結束的假辨識器
   await page.addInitScript(() => {
@@ -244,9 +279,9 @@ for (const [width, height] of [[1440, 900], [1366, 768], [1280, 600]] as const) 
     }
     const box = (await image.boundingBox())!
     expect(box.height).toBeGreaterThan(0)
-    expect(box.width).toBeLessThanOrEqual(176)
+    expect(box.width).toBeLessThanOrEqual(241)
     expect(box.height).toBeLessThanOrEqual(331)
-    expect(Math.abs(box.width / box.height - 351 / 659)).toBeLessThan(0.02)
+    expect(Math.abs(box.width / box.height - 240 / 330)).toBeLessThan(0.02)
     expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height + 1)
     expect(await sidebar.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
     await expect(page.getByRole('log')).toHaveCSS('scrollbar-width', 'none')
@@ -262,7 +297,14 @@ test('waiting, incremental reply and completion keep the input and live region i
   await expect(answer).toContainText('正在想下一個問題')
   await expect(answer.locator('.dialogue-thinking')).toHaveCSS('animation-name', 'none')
   const id = await answer.getAttribute('data-message-id')
-  await expect(input).toBeDisabled()
+  // 提示字在手機上也只佔一行
+  const height = (await input.boundingBox())!.height
+  // 回覆中可以先打下一則，但不能送出
+  await expect(input).toBeEnabled()
+  await input.fill('下一則先寫在這裡')
+  expect((await input.boundingBox())!.height).toBe(height)
+  await input.press('Enter')
+  await expect(page.getByRole('button', { name: '送出' })).toBeDisabled()
   await advance(page, 'first')
   await expect(answer).toContainText(replyStart)
   await expect(answer.locator('[data-speaker="socrates"] p')).toHaveCSS('text-align', 'left')
@@ -270,21 +312,36 @@ test('waiting, incremental reply and completion keep the input and live region i
   await expect(answer).toHaveAttribute('aria-busy', 'true')
   await expect(answer.locator('.dialogue-caret')).toBeVisible()
   await expect(answer.locator('.dialogue-caret')).toHaveCSS('animation-name', 'none')
-  await expect(input).toBeDisabled()
+  await input.press('Escape')
+  await expectNoA11yViolations(page)
   await expect(page.getByRole('status').filter({ hasText: replyStart })).toHaveCount(0)
   await advance(page, 'finish')
   await expect(answer).toContainText(replyEnd)
   await expect(answer.getByText('待回答')).toBeVisible()
   await expect(answer.locator('.dialogue-caret')).toHaveCount(0)
-  await expect(input).toBeEnabled()
+  await expect(input).toHaveValue('下一則先寫在這裡')
+  await expect(page.getByRole('button', { name: '送出' })).toBeEnabled()
   await expect(page.getByRole('status').filter({ hasText: replyStart })).toHaveCount(1)
+  await expectNoA11yViolations(page)
+})
+
+test('an unsent answer survives a reload and leaving the page', async ({ page }) => {
+  await page.goto('/conversations/dialogue-normal')
+  const input = page.getByRole('textbox', { name: '訊息輸入' })
+  await input.fill('我覺得責任取決於')
+  await page.reload()
+  await expect(input).toHaveValue('我覺得責任取決於')
+  await page.goto('/conversations')
+  await page.goto('/conversations/dialogue-empty')
+  await expect(input).toHaveValue('')
+  await page.goto('/conversations/dialogue-normal')
+  await expect(input).toHaveValue('我覺得責任取決於')
   await expectNoA11yViolations(page)
 })
 
 test('normal motion uses the sweep, ink fade and blinking caret', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/conversations/dialogue-stream?manual-stream')
-  const input = page.getByRole('textbox', { name: '訊息輸入' })
   await sendWithKeyboard(page, '我想比較這兩項原則')
   const log = page.getByRole('log')
   await expect(log.locator('.dialogue-thinking')).toHaveCSS('animation-duration', '1.6s')
@@ -293,7 +350,7 @@ test('normal motion uses the sweep, ink fade and blinking caret', async ({ page 
   await expect(log.locator('.dialogue-caret')).toHaveCSS('animation-duration', '1s')
   await expect(log.locator('.dialogue-caret')).toHaveCSS('width', '2px')
   await advance(page, 'finish')
-  await expect(input).toBeEnabled()
+  await expect(log.getByText('待回答')).toBeVisible()
 })
 
 test('the fifteenth turn shows the wrap-up action without stages', async ({ page }) => {
@@ -306,6 +363,34 @@ test('the fifteenth turn shows the wrap-up action without stages', async ({ page
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
 })
 
+test('a discussion that can end says what ending does, without covering the conversation', async ({ page }) => {
+  await page.goto('/conversations/dialogue-wrap')
+  const guidance = page.getByTestId('suggest-end')
+  await expect(guidance.getByText('討論得差不多了')).toBeVisible()
+  await expect(guidance.getByText(/AI 會產生總結/)).toBeVisible()
+  await expect(guidance).toBeInViewport({ ratio: 1 })
+  const end = page.getByRole('button', { name: '結束討論' })
+  await expect(end).toHaveAccessibleDescription(/AI 會產生總結/)
+  const log = page.getByRole('log')
+  const box = (await guidance.boundingBox())!
+  expect(box.width).toBeGreaterThan(300) // 整列寬，不擠在標題與按鈕之間
+  expect(box.y + box.height).toBeLessThanOrEqual((await log.boundingBox())!.y)
+  await expect(log.locator('[data-role]').last()).toBeInViewport()
+  await expect(page.getByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'conversation-suggest-end.png')
+
+  const dismiss = guidance.getByRole('button', { name: '關閉收尾提示' })
+  await dismiss.focus()
+  await page.keyboard.press('Enter')
+  await expect(guidance).toHaveCount(0)
+  await expect(end).toBeFocused()
+  await expect(end).toHaveAttribute('data-vedute-variant', 'primary')
+  await expect(log.locator('[data-role]').last()).toBeInViewport()
+  await expectNoA11yViolations(page)
+})
+
 test('interrupted reply retains text and retries through the existing stream endpoint', async ({ page }) => {
   await page.goto('/conversations/dialogue-error')
   const input = page.getByRole('textbox', { name: '訊息輸入' })
@@ -315,13 +400,13 @@ test('interrupted reply retains text and retries through the existing stream end
   await expect(page.getByRole('log').getByText(replyStart)).toBeVisible()
   await expect(input).toBeDisabled()
   await expectNoA11yViolations(page)
-  const resumed = page.waitForRequest((request) => request.method() === 'GET' && request.url().endsWith('/dialogue-error/stream'))
+  const resumed = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/dialogue-error/stream'))
   await page.getByRole('button', { name: '重試' }).click()
   await resumed
   await expect(page.getByRole('log').getByText(replyEnd, { exact: false })).toBeVisible()
   await expect(page.getByRole('log').getByText('我想重新檢視這個原則')).toHaveCount(1)
   await expect(page.getByRole('alert').filter({ hasText: '回覆中斷' })).toHaveCount(0)
-  await expect(input).toBeEnabled()
+  await expect(page.getByRole('log').getByText('待回答')).toBeVisible()
 })
 
 test('a long title and transcript fit, and a new reply does not steal scroll', async ({ page }) => {

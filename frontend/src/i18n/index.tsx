@@ -13,8 +13,10 @@ import { dashboardMessages } from '@/features/dashboard/messages'
 import { studentMessages } from '@/features/student/messages'
 import { companionMessages } from '@/features/student/companion.messages'
 import { taskMessages } from '@/features/tasks/messages'
+import { privacyMessages } from '@/features/privacy/messages'
 import { purchaseMessages } from '@/features/purchase/messages'
 import { common } from '@/i18n/common.messages'
+import { onboardingMessages } from '@/i18n/onboarding.messages'
 import { DEFAULT_LANG, LANGS, isLang, pickLang, type Lang } from '@/i18n/define'
 import type { staffBundles } from '@/i18n/staff'
 import { staffShellMessages } from '@/i18n/staff-shell.messages'
@@ -29,6 +31,7 @@ const bundles = [
   companionFigureMessages,
   entryMessages,
   taskMessages,
+  privacyMessages,
   purchaseMessages,
   chatMessages,
   recommendationMessages,
@@ -38,6 +41,7 @@ const bundles = [
   announcementsMessages,
   notificationMessages,
   complaintMessages,
+  onboardingMessages,
 ] as const
 
 type KeysOf<B> = B extends { 'zh-TW': infer M } ? keyof M : never

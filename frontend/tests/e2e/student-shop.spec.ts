@@ -126,15 +126,16 @@ test('tries on parts of different categories before unlocking them', async ({ pa
   // The first visit compiles Three.js, which can take longer than an assertion waits.
   await figure.waitFor()
   await page.getByRole('tab', { name: '帽子' }).click()
-  await expect(page.getByRole('heading', { level: 3 })).toHaveText(['橄欖枝頭冠', '學士帽', '草帽'])
+  await expect(page.getByRole('heading', { level: 3 })).toHaveText(['橄欖枝頭冠', '學士帽', '草帽', '聖誕帽'])
   const hat = page.getByRole('region', { name: '草帽' })
   await hat.getByRole('button', { name: '試穿' }).press('Enter')
   await expect(hat.getByRole('button', { name: '卸下' })).toBeFocused()
   await expect(page.getByText('試穿中：休閒西裝和草帽')).toBeVisible()
   await expect(figure).toBeInViewport()
+  // 先捲回頂端：頁籤被頂部固定列遮住一半時，axe 會誤判成觸控範圍太小。
+  await page.evaluate(() => window.scrollTo(0, 0))
   await expectNoA11yViolations(page)
   await hat.getByRole('button', { name: '卸下' }).blur()
-  await page.evaluate(() => window.scrollTo(0, 0))
   await expectScreenshot(page, 'student-shop-try-on.png')
 
   await page.getByRole('button', { name: '結束試穿' }).click()

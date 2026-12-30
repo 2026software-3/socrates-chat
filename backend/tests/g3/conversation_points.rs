@@ -1,5 +1,3 @@
-//! 刪除對話後重新完成是否再次發點尚待確認（S-04.7 待確認項目），這裡不測試、也不固定那種情況的行為。
-
 use crate::common;
 
 use std::time::Duration;

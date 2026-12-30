@@ -18,6 +18,7 @@ use crate::{
     auth::store::display_name_sql,
     auth::{CurrentUser, RequireAdmin},
     error::ApiError,
+    input_text::{Lines, MAX_DESCRIPTION_CHARS, clean},
     mail::{self, ComplaintMail},
 };
 
@@ -31,10 +32,9 @@ pub fn routes() -> Router<AppState> {
 
 const CATEGORIES: [&str; 4] = ["connection", "voice", "content", "other"];
 const STATUSES: [&str; 2] = ["open", "resolved"];
-const MAX_DESCRIPTION_CHARS: usize = 2000;
 const MAX_PER_HOUR: i64 = 3;
 const MAX_PER_DAY: i64 = 10;
-/// 管理者清單一次最多回幾則（新的在前）；客訴量很小，不做分頁。
+/// 管理者清單一次最多回幾則（新的在前）。
 const LIST_LIMIT: i64 = 200;
 
 const RATE_LIMITED: ApiError = ApiError::new(
@@ -84,17 +84,12 @@ pub(crate) async fn submit(
     if !CATEGORIES.contains(&body.category.as_str()) {
         return Err(ApiError::bad_request("invalid_category", "類別不正確"));
     }
-    let description = body.description.trim();
-    // NUL 字元存不進 Postgres 的 text 欄位，寫入會失敗變成 500，所以在這裡就拒絕
-    if description.is_empty()
-        || description.chars().count() > MAX_DESCRIPTION_CHARS
-        || description.contains('\0')
-    {
-        return Err(ApiError::bad_request(
+    let description = clean(&body.description, MAX_DESCRIPTION_CHARS, Lines::Multi).ok_or(
+        ApiError::bad_request(
             "invalid_description",
             "描述不可為空、不可含控制字元 NUL，且最多 2000 字",
-        ));
-    }
+        ),
+    )?;
     let role = if cu.roles.teacher {
         "teacher"
     } else {
@@ -128,9 +123,9 @@ pub(crate) async fn submit(
     if last_hour >= MAX_PER_HOUR || last_day >= MAX_PER_DAY {
         return Err(RATE_LIMITED);
     }
-    let id: Uuid = sqlx::query_scalar(
+    let (id, started): (Uuid, DateTime<Utc>) = sqlx::query_as(
         "INSERT INTO complaints (user_id, category, description, conversation_id, submitter_role, mail_send_started_at)
-         VALUES ($1, $2, $3, $4, $5, now()) RETURNING id",
+         VALUES ($1, $2, $3, $4, $5, clock_timestamp()) RETURNING id, mail_send_started_at",
     )
     .bind(cu.user.id)
     .bind(&body.category)
@@ -145,7 +140,7 @@ pub(crate) async fn submit(
     let state = state.clone();
     tokio::spawn(crate::observability::diagnostics::inherit_request(
         async move {
-            deliver(&state, id).await;
+            deliver(&state, id, started).await;
         },
     ));
     Ok(StatusCode::NO_CONTENT)
@@ -304,11 +299,11 @@ pub(crate) async fn resend(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    if claim_send(&state, id).await? {
+    if let Some(started) = claim_send(&state, id).await? {
         let state = state.clone();
         tokio::spawn(crate::observability::diagnostics::inherit_request(
             async move {
-                deliver(&state, id).await;
+                deliver(&state, id, started).await;
             },
         ));
     } else {
@@ -328,28 +323,43 @@ pub(crate) async fn resend(
 const STALE_PENDING_MINUTES: i32 = 5;
 
 /// 以條件式 UPDATE 搶下寄信的資格：只有不在 `pending`、或 `pending` 已逾時的客訴才搶得到。
-async fn claim_send(state: &AppState, id: Uuid) -> Result<bool, sqlx::Error> {
-    let claimed = sqlx::query(
-        "UPDATE complaints SET mail_status = 'pending', mail_send_started_at = now()
+async fn claim_send(state: &AppState, id: Uuid) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+    sqlx::query_scalar(
+        "UPDATE complaints SET mail_status = 'pending', mail_send_started_at = clock_timestamp()
          WHERE id = $1 AND (mail_status <> 'pending' OR mail_send_started_at IS NULL
-                            OR mail_send_started_at < now() - make_interval(mins => $2))",
+                            OR mail_send_started_at < now() - make_interval(mins => $2))
+         RETURNING mail_send_started_at",
     )
     .bind(id)
     .bind(STALE_PENDING_MINUTES)
-    .execute(&state.pool)
-    .await?
-    .rows_affected();
-    Ok(claimed == 1)
+    .fetch_optional(&state.pool)
+    .await
 }
 
-/// 啟動時呼叫：重啟或寫回狀態失敗會讓客訴永遠停在 `pending`，把逾時的重新排入寄信。
-/// 回傳重新排入的數量。多個實例同時啟動時，每則只會被其中一個搶到。
+/// 啟動時還沒滿五分鐘的工作，之後也要能回收。只處理逾時的 pending，failed 留給管理者。
+pub fn spawn_recovery(state: &AppState) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            if state.pool.is_closed() {
+                break;
+            }
+            let count = requeue_stale(&state).await;
+            if count > 0 {
+                tracing::warn!(count, "requeued stale complaint mails");
+            }
+        }
+    });
+}
+
+/// 啟動及定期回收共用同一個條件更新，多個實例只會有一個取得該次寄送。
 pub async fn requeue_stale(state: &AppState) -> u64 {
-    let ids: Vec<Uuid> = match sqlx::query_scalar(
-        "UPDATE complaints SET mail_send_started_at = now()
+    let attempts: Vec<(Uuid, DateTime<Utc>)> = match sqlx::query_as(
+        "UPDATE complaints SET mail_send_started_at = clock_timestamp()
          WHERE mail_status = 'pending' AND (mail_send_started_at IS NULL
                OR mail_send_started_at < now() - make_interval(mins => $1))
-         RETURNING id",
+         RETURNING id, mail_send_started_at",
     )
     .bind(STALE_PENDING_MINUTES)
     .fetch_all(&state.pool)
@@ -361,10 +371,10 @@ pub async fn requeue_stale(state: &AppState) -> u64 {
             return 0;
         }
     };
-    let count = ids.len() as u64;
-    for id in ids {
+    let count = attempts.len() as u64;
+    for (id, started) in attempts {
         let state = state.clone();
-        tokio::spawn(async move { deliver(&state, id).await });
+        tokio::spawn(async move { deliver(&state, id, started).await });
     }
     count
 }
@@ -381,24 +391,37 @@ struct MailRow {
     classroom_name: Option<String>,
 }
 
-async fn set_mail_status(state: &AppState, id: Uuid, status: &str) {
-    if let Err(e) = sqlx::query("UPDATE complaints SET mail_status = $2 WHERE id = $1")
+// 用資料庫回傳的開始時間識別本次寄送。暫時寫入失敗只重試狀態，不重寄 SMTP。
+async fn set_mail_status(state: &AppState, id: Uuid, started: DateTime<Utc>, status: &str) {
+    for attempt in 1..=3 {
+        match sqlx::query(
+            "UPDATE complaints SET mail_status = $2 WHERE id = $1
+                           AND mail_status = 'pending' AND mail_send_started_at = $3",
+        )
         .bind(id)
         .bind(status)
+        .bind(started)
         .execute(&state.pool)
         .await
-    {
-        tracing::warn!(complaint_id = %id, class = %crate::error::db_error_class(&e), "failed to save complaint mail status");
+        {
+            Ok(_) => return,
+            Err(e) => {
+                tracing::warn!(complaint_id = %id, attempt, class = %crate::error::db_error_class(&e), "failed to save complaint mail status")
+            }
+        }
+        if attempt < 3 {
+            tokio::time::sleep(std::time::Duration::from_secs(attempt)).await;
+        }
     }
 }
 
 /// 寄出一則客訴的通知信並記下結果（`sent`／`failed`／`skipped`）。
 /// 日誌只有客訴編號與結果的類別：不記描述、收件信箱或 SMTP 憑證。
-pub async fn deliver(state: &AppState, id: Uuid) {
+async fn deliver(state: &AppState, id: Uuid, started: DateTime<Utc>) {
     crate::observability::telemetry::in_component_span("mail", "complaint_deliver", async {
         let job_metric = state.metrics.track_background_job("complaint_mail");
         let Some(config) = state.config.smtp.as_ref() else {
-            set_mail_status(state, id, "skipped").await;
+            set_mail_status(state, id, started, "skipped").await;
             state.metrics.record_complaint_mail("skipped");
             tracing::info!(complaint_id = %id, result = "skipped", "complaint mail not sent");
             job_metric.finish("skipped");
@@ -412,16 +435,17 @@ pub async fn deliver(state: &AppState, id: Uuid) {
              JOIN users u ON u.id = c.user_id
              LEFT JOIN conversations cv ON cv.id = c.conversation_id
              LEFT JOIN classrooms cl ON cl.id = cv.classroom_id
-             WHERE c.id = $1"
+             WHERE c.id = $1 AND c.mail_status = 'pending' AND c.mail_send_started_at = $2"
         ))
         .bind(id)
+        .bind(started)
         .fetch_optional(&state.pool)
         .await
         {
             Ok(row) => row,
             Err(e) => {
                 tracing::warn!(complaint_id = %id, class = %crate::error::db_error_class(&e), "failed to load complaint for mail");
-                set_mail_status(state, id, "failed").await;
+                set_mail_status(state, id, started, "failed").await;
                 state.metrics.record_complaint_mail("failed");
                 job_metric.finish("failed");
                 return;
@@ -444,13 +468,13 @@ pub async fn deliver(state: &AppState, id: Uuid) {
         };
         match mail::send(config, &mail).await {
             Ok(()) => {
-                set_mail_status(state, id, "sent").await;
+                set_mail_status(state, id, started, "sent").await;
                 state.metrics.record_complaint_mail("sent");
                 tracing::info!(complaint_id = %id, result = "sent", "complaint mail sent");
                 job_metric.finish("ok");
             }
             Err(failure) => {
-                set_mail_status(state, id, "failed").await;
+                set_mail_status(state, id, started, "failed").await;
                 state.metrics.record_complaint_mail("failed");
                 tracing::warn!(complaint_id = %id, result = "failed", class = failure.class(), "complaint mail failed");
                 job_metric.finish("failed");

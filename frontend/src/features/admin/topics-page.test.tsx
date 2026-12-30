@@ -208,7 +208,6 @@ describe('TopicsPage', () => {
     expect(within(rows[1]!).getByText('已停用')).toBeInTheDocument()
     expect(within(rows[1]!).getByRole('button', { name: '啟用「Topic 2」' })).toBeInTheDocument()
     expect(screen.getByText('共 2 個題目')).toBeInTheDocument()
-    expect(screen.getByText(/已經開始的對話不受影響/)).toBeInTheDocument()
   })
 
   it('saves a manual English title without changing the source or other translations', async () => {
@@ -275,7 +274,7 @@ describe('TopicsPage', () => {
     const dialog = await openCreate()
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), 'x')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('標題不可為空。')
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('標題不可為空，且最多 100 個字元。')
     expect(within(dialog).getByLabelText('題目名稱')).toHaveValue('x')
   })
 
@@ -327,7 +326,7 @@ describe('TopicsPage', () => {
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), '!')
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('標題不可為空。')
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('標題不可為空，且最多 100 個字元。')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
@@ -503,7 +502,7 @@ describe('TopicsPage', () => {
     expect(within(dialog).getByRole('button', { name: '下移引導問題 1' })).toBeEnabled()
   })
 
-  it('stops at 5 guiding questions and limits each to 200 characters', async () => {
+  it('stops at 5 guiding questions', async () => {
     mockTopics([])
     render()
     await screen.findByText('題目庫還沒有題目。請按右上角新增。')
@@ -513,9 +512,37 @@ describe('TopicsPage', () => {
     expect(add).toBeDisabled()
     expect(within(dialog).getByText('5 / 5')).toBeInTheDocument()
     expect(within(dialog).getByText('最多 5 個引導問題。')).toBeInTheDocument()
-    expect(within(dialog).getByLabelText('引導問題 1')).toHaveAttribute('maxlength', '200')
     await userEvent.click(within(dialog).getByRole('button', { name: '移除引導問題 5' }))
     expect(add).toBeEnabled()
+  })
+
+  it('keeps over-long text, explains the limit and does not send it', async () => {
+    const { calls } = mockTopics([])
+    render()
+    await screen.findByText('題目庫還沒有題目。請按右上角新增。')
+    const dialog = await openCreate()
+    const title = within(dialog).getByLabelText('題目名稱')
+    const submit = within(dialog).getByRole('button', { name: '新增題目' })
+    await userEvent.click(title)
+    await userEvent.paste('題'.repeat(101))
+    expect(title).toHaveValue('題'.repeat(101))
+    expect(within(dialog).getByText('目前 101 字，最多 100 字，請縮短後再送出。')).toBeInTheDocument()
+    await userEvent.click(submit)
+    expect(calls).toHaveLength(0)
+
+    await userEvent.clear(title)
+    await userEvent.paste('題目')
+    await userEvent.click(within(dialog).getByRole('button', { name: '新增引導問題' }))
+    const question = within(dialog).getByLabelText('引導問題 1')
+    await userEvent.click(question)
+    await userEvent.paste('問'.repeat(201))
+    expect(question).toHaveValue('問'.repeat(201))
+    await userEvent.click(submit)
+    expect(calls).toHaveLength(0)
+
+    await userEvent.type(question, '{Backspace}')
+    await userEvent.click(submit)
+    await waitFor(() => expect(calls).toHaveLength(1))
   })
 
   it('drops blank guiding questions on submit', async () => {

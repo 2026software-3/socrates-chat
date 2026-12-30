@@ -15,8 +15,7 @@ async fn purchase_endpoints_document_auth_and_errors() {
             "#/components/schemas/ErrorBody"
         );
     }
-    // 過渡期：現有商店前端不送本文，所以本文選填；送了就必須帶 expected_price
-    assert_ne!(purchase["requestBody"]["required"], true);
+    assert_eq!(purchase["requestBody"]["required"], true);
     let request = &doc["components"]["schemas"]["PurchaseRequest"];
     assert_eq!(request["required"], serde_json::json!(["expected_price"]));
     assert_eq!(request["properties"]["expected_price"]["minimum"], 0);

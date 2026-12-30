@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { cn } from 'cn'
 import { useT } from '@/i18n'
+import { InfoHint, type InfoHintProps } from '../info-hint'
 import { sites } from '../entry/plan'
 import { HEADER_WASH, type AreaSubTab, type HeaderWash, type ShellArea } from './areas'
 import { CarvedInscription } from './carved-inscription'
@@ -18,6 +19,10 @@ const WASH_CLASS: Record<Exclude<HeaderWash, 'none'>, string> = {
 export type PageHeaderProps = {
   title: ReactNode
   subtitle?: ReactNode
+  /** 背景說明（怎麼計算、為什麼有這個狀態）：收在標題旁的說明圖示。操作前一定要知道的事不要放這裡。 */
+  hint?: string
+  /** 說明圖示的種類；AI 產生的內容用 ai。 */
+  hintKind?: InfoHintProps['kind']
   crumbs?: HeaderCrumb[]
   actions?: ReactNode
   area?: ShellArea
@@ -28,12 +33,15 @@ export type PageHeaderProps = {
 export function PageHeader({
   title,
   subtitle,
+  hint,
+  hintKind,
   crumbs,
   actions,
   area,
   asHeading = true,
   className,
 }: PageHeaderProps) {
+  const t = useT()
   const building = area?.building ?? 'south'
   const plate = PLATES[building]
   const wash = HEADER_WASH[building]
@@ -78,7 +86,7 @@ export function PageHeader({
         {crumbs && crumbs.length > 0 && (
           <nav aria-label="breadcrumb" className="type-note flex flex-wrap items-center gap-x-1.5 text-ink-soft">
             {crumbs.map((crumb, idx) => (
-              <span key={`${idx}-${crumb.label}`} className="inline-flex items-center gap-x-1.5">
+              <span key={`${idx}-${crumb.label}`} className="inline-flex min-w-0 items-center gap-x-1.5 wrap-anywhere">
                 {idx > 0 && <span aria-hidden="true">/</span>}
                 {crumb.to ? (
                   <Link
@@ -99,7 +107,10 @@ export function PageHeader({
 
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-1">
-            <TitleTag className="type-h1 text-ink">{title}</TitleTag>
+            <div className="flex items-center gap-2">
+              <TitleTag className="type-h1 min-w-0 wrap-anywhere text-ink">{title}</TitleTag>
+              {hint && <InfoHint kind={hintKind} label={typeof title === 'string' ? t('common.hint.about', { topic: title }) : t('common.hint.info')}>{hint}</InfoHint>}
+            </div>
             <CarvedInscription
               text={sites[building].la}
               delayMs={380}
@@ -130,7 +141,7 @@ export function PageTitle({ title, eyebrow, inscription, note, actions, classNam
       <div className="flex min-w-0 flex-col gap-1">
         {eyebrow && <p className="type-note tracking-[0.12em] text-ink-soft">{eyebrow}</p>}
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <h1 className="type-h1 text-ink">{title}</h1>
+          <h1 className="type-h1 min-w-0 wrap-anywhere text-ink">{title}</h1>
           {inscription && (
             <span aria-hidden="true" className="vedute-inscription vedute-inscription-header">
               {inscription}
@@ -159,7 +170,7 @@ export function AreaSubTabs({ tabs, pathname, className }: AreaSubTabsProps) {
     <nav
       aria-label={t('shell.nav.subPages')}
       className={cn(
-        'flex gap-7 overflow-x-auto border-b border-ink-faint px-4 md:px-7 lg:px-10',
+        'flex gap-7 overflow-x-auto overflow-y-hidden border-b border-ink-faint px-4 md:px-7 lg:px-10',
         className,
       )}
     >

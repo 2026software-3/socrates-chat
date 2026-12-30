@@ -66,7 +66,7 @@ export function AdminComplaintsPage() {
     <Page title={t('complaints.admin.title')}>
       <div role="group" aria-label={t('complaints.admin.filter')} className="flex flex-wrap gap-2">
         {FILTERS.map((f) => (
-          <Button key={f} variant={filter === f ? 'default' : 'outline'} size="sm" aria-pressed={filter === f} onClick={() => setFilter(f)}>
+          <Button type="button" key={f} variant={filter === f ? 'default' : 'outline'} size="sm" aria-pressed={filter === f} onClick={() => setFilter(f)}>
             {t(`complaints.admin.${f}`)}
           </Button>
         ))}
@@ -99,6 +99,7 @@ export function AdminComplaintsPage() {
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
+                type="button"
                 size="sm"
                 variant="outline"
                 disabled={busy === c.id}
@@ -108,6 +109,7 @@ export function AdminComplaintsPage() {
               </Button>
               {c.mail_status !== 'sent' ? (
                 <Button
+                  type="button"
                   size="sm"
                   variant="outline"
                   disabled={busy === c.id}

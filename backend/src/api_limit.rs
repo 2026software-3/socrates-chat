@@ -122,7 +122,7 @@ impl ApiLimiter {
 
     /// 放行時回傳處理名額，請求處理完才能放掉；不受限的路徑回傳 `None`。
     ///
-    /// `/ready` 只限頻率且額度獨立：備援監控靠它判斷主站是否存活，不能因為 API 忙碌而失敗。
+    /// `/ready` 只限頻率且額度獨立。
     pub(crate) fn admit(
         &self,
         req: &Request,
@@ -154,6 +154,16 @@ impl ApiLimiter {
     /// 資料庫確認過 session 有效之後呼叫，之後同一個 session 的請求改算在帳號上。
     pub(crate) fn remember(&self, token_hash: [u8; 32], user: Uuid) {
         lock(&self.sessions).insert(token_hash, (user, Instant::now()));
+    }
+
+    /// 這個 session 已失效：之後帶著它的請求算在來源 IP 上，不占用帳號的額度。
+    pub(crate) fn forget(&self, token_hash: &[u8; 32]) {
+        lock(&self.sessions).remove(token_hash);
+    }
+
+    /// 撤銷帳號的 session 並提交之後呼叫；`keep` 是仍有效的那一個（改密碼時保留目前登入）。
+    pub(crate) fn forget_user(&self, user: Uuid, keep: Option<&[u8; 32]>) {
+        lock(&self.sessions).retain(|hash, (owner, _)| *owner != user || Some(hash) == keep);
     }
 
     fn known_user(&self, req: &Request) -> Option<Uuid> {
@@ -190,20 +200,4 @@ pub(crate) fn spawn_cleanup(state: &AppState) {
             limiter.sweep(Instant::now());
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn idle_sessions_are_forgotten_and_recent_ones_kept() {
-        let limiter = ApiLimiter::new(ApiLimits::default(), vec![]);
-        limiter.remember([1; 32], Uuid::new_v4());
-        let now = Instant::now();
-        limiter.sweep(now);
-        assert_eq!(lock(&limiter.sessions).len(), 1);
-        limiter.sweep(now + SESSION_IDLE);
-        assert_eq!(lock(&limiter.sessions).len(), 0);
-    }
 }

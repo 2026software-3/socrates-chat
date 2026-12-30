@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """比對 ZAP 報告與 baseline.tsv，把新發現寫成 Markdown 並印出 FAIL-NEW；有新發現或涵蓋不足時結束碼為 1。
 
-不用 ZAP 自己的 FAIL-NEW：沒有逐條設定規則等級時它一律是 0，而且等級以規則編號設定，
-4xx 與 5xx 回應共用一個編號，忽略 4xx 會連 5xx 一起忽略。
-
 用法：python3 scripts/security-scan/findings.py student teacher admin [--reports zap-work] [--out zap-work/findings.md]
 """
 

@@ -1,6 +1,6 @@
 import {
-  CatmullRomCurve3, Group, LatheGeometry, Mesh, SphereGeometry, TorusGeometry, TubeGeometry, Vector2, Vector3,
-  type BufferGeometry, type Object3D,
+  BufferGeometry, CatmullRomCurve3, Float32BufferAttribute, Group, LatheGeometry, Mesh, SphereGeometry, TorusGeometry, TubeGeometry, Vector2, Vector3,
+  type Object3D,
 } from 'three'
 import type { PigmentName } from './pigments'
 
@@ -51,6 +51,67 @@ export function turned(
   return mesh(parent, new LatheGeometry(profile.map(([r, y]) => new Vector2(r, y)), segments), pigment, placement)
 }
 
+/** Ruffles a rounded form into tufts. The waves depend only on position, so closed seams stay closed. */
+function ruffle(geometry: BufferGeometry, thickness: number) {
+  const vertices = geometry.getAttribute('position')
+  const normals = geometry.getAttribute('normal')
+  const vertex = new Vector3()
+  const normal = new Vector3()
+  const wave = 2.6 / thickness
+  for (let i = 0; i < vertices.count; i++) {
+    vertex.fromBufferAttribute(vertices, i)
+    const { x, y, z } = vertex
+    const tuft = Math.sin(wave * x + 1.3 * Math.sin(wave * z)) + Math.sin(wave * z + 2 * y * wave) + Math.sin(wave * (y - 0.7 * x))
+    vertex.addScaledVector(normal.fromBufferAttribute(normals, i), tuft * thickness * 0.07)
+    vertices.setXYZ(i, vertex.x, vertex.y, vertex.z)
+  }
+  return geometry
+}
+
+/** A fluffy band around a cuff or hem, lying flat like the hem of a robe. */
+export function furBand(parent: Object3D, radius: number, thickness: number, placement: Placement = {}) {
+  const band = new TorusGeometry(radius, thickness, 8, radius > 0.4 ? 56 : 32).rotateX(Math.PI / 2)
+  return mesh(parent, ruffle(band, thickness), 'fur', placement)
+}
+
+/** A fluffy strip through the points. */
+export function furStrip(parent: Object3D, thickness: number, points: Triple[]) {
+  return mesh(parent, ruffle(new TubeGeometry(curve(points), 24, thickness, 8), thickness), 'fur')
+}
+
+export function pompom(parent: Object3D, radius: number, position: Triple) {
+  return mesh(parent, ruffle(new SphereGeometry(radius, 20, 14), radius * 0.6), 'fur', { position })
+}
+
+/** A hollow sleeve of cloth along a path in the XY plane, from [x, y, radius] stations; `depth` flattens it front to back. */
+export function sock(parent: Object3D, pigment: PigmentName, stations: Triple[], depth: number) {
+  const path = curve(stations)
+  const steps = 24
+  const around = 36
+  const positions: number[] = []
+  const uvs: number[] = []
+  const indices: number[] = []
+  for (let i = 0; i <= steps; i++) {
+    const { x, y, z: radius } = path.getPoint(i / steps)
+    const along = path.getTangent(i / steps).setZ(0).normalize()
+    for (let j = 0; j <= around; j++) {
+      // The seam runs down the back.
+      const angle = (2 * Math.PI * j) / around - Math.PI / 2
+      const across = radius * Math.cos(angle)
+      positions.push(x + along.y * across, y - along.x * across, depth * radius * Math.sin(angle))
+      uvs.push(j / around, i / steps)
+      const k = i * (around + 1) + j
+      if (i < steps && j < around) indices.push(k, k + around + 1, k + 1, k + 1, k + around + 1, k + around + 2)
+    }
+  }
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new Float32BufferAttribute(uvs, 2))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return mesh(parent, geometry, pigment)
+}
+
 const curve = (points: Triple[], closed = false) => new CatmullRomCurve3(points.map((p) => new Vector3(...p)), closed)
 
 /** An even cord through the points. */
@@ -78,4 +139,13 @@ export function stroke(parent: Object3D, pigment: PigmentName, radius: number, p
   }
   tube.computeVertexNormals()
   return mesh(parent, tube, pigment)
+}
+
+/** A flat five-petalled plum blossom facing +Z. `size` is the distance from its heart to the middle of a petal. */
+export function blossom(parent: Object3D, petals: PigmentName, heart: PigmentName, size: number) {
+  for (let i = 0; i < 5; i++) {
+    const a = (i * Math.PI * 2) / 5
+    oval(parent, petals, [Math.sin(a) * size, Math.cos(a) * size, 0], [size * 0.52, size * 0.72, size * 0.22], [0, 0, -a])
+  }
+  oval(parent, heart, [0, 0, size * 0.16], [size * 0.36, size * 0.36, size * 0.2])
 }

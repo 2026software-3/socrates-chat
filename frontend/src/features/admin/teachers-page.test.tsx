@@ -38,7 +38,7 @@ describe('TeachersPage', () => {
     expect(await screen.findByRole('link', { name: '教師 API key' })).toHaveAttribute('href', '/admin/teachers/keys')
   })
 
-  it('lists teachers sorted by email with a count and the explanation', async () => {
+  it('lists teachers sorted by email with a count', async () => {
     mockTeachers(['b@example.com', 'a@example.com'])
     render()
     const list = await screen.findByRole('list', { name: '教師清單' })
@@ -48,9 +48,6 @@ describe('TeachersPage', () => {
       expect.stringContaining('b@example.com'),
     ])
     expect(screen.getByText('共 2 位教師')).toBeInTheDocument()
-    expect(
-      screen.getByText(/新增教師身分後立即生效/),
-    ).toBeInTheDocument()
   })
 
   it('shows a loading state, then an empty state', async () => {

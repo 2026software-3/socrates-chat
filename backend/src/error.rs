@@ -1,9 +1,11 @@
 use axum::{
     Json,
+    extract::rejection::JsonRejection,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
 use serde_json::json;
+use uuid::Uuid;
 
 tokio::task_local! {
     pub static REQUEST_ID: String;
@@ -72,7 +74,7 @@ impl ApiError {
     }
 
     pub const fn invalid_title() -> Self {
-        Self::bad_request("invalid_title", "標題不可為空")
+        Self::bad_request("invalid_title", "標題不可為空，且最多 100 個字元")
     }
 
     pub const fn invalid_cursor() -> Self {
@@ -95,6 +97,10 @@ impl ApiError {
         Self::bad_request("invalid_email", "電子郵件格式不正確")
     }
 
+    pub fn invalid_request_body(_: JsonRejection) -> Self {
+        Self::bad_request("invalid_request", "請求格式不正確")
+    }
+
     pub const fn internal() -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -104,12 +110,31 @@ impl ApiError {
     }
 }
 
+/// 解析路徑參數中的 UUID；格式不合法時回 `404 not_found`，避免洩漏資源是否存在。
+pub fn parse_uuid_or_not_found(raw: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(raw).map_err(|_| ApiError::not_found())
+}
+
+/// 判斷是否為 PostgreSQL 唯一約束衝突（SQLSTATE 23505），可選擇性比對約束名稱。
+pub fn is_unique_violation(e: &sqlx::Error, constraint: Option<&str>) -> bool {
+    e.as_database_error().is_some_and(|d| {
+        d.code().as_deref() == Some("23505")
+            && constraint.is_none_or(|name| d.constraint() == Some(name))
+    })
+}
+
 /// 資料庫錯誤的安全摘要：只含 SQLSTATE，不含錯誤訊息。
-/// PostgreSQL 的約束錯誤訊息可能帶出整列資料（含對話或總結內容），因此不能直接寫進日誌。
 pub fn db_error_class(e: &sqlx::Error) -> String {
     e.as_database_error()
         .and_then(|d| d.code().map(|c| c.to_string()))
         .unwrap_or_else(|| "non-database".to_string())
+}
+
+/// 收尾時的資料庫寫入：失敗只記錄錯誤類別與正在做的事，呼叫端照常結束。
+pub fn log_db_failure<T>(result: Result<T, sqlx::Error>, operation: &'static str) {
+    if let Err(e) = result {
+        tracing::error!(class = %db_error_class(&e), operation, "database write failed");
+    }
 }
 
 /// PostgreSQL 拒收文字內容時的 SQLSTATE：text 是 22021（character_not_in_repertoire），
