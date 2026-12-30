@@ -333,9 +333,10 @@ function RosterSkeleton() {
   )
 }
 
-export function ClassroomRoster({ classroom, classroomDetail = false, classroomPicker }: {
+export function ClassroomRoster({ classroom, classroomDetail = false, onMembershipChange, classroomPicker }: {
   classroom: Classroom
   classroomDetail?: boolean
+  onMembershipChange?: () => void
   classroomPicker?: ReactNode
 }) {
   const t = useT()
@@ -392,6 +393,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
     setActionError(undefined)
     try {
       await call()
+      onMembershipChange?.()
       if (!classroomDetail && (action?.kind === 'remove' || action?.kind === 'delete')) {
         accountTrigger.current = document.getElementById(searchField.id)
       }
@@ -503,6 +505,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
     setImporting(false)
   }
   const onImported = () => {
+    onMembershipChange?.()
     setActionError(undefined)
     roster.reload()
   }

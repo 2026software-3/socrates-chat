@@ -300,6 +300,11 @@ const e2eHandlers = [
       suggest_end: false,
     }),
   ),
+  http.get('/api/classrooms/:id', ({ params }) => {
+    const room = CLASSROOMS.find((item) => item.id === params.id)
+    if (!room) return new HttpResponse(null, { status: 404 })
+    return HttpResponse.json({ ...room, student_count: 28, joined_count: 20, never_logged_in_count: 8 })
+  }),
   http.get('/api/classrooms', () => HttpResponse.json(CLASSROOMS)),
   http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [E2E_ACCOUNTS.teacher] })),
   http.get('/api/dashboard/class', () =>
