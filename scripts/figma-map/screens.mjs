@@ -513,7 +513,7 @@ export const pages = [
         match: /^E4[1-4] /,
         route: '/teacher/topics、/admin/topics',
         feature: 'features/admin/topics-page.tsx',
-        tests: [],
+        tests: ['features/admin/topics-page.test.tsx'],
         issue: 688,
       },
       {

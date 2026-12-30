@@ -11,6 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { SlidingList } from '@/components/vedute/sliding-list'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -162,7 +163,7 @@ export function TeachersPage() {
           ) : shown.length === 0 ? (
             <EmptyBlock>{t('admin.teachers.noMatch')}</EmptyBlock>
           ) : (
-            <ul aria-label={t('admin.teachers.list')} className="divide-y rounded-md border">
+            <SlidingList aria-label={t('admin.teachers.list')} className="divide-y rounded-md border">
               {shown.map((e) => (
                 <li key={e} className="flex items-center justify-between gap-2 px-3 py-2">
                   <span className="min-w-0 break-all text-sm">{e}</span>
@@ -191,7 +192,7 @@ export function TeachersPage() {
                   </div>
                 </li>
               ))}
-            </ul>
+            </SlidingList>
           )}
         </div>
       ) : null}

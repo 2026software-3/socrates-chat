@@ -449,7 +449,7 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | E23 已結束對話原文（唯讀） | `/teacher/classrooms/:classroomId/conversations/:conversationId`、`/admin/classrooms/:classroomId/conversations/:conversationId`（管理者版每則訊息以 `message` 顯示（S-02.1）） | `classrooms/transcript-page.tsx` | `classrooms/transcript-page.test.tsx` | #689 | 已重畫 |
 | E31–E35 討論活動（列表、新增／編輯、發布、結束、重新開放） | `/teacher/classrooms/:classroomId`、`/admin/classrooms/:classroomId`（教室頁的討論活動頁籤） | `teacher/activities-page.tsx` | `teacher/activities-page.test.tsx` | #687 | 已重畫 |
 | E36 已結束活動 · 學生參與名單 | `/teacher/classrooms/:classroomId/activities/:activityId`、`/admin/classrooms/:classroomId/activities/:activityId` | `classrooms/classroom-pages.tsx` | `classrooms/classroom-pages.test.tsx` | #687（待確認） | 尚未重畫（舊稿） |
-| E41–E44 題目庫、新增／編輯、停用、啟用 | `/teacher/topics`、`/admin/topics` | `admin/topics-page.tsx` | — | #688 | 已重畫 |
+| E41–E44 題目庫、新增／編輯、停用、啟用 | `/teacher/topics`、`/admin/topics` | `admin/topics-page.tsx` | `admin/topics-page.test.tsx` | #688 | 已重畫 |
 | E51–E55 AI 題目建議 | 尚無路由 | — | — | #688（待確認） | 尚未重畫（舊稿） |
 | E61–E65 共用書庫與書目 | `/teacher/books`、`/admin/books` | `books` | `books/books.test.tsx`<br>`books/work-actions.test.tsx`<br>`books/related-editions.test.tsx`<br>`books/book-language.test.tsx`<br>`books/book-works.test.ts`<br>`books/book-review-fixes.test.tsx` | #688 | 已重畫 |
 | E66–E67 題目預設書單、活動內本題書單 | `/teacher/topics`、`/admin/topics`、`/teacher/classrooms/:classroomId/activities/:activityId`、`/admin/classrooms/:classroomId/activities/:activityId`（對話框） | `books/book-list.tsx` | `books/book-lists.test.tsx` | #688 | 已重畫 |

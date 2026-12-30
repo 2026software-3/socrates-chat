@@ -4,6 +4,7 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { StackBar } from '@/components/vedute/stack-bar'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
+import { Expand } from '@/components/vedute/expand'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { type ClaimTone, claimSegments, statedClaims } from '@/lib/claim-segments'
 import { errorText, useI18n, useT } from '@/i18n'
@@ -167,7 +168,7 @@ function ClaimColumn({ label, count, percentage, reasons, rule, defaultOpen }: {
         <button
           type="button"
           aria-expanded={open}
-          aria-controls={id}
+          aria-controls={open ? id : undefined}
           onClick={() => setOpen((v) => !v)}
           className={`${headerLayout} cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-solid -outline-offset-2 focus-visible:outline-chalk`}
         >
@@ -175,8 +176,8 @@ function ClaimColumn({ label, count, percentage, reasons, rule, defaultOpen }: {
           <ChevronDown className={`size-4 shrink-0 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
         </button>
       ) : <div className={headerLayout}>{header}</div>}
-      {reasons.length > 0 && expanded ? (
-        <div id={id}>
+      {reasons.length > 0 ? (
+        <Expand open={expanded} id={id}>
           <p className="sr-only">{t('dashboard.claims.reasons')}</p>
           <ol className="space-y-3">
             {reasons.map((reason, rank) => (
@@ -186,7 +187,7 @@ function ClaimColumn({ label, count, percentage, reasons, rule, defaultOpen }: {
               </li>
             ))}
           </ol>
-        </div>
+        </Expand>
       ) : null}
     </li>
   )

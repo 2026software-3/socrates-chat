@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { cn } from 'cn'
+import { useChartMotion } from '@/components/vedute/chart-motion'
 import type { Period } from '@/features/admin/diagnostics-model'
 import type { ServiceStatus, StatusEvent } from '@/features/admin/service-health-model'
 import { useI18n, useT } from '@/i18n'
@@ -40,6 +41,7 @@ export type TimeSeriesPoint = {
 export function TimeSeriesBarChart({
   points,
   bucket,
+  range = 0,
   ariaLabel,
   emptyLabel,
   singleTone = 'caeruleum',
@@ -49,6 +51,8 @@ export function TimeSeriesBarChart({
 }: {
   points: TimeSeriesPoint[]
   bucket: 'hour' | 'day'
+  /** The period on show: another period draws a new chart, a refresh of the same one moves the bars. */
+  range?: number
   ariaLabel: string
   emptyLabel?: string
   singleTone?: ChartTone
@@ -59,6 +63,8 @@ export function TimeSeriesBarChart({
   const t = useT()
   const { lang } = useI18n()
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
+  const chart = useRef<SVGSVGElement>(null)
+  useChartMotion(chart, range)
 
   const number = useMemo(() => new Intl.NumberFormat(lang), [lang])
   const axisFmt = useMemo(
@@ -144,6 +150,7 @@ export function TimeSeriesBarChart({
         </div>
 
         <svg
+          ref={chart}
           viewBox={`0 0 ${viewWidth} ${chartHeight}`}
           preserveAspectRatio="none"
           className="h-28 w-full flex-1 overflow-visible"
@@ -205,10 +212,11 @@ export function TimeSeriesBarChart({
 
             return (
               <g
-                key={point.bucket}
+                key={`${range} ${point.bucket}`}
                 data-testid={`ts-bar-${index}`}
                 onMouseEnter={() => setSelectedIndex(index)}
-                className="cursor-pointer"
+                className="vedute-chart-rise cursor-pointer"
+                style={{ transformOrigin: `0 ${chartHeight - 1}px` }}
               >
                 <title>{`${axisFmt.format(new Date(point.bucket))}: ${number.format(point.total)}`}</title>
                 <rect
@@ -234,9 +242,11 @@ export function TimeSeriesBarChart({
 
           {overlayCoords && overlayCoords.length > 1 ? (
             <polyline
+              key={range}
+              data-chart-mark=""
               fill="none"
               points={overlayCoords.join(' ')}
-              className="stroke-caeruleum"
+              className="vedute-chart-reveal stroke-caeruleum"
               strokeWidth="1.5"
               vectorEffect="non-scaling-stroke"
             />
@@ -483,7 +493,7 @@ export function HorizontalBreakdownChart({
               </div>
               <div className="h-2 w-full bg-paper-deep">
                 <div
-                  className={cn('h-full', BG_CLASS[item.tone])}
+                  className={cn('vedute-chart-length h-full', BG_CLASS[item.tone])}
                   style={{ width: `${widthPct.toFixed(1)}%` }}
                 />
               </div>

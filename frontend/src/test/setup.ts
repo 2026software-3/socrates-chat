@@ -18,6 +18,8 @@ class ResizeObserverStub {
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver
 }
+// 和 Playwright 的 reducedMotion: reduce 一樣，測試直接看到動畫的結果；要測動畫的測試自己放上 animate
+Reflect.deleteProperty(Element.prototype, 'animate')
 if (typeof Element.prototype.scrollTo !== 'function') {
   Element.prototype.scrollTo = () => {}
 }
