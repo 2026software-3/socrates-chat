@@ -1,6 +1,5 @@
 import { ChevronRight, Lock } from 'lucide-react'
 import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
-import { useWatchedJob } from '@/features/jobs/use-watched-job'
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { Alert } from '@/components/vedute/alert'
 import { BookDialog, BookDialogActions } from '@/components/vedute/book-dialog'
@@ -16,6 +15,7 @@ import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import type { Topic } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
+import { useWatchedJob } from '@/lib/use-watched-job'
 import { operationErrorText } from './operation-error'
 
 const languages = ['zh-TW', 'en', 'es'] as const

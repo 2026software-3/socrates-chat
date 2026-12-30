@@ -9,6 +9,7 @@ export type EnrolledClassroom = {
 }
 
 export type Me = {
+  student_number?: string | null
   id: string
   email: string | null
   display_name: string | null
