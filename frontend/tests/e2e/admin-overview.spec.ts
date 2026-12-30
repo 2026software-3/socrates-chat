@@ -110,6 +110,10 @@ test('a classroom without activities shows zero participants and says so', async
 test('participation shows a bar per topic and no claims', async ({ page }) => {
   await useScenario(page, 'participation')
   await page.goto(ROOM)
+  for (const [label, value] of [['學生人數', '28'], ['已加入', '20'], ['尚未登入', '8'], ['完成過對話的學生', '12']] as const) {
+    const card = page.locator('[data-vedute-stat-card]').filter({ hasText: label })
+    await expect(card.getByText(value, { exact: true })).toBeVisible()
+  }
   await page.getByRole('tab', { name: '參與概況' }).click()
   const panel = page.getByRole('tabpanel')
   await expect(panel.getByText('12 / 30 人')).toBeVisible()

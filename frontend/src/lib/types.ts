@@ -347,6 +347,12 @@ export type Classroom = {
 }
 
 /** `GET /api/classrooms` 的一列：一定帶教室統計。 */
+export type ClassroomDetail = Classroom & {
+  student_count: number
+  joined_count: number
+  never_logged_in_count: number
+}
+
 export type ClassroomListItem = Classroom &
   Required<Pick<Classroom, 'ai_model_missing' | 'student_count' | 'active_activity_count' | 'next_closes_at'>>
 
