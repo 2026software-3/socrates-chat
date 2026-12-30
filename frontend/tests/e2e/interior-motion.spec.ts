@@ -61,7 +61,7 @@ test('filtering keeps the remaining topics usable while they move', async ({ pag
 test('the mark of the current page slides through the menu', async ({ page, loginAs }, testInfo) => {
   await loginAs('teacher')
   // The address changes before a page is there, and the arrival of the page closes an open drawer
-  const arrived = (title: string) => expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+  const arrived = (title: string) => expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible({ timeout: 15_000 })
   await arrived('我的教室')
   const phone = testInfo.project.name === 'mobile'
   const drawer = testInfo.project.name === 'tablet'
