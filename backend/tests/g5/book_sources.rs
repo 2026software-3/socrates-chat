@@ -787,3 +787,538 @@ async fn absent_or_blank_google_key_uses_verified_openlibrary_editions() {
         assert_eq!(e.load(Ordering::SeqCst), 1);
     }
 }
+
+async fn raw_source_server(
+    google_status: StatusCode,
+    google_body: String,
+    ol_status: StatusCode,
+    ol_body: String,
+    hang_google: bool,
+) -> (String, tokio::task::JoinHandle<()>) {
+    let app = Router::new()
+        .route(
+            "/volumes",
+            get(move || {
+                let body = google_body.clone();
+                async move {
+                    if hang_google {
+                        std::future::pending::<()>().await;
+                    }
+                    (google_status, body)
+                }
+            }),
+        )
+        .route(
+            "/search.json",
+            get(move || {
+                let body = ol_body.clone();
+                async move { (ol_status, body) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let handle = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, handle)
+}
+
+#[tokio::test]
+async fn classifies_google_books_and_open_library_failures() {
+    use socrates_chat_backend::{
+        books::sources::{BookProvider, BookSourceError},
+        observability::diagnostics::Failure,
+    };
+    use std::time::Duration;
+
+    let cases = [
+        (
+            StatusCode::FORBIDDEN,
+            json!({"error":{"code":403,"message":"Permission denied on the service.","details":[{"reason":"ACCESS_DENIED"}]}}).to_string(),
+            BookSourceError::http(BookProvider::GoogleBooks, 403, Failure::InvalidKey),
+        ),
+        (
+            StatusCode::FORBIDDEN,
+            json!({"error":{"code":403,"message":"Daily Limit Exceeded","errors":[{"reason":"dailyLimitExceeded"}]}}).to_string(),
+            BookSourceError::http(BookProvider::GoogleBooks, 403, Failure::QuotaExceeded),
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","details":[{"reason":"API_KEY_INVALID"}]}}).to_string(),
+            BookSourceError::http(BookProvider::GoogleBooks, 400, Failure::InvalidKey),
+        ),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"error":{"code":429,"message":"Too many requests"}}).to_string(),
+            BookSourceError::http(BookProvider::GoogleBooks, 429, Failure::RateLimited),
+        ),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "upstream error".to_owned(),
+            BookSourceError::http(BookProvider::GoogleBooks, 500, Failure::ServiceError),
+        ),
+        (
+            StatusCode::OK,
+            "{not-json".to_owned(),
+            BookSourceError::new(BookProvider::GoogleBooks, Failure::InvalidOutput),
+        ),
+    ];
+
+    for (status, body, expected) in cases {
+        let (url, server) = raw_source_server(
+            status,
+            body,
+            StatusCode::OK,
+            json!({"docs":[]}).to_string(),
+            false,
+        )
+        .await;
+        let src = HttpBookSource::with_urls(
+            Some("synthetic-key".into()),
+            format!("{url}/volumes"),
+            format!("{url}/search.json"),
+        );
+        let err = src.search("ethics").await.unwrap_err();
+        assert_eq!(err, expected);
+        server.abort();
+    }
+
+    let (url, server) = raw_source_server(
+        StatusCode::OK,
+        "{}".to_owned(),
+        StatusCode::OK,
+        "{}".to_owned(),
+        true,
+    )
+    .await;
+    let src = HttpBookSource::with_urls(
+        Some("synthetic-key".into()),
+        format!("{url}/volumes"),
+        format!("{url}/search.json"),
+    )
+    // flaky-ok: Google 假服務永遠不回應（pending），逾時必定先於回應發生；機器慢也只會更晚失敗，結果不變
+    .with_provider_timeout(Duration::from_millis(50));
+    let err = src.search("ethics").await.unwrap_err();
+    assert_eq!(
+        err,
+        BookSourceError::new(BookProvider::GoogleBooks, Failure::Timeout)
+    );
+    server.abort();
+
+    let (url, server) = raw_source_server(
+        StatusCode::OK,
+        "{}".to_owned(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "unavailable".to_owned(),
+        false,
+    )
+    .await;
+    let src =
+        HttpBookSource::with_urls(None, format!("{url}/volumes"), format!("{url}/search.json"));
+    let err = src.search("ethics").await.unwrap_err();
+    assert_eq!(
+        err,
+        BookSourceError::http(BookProvider::OpenLibrary, 503, Failure::ServiceError)
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn share_equivalent_searches_only_within_a_generation() {
+    use socrates_chat_backend::books::sources::{search_cell, with_volume_cache};
+
+    let first = with_volume_cache(None, async {
+        let a = search_cell("Book  Title");
+        let b = search_cell("book title");
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(!Arc::ptr_eq(&search_cell("正義"), &search_cell("正义")));
+        assert!(!Arc::ptr_eq(&search_cell("Book: Guide"), &a));
+        assert!(a.get_or_try_init(|| async { Err(()) }).await.is_err());
+        assert!(b.get().is_none());
+        a
+    })
+    .await;
+    with_volume_cache(None, async {
+        assert!(!Arc::ptr_eq(&first, &search_cell("book title")));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn concurrent_queries_share_only_successful_details_within_one_run() {
+    use socrates_chat_backend::books::sources::{volume_cell, with_volume_cache};
+
+    let first = with_volume_cache(None, async {
+        let a = volume_cell("a");
+        let b = volume_cell("a");
+        assert!(!Arc::ptr_eq(&a, &volume_cell("b")));
+        assert!(a.get_or_try_init(|| async { Err(()) }).await.is_err());
+        let (x, y) = tokio::join!(
+            a.get_or_init(|| async { Value::from(1) }),
+            b.get_or_init(|| async { Value::from(2) })
+        );
+        assert_eq!(x, y);
+        a
+    })
+    .await;
+    with_volume_cache(None, async {
+        assert!(!Arc::ptr_eq(&first, &volume_cell("a")));
+    })
+    .await;
+}
+
+fn search_key_cipher() -> socrates_chat_backend::teacher_keys::crypto::KeyCipher {
+    socrates_chat_backend::teacher_keys::crypto::KeyCipher::parse(
+        "k1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+    )
+    .unwrap()
+}
+
+async fn seed_search_key_teacher(pool: &sqlx::PgPool, email: &str) -> uuid::Uuid {
+    sqlx::query("INSERT INTO teachers(email) VALUES($1)")
+        .bind(email)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query_scalar("INSERT INTO users(email) VALUES($1) RETURNING id")
+        .bind(email)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn classroom_owner_then_system_then_env_and_no_cross_teacher_usage(pool: sqlx::PgPool) {
+    use socrates_chat_backend::{
+        books::search_keys::{BRAVE, GOOGLE, Plan, Rotations, lookup},
+        system_ai::key_store,
+        teacher_keys::store,
+    };
+    use std::sync::Mutex;
+    use uuid::Uuid;
+
+    let cipher = search_key_cipher();
+    let owner = seed_search_key_teacher(&pool, "owner@example.org").await;
+    let other = seed_search_key_teacher(&pool, "other@example.org").await;
+    let classroom: Uuid = sqlx::query_scalar(
+        "INSERT INTO classrooms(name,created_by) VALUES('synthetic',$1) RETURNING id",
+    )
+    .bind(owner)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    store::add(&pool, &cipher, owner, GOOGLE, "owner")
+        .await
+        .unwrap();
+    store::add(&pool, &cipher, other, GOOGLE, "other")
+        .await
+        .unwrap();
+    key_store::add(&pool, &cipher, owner, GOOGLE, "system")
+        .await
+        .unwrap();
+    key_store::add(&pool, &cipher, owner, BRAVE, "brave")
+        .await
+        .unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    let app = Router::new().fallback(get(move |uri: axum::http::Uri, h: HeaderMap| {
+        assert_eq!(uri.path(), "/");
+        let id = h
+            .get("x-goog-api-key")
+            .or_else(|| h.get("x-subscription-token"))
+            .unwrap()
+            .to_str()
+            .unwrap();
+        seen.lock().unwrap().push(id.to_owned());
+        let code = match id {
+            "owner" => StatusCode::UNAUTHORIZED,
+            "system" => StatusCode::TOO_MANY_REQUESTS,
+            "env" | "brave" => StatusCode::OK,
+            _ => panic!("wrong key"),
+        };
+        async move { (code, Json(json!({"totalItems":0,"web":{"results":[]}}))) }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let rotations = Rotations::default();
+    let plan = Plan::resolve(&pool, &cipher, &rotations, None, Some(classroom)).await;
+    let http = reqwest::Client::new();
+    plan.run(async {
+        lookup(http.get(&url), GOOGLE, "search", Some("env"), None)
+            .await
+            .unwrap();
+        lookup(http.get(&url), GOOGLE, "detail", Some("env"), None)
+            .await
+            .unwrap();
+        lookup(http.get(&url), BRAVE, "search", Some("unused"), None)
+            .await
+            .unwrap();
+    })
+    .await;
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["owner", "system", "env", "env", "brave"]
+    );
+    let rows: Vec<(Uuid, i64)> =
+        sqlx::query_as("SELECT classroom_id,requests FROM teacher_key_usage")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, [(classroom, 1)]);
+    let counts: i64 = sqlx::query_scalar("SELECT sum(requests)::bigint FROM system_ai_usage")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(counts, 2);
+    let next = Plan::resolve(&pool, &cipher, &rotations, None, Some(classroom)).await;
+    assert!(!next.has(GOOGLE));
+    assert!(next.has(BRAVE));
+    server.abort();
+}
+
+#[sqlx::test]
+async fn rotating_manual_search_has_no_classroom_and_personal_uses_system(pool: sqlx::PgPool) {
+    use socrates_chat_backend::{
+        books::search_keys::{GOOGLE, Plan, Rotations, attempts, available},
+        system_ai::key_store,
+        teacher_keys::store::{self, KeyStatus},
+    };
+
+    let cipher = search_key_cipher();
+    let owner = seed_search_key_teacher(&pool, "manual@example.org").await;
+    for secret in ["first", "second"] {
+        store::add(&pool, &cipher, owner, GOOGLE, secret)
+            .await
+            .unwrap();
+    }
+    key_store::add(&pool, &cipher, owner, GOOGLE, "system")
+        .await
+        .unwrap();
+    let rotations = Rotations::default();
+    for expected in ["first", "second", "first"] {
+        let plan = Plan::resolve(&pool, &cipher, &rotations, Some(owner), None).await;
+        plan.run(async {
+            let choices = attempts(GOOGLE, true);
+            assert_eq!(choices[0].secret(), expected);
+            choices[0].finish("search", Some(KeyStatus::Ok), None).await;
+        })
+        .await;
+    }
+    let rows: Vec<i64> = sqlx::query_scalar(
+        "SELECT requests FROM teacher_key_usage WHERE classroom_id IS NULL ORDER BY requests",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, [1, 2]);
+    let personal = Plan::resolve(&pool, &cipher, &rotations, None, None).await;
+    personal
+        .run(async {
+            assert!(attempts(GOOGLE, true).is_empty());
+            assert_eq!(attempts(GOOGLE, false)[0].secret(), "system");
+        })
+        .await;
+    assert!(!available(GOOGLE));
+}
+
+#[sqlx::test]
+async fn shared_import_uses_system_google_only(pool: sqlx::PgPool) {
+    use socrates_chat_backend::{
+        books::search_keys::{GOOGLE, attempts},
+        books::sources::{BookCandidate, BookSourceError},
+        system_ai::key_store,
+        teacher_keys::store,
+    };
+
+    struct SharedSource;
+    #[async_trait::async_trait]
+    impl BookSource for SharedSource {
+        async fn search(&self, _: &str) -> Result<Vec<BookCandidate>, BookSourceError> {
+            assert!(attempts(GOOGLE, true).is_empty());
+            assert_eq!(attempts(GOOGLE, false)[0].secret(), "shared");
+            Ok(vec![])
+        }
+    }
+    let cipher = search_key_cipher();
+    let owner = seed_search_key_teacher(&pool, "import@example.org").await;
+    store::add(&pool, &cipher, owner, GOOGLE, "teacher")
+        .await
+        .unwrap();
+    key_store::add(&pool, &cipher, owner, GOOGLE, "shared")
+        .await
+        .unwrap();
+    let report = socrates_chat_backend::books::import::import_shared_csv(
+        &pool,
+        "title\nSynthetic import\n",
+        &SharedSource,
+        Some(&cipher),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.added, 1);
+}
+
+#[sqlx::test]
+async fn cooling_brave_keys_require_unanimous_quota_exhaustion(pool: sqlx::PgPool) {
+    use socrates_chat_backend::books::web_search::BookSearchError;
+    use socrates_chat_backend::{
+        books::search_keys::{BRAVE, GOOGLE, Plan, Rotations, attempts},
+        system_ai::key_store,
+        teacher_keys::store::{self, KeyStatus},
+    };
+    use uuid::Uuid;
+
+    let cipher = search_key_cipher();
+    let owner = seed_search_key_teacher(&pool, "cooldown@example.org").await;
+    let classroom: Uuid = sqlx::query_scalar(
+        "INSERT INTO classrooms(name,created_by) VALUES('synthetic',$1) RETURNING id",
+    )
+    .bind(owner)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let rotations = Rotations::default();
+    let load = || Plan::resolve(&pool, &cipher, &rotations, None, Some(classroom));
+    let openai = Some(("synthetic-model".into(), "synthetic-key".into()));
+
+    // Keys for another service do not turn on web lookup.
+    key_store::add(&pool, &cipher, owner, GOOGLE, "google")
+        .await
+        .unwrap();
+    assert!(
+        load()
+            .await
+            .web_search_with_fallback(true, openai.clone())
+            .is_none()
+    );
+
+    store::add(&pool, &cipher, owner, BRAVE, "owner")
+        .await
+        .unwrap();
+    key_store::add(&pool, &cipher, owner, BRAVE, "system")
+        .await
+        .unwrap();
+    for reason in [
+        KeyStatus::RateLimited,
+        KeyStatus::Invalid,
+        KeyStatus::QuotaExhausted,
+    ] {
+        sqlx::query(
+            "UPDATE teacher_api_keys SET status='ok',status_at=NULL WHERE provider='brave_search'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let plan = load().await;
+        let (search, _) = plan.web_search_with_fallback(true, openai.clone()).unwrap();
+        plan.run(async {
+            let teacher = attempts(BRAVE, true);
+            teacher[0].finish("search", Some(reason), None).await;
+            for key in attempts(BRAVE, false) {
+                key.finish("search", Some(KeyStatus::QuotaExhausted), None)
+                    .await;
+            }
+            let result = search.search("Synthetic Author", "en").await;
+            assert_eq!(
+                matches!(result, Err(BookSearchError::QuotaExhausted)),
+                reason == KeyStatus::QuotaExhausted
+            );
+        })
+        .await;
+
+        // Reload the persisted cooldowns as a new recommendation would.
+        let plan = load().await;
+        assert!(!plan.has(BRAVE));
+        let (search, fallback) = plan.web_search_with_fallback(true, openai.clone()).unwrap();
+        assert!(fallback.is_some());
+        plan.run(async {
+            assert!(attempts(BRAVE, true).is_empty());
+            assert!(attempts(BRAVE, false).is_empty());
+            let result = search.search("Synthetic Author", "en").await;
+            assert_eq!(
+                matches!(result, Err(BookSearchError::QuotaExhausted)),
+                reason == KeyStatus::QuotaExhausted
+            );
+        })
+        .await;
+    }
+
+    assert!(
+        load()
+            .await
+            .web_search_with_fallback(false, openai)
+            .is_none()
+    );
+}
+
+#[sqlx::test]
+async fn ol_only_caches_complete_empty_recommendation_searches(pool: sqlx::PgPool) {
+    use socrates_chat_backend::books::sources::{RecommendationSource, with_volume_cache};
+    let (url, server) = raw_source_server(
+        StatusCode::OK,
+        "{}".into(),
+        StatusCode::OK,
+        json!({"numFound":0,"docs":[]}).to_string(),
+        false,
+    )
+    .await;
+    let source =
+        HttpBookSource::with_urls(None, format!("{url}/volumes"), format!("{url}/search.json"));
+    let query = r#""Test Book" "Test Author""#;
+    let search = || source.search_recommendations(RecommendationSource::OpenLibrary, query);
+    assert!(
+        with_volume_cache(Some(&pool), search())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    server.abort();
+    let _ = server.await;
+    assert!(
+        with_volume_cache(Some(&pool), search())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        with_volume_cache(Some(&pool), source.search(query))
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE google_book_cache SET expires_at=now()-interval '1 hour'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(with_volume_cache(Some(&pool), search()).await.is_err());
+    assert!(with_volume_cache(Some(&pool), search()).await.is_err());
+}
+
+#[tokio::test]
+async fn google_prioritizes_exact_title_and_author_without_dropping_uncertain_authors() {
+    use socrates_chat_backend::books::sources::{search_cell, with_volume_cache};
+    let body = json!({"items":[
+        {"id":"partial","volumeInfo":{"title":"Justice and Society","authors":["Test Author"]}},
+        {"id":"duplicate","volumeInfo":{"title":"Justice : The Choice","subtitle":"The Choice","authors":["Test Author"]}},
+        {"id":"uncredited","volumeInfo":{"title":"Justice"}},
+        {"id":"other","volumeInfo":{"title":"Justice","authors":["Different Writer"]}},
+        {"id":"exact","volumeInfo":{"title":"Justice","authors":["Test Author"],"language":"fr"}}
+    ]});
+    let (url, _) = server(StatusCode::OK, body, json!({"docs":[]})).await;
+    let source = provider(&url, true);
+    with_volume_cache(None, async {
+        for title in ["Justice", "Justice: The Choice"] {
+            let query = format!(r#""{title}" "Test Author""#);
+            source
+                .first_google_for_author(&query, "Test Author")
+                .await
+                .unwrap();
+            let cell = search_cell(&format!("{query}|author:Test Author"));
+            let ids = cell.get().unwrap();
+            if title == "Justice" {
+                assert_eq!(ids, &["duplicate", "exact", "partial", "uncredited"]);
+            } else {
+                assert_eq!(ids.first().unwrap(), "duplicate");
+            }
+        }
+    })
+    .await;
+}

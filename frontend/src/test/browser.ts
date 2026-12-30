@@ -5,7 +5,7 @@ import { mockClassroomDistribution } from '@/test/e2e-classroom-distribution'
 import { mockClassroomActivities } from '@/test/e2e-classroom-activities'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { setupWorker } from 'msw/browser'
-import { E2E_ACCOUNTS, E2E_PASSWORD, E2E_SESSION_KEY, type E2eRole } from '@/test/e2e-accounts'
+import { E2E_ACCOUNT_BLOCK_KEY, E2E_ACCOUNTS, E2E_EMAIL_WITHOUT_DISPLAY_NAME_KEY, E2E_PASSWORD, E2E_SESSION_KEY, E2E_TEMP_PASSWORD_KEY, type E2eAccountBlock, type E2eRole } from '@/test/e2e-accounts'
 import { mockClassrooms } from '@/test/e2e-classrooms'
 import { mockClassroomRoster } from '@/test/e2e-classroom-roster'
 import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
@@ -30,18 +30,28 @@ function currentRole(): E2eRole | null {
   return v === 'student' || v === 'teacher' || v === 'admin' ? v : null
 }
 
+const NO_ROLES: Roles = { student: false, teacher: false, admin: false }
+
+const accountBlock = () => localStorage.getItem(E2E_ACCOUNT_BLOCK_KEY) as E2eAccountBlock | null
+
 function me(role: E2eRole): Me {
-  const previewLocale = /^\/conversations\/dialogue-(en|es)$/.exec(location.pathname)?.[1]
+  const pending = accountBlock() === 'pending'
+  const emailWithoutDisplayName = sessionStorage.getItem(E2E_EMAIL_WITHOUT_DISPLAY_NAME_KEY)
+  const previewLocale = role === 'teacher' && (location.pathname === '/teacher/summaries' ||
+    (location.pathname.startsWith('/teacher/classrooms/') && (location.pathname.includes('/conversations/') ||
+      sessionStorage.getItem(TRANSCRIPT_SCENARIO)?.startsWith('summaries'))))
+    ? sessionStorage.getItem('e2e-transcript-locale')
+    : /^\/conversations\/(?:dialogue|explore)-(en|es)$/.exec(location.pathname)?.[1]
   return {
     id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
-    email: E2E_ACCOUNTS[role],
-    display_name: NAMES[role],
+    email: emailWithoutDisplayName ?? E2E_ACCOUNTS[role],
+    display_name: emailWithoutDisplayName === null ? NAMES[role] : null,
     language: previewLocale === 'en' || previewLocale === 'es' ? previewLocale : 'zh-TW',
     is_admin: role === 'admin',
-    must_change_password: false,
+    must_change_password: localStorage.getItem(E2E_TEMP_PASSWORD_KEY) !== null,
     can_change_password: true,
-    roles: ROLES[role],
-    classrooms: role === 'student' ? [{ id: 'room-a', name: '合成 A 班', is_archived: false }] : [],
+    roles: pending ? NO_ROLES : ROLES[role],
+    classrooms: role === 'student' && !pending ? [{ id: 'room-a', name: '合成 A 班', is_archived: false }] : [],
   }
 }
 
@@ -115,15 +125,26 @@ const S02_CONVERSATION = { id: 'e2e-classroom-conversation', activity_id: 'next-
 
 const e2eHandlers = [
   http.get('/api/me', () => {
+    const block = accountBlock()
+    if (block === 'maintenance') return apiError(503, 'maintenance')
     const role = currentRole()
-    return role ? HttpResponse.json(me(role)) : apiError(401, 'unauthorized')
+    if (!role) return apiError(401, 'unauthorized')
+    if (block === 'disabled') return apiError(403, 'account_disabled')
+    return consumeFailOnce('/api/me') ?? HttpResponse.json(me(role))
+  }),
+  http.get('/api/announcements', () => {
+    const maintenance = accountBlock() === 'maintenance'
+    return HttpResponse.json({
+      maintenance,
+      announcements: maintenance ? [{ id: 'e2e-downtime', kind: 'downtime', text: '合成公告：預計上午 10 點恢復。' }] : [],
+    })
   }),
   // 個人檔案就地編輯顯示名稱：回傳改名後的帳號，不寫回（重新整理後恢復原名）。
   http.patch('/api/me', async ({ request }) => {
     const role = currentRole()
     if (!role) return apiError(401, 'unauthorized')
-    const body = (await request.json()) as { display_name?: string | null }
-    return HttpResponse.json({ ...me(role), display_name: body.display_name ?? me(role).display_name })
+    const body = (await request.json()) as { display_name?: string | null; language?: Me['language'] }
+    return HttpResponse.json({ ...me(role), display_name: body.display_name ?? me(role).display_name, language: body.language ?? me(role).language })
   }),
   http.post('/api/auth/login', async ({ request }) => {
     const body = (await request.json()) as { account?: string; password?: string }
@@ -132,7 +153,16 @@ const e2eHandlers = [
     localStorage.setItem(E2E_SESSION_KEY, role)
     return HttpResponse.json({ must_change_password: false })
   }),
+  http.post('/api/auth/change-password', async ({ request }) => {
+    const body = (await request.json()) as { current_password: string; new_password: string }
+    if (body.current_password !== (localStorage.getItem(E2E_TEMP_PASSWORD_KEY) ?? E2E_PASSWORD)) return apiError(400, 'invalid_current_password')
+    if (body.new_password === body.current_password) return apiError(400, 'password_unchanged')
+    localStorage.removeItem(E2E_TEMP_PASSWORD_KEY)
+    return new HttpResponse(null, { status: 204 })
+  }),
   http.post('/api/auth/logout', () => {
+    const failure = consumeFailOnce('/api/auth/logout')
+    if (failure) return failure
     localStorage.removeItem(E2E_SESSION_KEY)
     return new HttpResponse(null, { status: 204 })
   }),
@@ -272,7 +302,10 @@ const e2eHandlers = [
   http.get('/api/classrooms', () => HttpResponse.json(CLASSROOMS)),
   http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [E2E_ACCOUNTS.teacher] })),
   http.get('/api/dashboard/class', () =>
-    HttpResponse.json({ masked: true, students_total: 1, students_participating: 0, completed: 0, activities: [] }),
+    HttpResponse.json({
+      students_total: 1, students_participating: 0, activities: [],
+      ...(currentRole() === 'admin' ? { masked: true } : { masked: false, completed: 0 }),
+    }),
   ),
   http.get('/api/topics', () => HttpResponse.json(CATALOG.topics)),
   http.get('/api/topics/:id', ({ params }) =>
@@ -612,7 +645,7 @@ export function startWorker() {
   }
   const rosterScenario = sessionStorage.getItem('e2e-classroom-roster-scenario')
   if (rosterScenario === 'roster' || rosterScenario === 'error-then-empty') {
-    mockClassroomRoster(worker, rosterScenario)
+    mockClassroomRoster(worker, rosterScenario, currentRole() === 'admin')
   }
   const summaryScenario = sessionStorage.getItem('e2e-summary-scenario')
   if (summaryScenario) {

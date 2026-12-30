@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Users } from 'lucide-react'
 import { Button } from '@/components/vedute/button'
-import { toRoman } from '@/components/vedute/scales'
 import { StackBar } from '@/components/vedute/stack-bar'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { type ClaimTone, claimSegments, statedClaims } from '@/lib/claim-segments'
 import { useI18n, useT } from '@/i18n'
 import type { ActiveJob } from '@/features/jobs/active-jobs'
@@ -107,12 +107,14 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
         </p>
       ) : null}
       {canRegroup && (topic.claims.length > 0 || topic.ungrouped > 0) ? (
-        <div className="space-y-2">
-          <p className="type-note text-ink-soft">{t('dashboard.claims.regroupHelp')}</p>
-          <Button variant="quiet" className="focus-visible:outline-solid" disabled={pending || running} onClick={() => { setError(undefined); setConfirming(true) }}>
-            <Users aria-hidden="true" />
-            {pending || running ? t('dashboard.claims.regrouping') : t('dashboard.claims.regroup')}
-          </Button>
+        <div>
+          <div className="flex items-center gap-3">
+            <Button variant="quiet" className="focus-visible:outline-solid" disabled={pending || running} onClick={() => { setError(undefined); setConfirming(true) }}>
+              <Users aria-hidden="true" />
+              {pending || running ? t('dashboard.claims.regrouping') : t('dashboard.claims.regroup')}
+            </Button>
+            <InfoHint kind="ai" label={t('common.hint.about', { topic: t('dashboard.claims.regroup') })}>{t('dashboard.claims.regroupHelp')}</InfoHint>
+          </div>
           <ConfirmDialog
             open={confirming}
             onOpenChange={setConfirming}
@@ -176,7 +178,7 @@ function ClaimColumn({ label, count, percentage, reasons, rule, defaultOpen }: {
           <ol className="space-y-3">
             {reasons.map((reason, rank) => (
               <li key={reason} className={`flex gap-2 border-l-3 bg-surface py-2 pr-2 pl-3 ${rule}`}>
-                <span aria-hidden="true" className="type-latin-small shrink-0 text-ink-soft">{toRoman(rank + 1)}.</span>
+                <span aria-hidden="true" className="type-note shrink-0 text-ink-soft">{rank + 1}.</span>
                 <span className="type-body-strong min-w-0 wrap-anywhere text-ink">{reason}</span>
               </li>
             ))}

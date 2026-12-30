@@ -421,7 +421,8 @@ async fn the_smallest_groups_are_merged_into_other_and_admins_see_no_claims(pool
 
     let d = class(&app, &a.admin).await;
     assert_eq!(d["masked"], true);
-    assert!(d["activities"].as_array().unwrap().is_empty());
+    assert!(d["activities"][0]["topics"][0].get("claims").is_none());
+    assert!(!d.to_string().contains("主張"), "主張與理由都不得出現");
 }
 
 #[sqlx::test]
@@ -498,7 +499,10 @@ async fn no_position_groups_are_flagged_and_never_merged_into_other(pool: PgPool
 
     let d = class(&app, &a.admin).await;
     assert_eq!(d["masked"], true);
-    assert!(d["activities"].as_array().unwrap().is_empty());
+    assert_eq!(
+        d["activities"][0]["topics"][0]["students_participating"],
+        topic["students_participating"]
+    );
     for name in unclear {
         assert!(!d.to_string().contains(name));
     }

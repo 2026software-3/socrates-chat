@@ -65,7 +65,7 @@ async function selectStatus(name: string) {
 const numberedTopics = (count: number) => Array.from({ length: count }, (_, i) => topic(String(i + 1)))
 
 describe('E41 Vedute topic list', () => {
-  it('renders topic directory rows with a QVAEST. stamp and the actual topic status', async () => {
+  it('renders topic directory rows with a ΖΗΤ. stamp and the actual topic status', async () => {
     mockTopics([topic('1'), topic('2', { is_active: false })])
     render()
     const active = await screen.findByText('Topic 1')
@@ -77,7 +77,7 @@ describe('E41 Vedute topic list', () => {
       const row = title.closest<HTMLElement>('[data-vedute-directory-row]')
       expect(row).toHaveAttribute('data-variant', 'topic')
       expect(row).toHaveAttribute('data-tone', tone)
-      expect(row?.querySelector('[data-vedute-stamp]')).toHaveTextContent('QVAEST.')
+      expect(row?.querySelector('[data-vedute-stamp]')).toHaveTextContent('ΖΗΤ.')
       expect(within(row!).getByText(label)).toHaveClass('vedute-status-chip')
     }
   })
@@ -208,7 +208,6 @@ describe('TopicsPage', () => {
     expect(within(rows[1]!).getByText('已停用')).toBeInTheDocument()
     expect(within(rows[1]!).getByRole('button', { name: '啟用「Topic 2」' })).toBeInTheDocument()
     expect(screen.getByText('共 2 個題目')).toBeInTheDocument()
-    expect(screen.getByText(/已經開始的對話不受影響/)).toBeInTheDocument()
   })
 
   it('saves a manual English title without changing the source or other translations', async () => {
@@ -275,7 +274,7 @@ describe('TopicsPage', () => {
     const dialog = await openCreate()
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), 'x')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('標題不可為空。')
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('標題不可為空，且最多 100 個字元。')
     expect(within(dialog).getByLabelText('題目名稱')).toHaveValue('x')
   })
 
@@ -327,7 +326,7 @@ describe('TopicsPage', () => {
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), '!')
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('標題不可為空。')
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('標題不可為空，且最多 100 個字元。')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
@@ -380,7 +379,7 @@ describe('TopicsPage', () => {
     await userEvent.type(await screen.findByRole('searchbox', { name: '搜尋題目' }), 'Courage')
     const rows = within(screen.getByRole('list', { name: '題目清單' })).getAllByRole('listitem')
     expect(rows).toHaveLength(1)
-    expect(rows[0]).toHaveTextContent(/QVAEST\.\s*III/)
+    expect(rows[0]).toHaveTextContent(/ΖΗΤ\.\s*3/)
   })
 
   for (const [status, shown] of [[500, true], [400, false]] as const) {
@@ -503,7 +502,7 @@ describe('TopicsPage', () => {
     expect(within(dialog).getByRole('button', { name: '下移引導問題 1' })).toBeEnabled()
   })
 
-  it('stops at 5 guiding questions and limits each to 200 characters', async () => {
+  it('stops at 5 guiding questions', async () => {
     mockTopics([])
     render()
     await screen.findByText('題目庫還沒有題目。請按右上角新增。')
@@ -513,9 +512,37 @@ describe('TopicsPage', () => {
     expect(add).toBeDisabled()
     expect(within(dialog).getByText('5 / 5')).toBeInTheDocument()
     expect(within(dialog).getByText('最多 5 個引導問題。')).toBeInTheDocument()
-    expect(within(dialog).getByLabelText('引導問題 1')).toHaveAttribute('maxlength', '200')
     await userEvent.click(within(dialog).getByRole('button', { name: '移除引導問題 5' }))
     expect(add).toBeEnabled()
+  })
+
+  it('keeps over-long text, explains the limit and does not send it', async () => {
+    const { calls } = mockTopics([])
+    render()
+    await screen.findByText('題目庫還沒有題目。請按右上角新增。')
+    const dialog = await openCreate()
+    const title = within(dialog).getByLabelText('題目名稱')
+    const submit = within(dialog).getByRole('button', { name: '新增題目' })
+    await userEvent.click(title)
+    await userEvent.paste('題'.repeat(101))
+    expect(title).toHaveValue('題'.repeat(101))
+    expect(within(dialog).getByText('目前 101 字，最多 100 字，請縮短後再送出。')).toBeInTheDocument()
+    await userEvent.click(submit)
+    expect(calls).toHaveLength(0)
+
+    await userEvent.clear(title)
+    await userEvent.paste('題目')
+    await userEvent.click(within(dialog).getByRole('button', { name: '新增引導問題' }))
+    const question = within(dialog).getByLabelText('引導問題 1')
+    await userEvent.click(question)
+    await userEvent.paste('問'.repeat(201))
+    expect(question).toHaveValue('問'.repeat(201))
+    await userEvent.click(submit)
+    expect(calls).toHaveLength(0)
+
+    await userEvent.type(question, '{Backspace}')
+    await userEvent.click(submit)
+    await waitFor(() => expect(calls).toHaveLength(1))
   })
 
   it('drops blank guiding questions on submit', async () => {

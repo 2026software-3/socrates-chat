@@ -52,10 +52,8 @@ const TYPE_BY_PX: Record<number, string> = {
   18: 'type-h3',
   15: 'type-body',
   13: 'type-note',
-  12: 'type-latin-small',
-  17: 'type-latin-label',
-  19: 'type-latin-inscription',
-  20: 'type-latin-numeral',
+  12: 'type-legend',
+  17: 'type-greek-label',
 }
 
 function rawColorMessage(found: string) {
@@ -71,7 +69,7 @@ function fontSizeMessage(found: string, size: string) {
   const style = TYPE_BY_PX[px]
   const fix = style
     ? `${px}px 對應的文字樣式是 \`${style}\`，改用它（字級、行高、字重一起決定）。`
-    : '改用 DESIGN.md Typography 的文字樣式：`type-h1`／`type-h2`／`type-h3`／`type-body`／`type-body-strong`／`type-note`，拉丁刻字用 `type-latin-*`；樣式不夠用時先更新 DESIGN.md 與 tokens.css。'
+    : '改用 DESIGN.md Typography 的文字樣式：`type-h1`／`type-h2`／`type-h3`／`type-body`／`type-body-strong`／`type-note`，希臘文刻字用 `type-greek-*`；樣式不夠用時先更新 DESIGN.md 與 tokens.css。'
   return `任意字級 \`${found}\`：字級只能用 DESIGN.md 定義的文字樣式，否則同一層級的字會各寫各的。${fix}`
 }
 
@@ -91,6 +89,9 @@ interface Hit {
 
 const HEX = /(?<![\w&])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/g
 const COLOR_FN = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/g
+/** GLSL 的顏色字面值：三個 0 到 1 的數字。方向向量（normalize、cross、dot 的參數）不算。 */
+const GLSL_COLOR =
+  /(?<!\b(?:normalize|cross|dot)\([^;]*)\bvec3\(\s*(?:0?\.\d+|[01]\.?0*)\s*,\s*(?:0?\.\d+|[01]\.?0*)\s*,\s*(?:0?\.\d+|[01]\.?0*)\s*\)/g
 const FONT_SIZE = /(?<![\w-])text-\[(?:length:)?(\d*\.?\d+(?:px|rem|em))\]/g
 const DISABLED_OPACITY = /(?<!\S)\S*disabled\S*:opacity-(\d+|\[[^\s\]]+\]|\([^\s)]+\))/g
 const ANY_OPACITY = /(?<![\w-])opacity-(\d+|\[[^\s\]]+\]|\([^\s)]+\))/g
@@ -125,6 +126,9 @@ function scanText(text: string, { skipHex = false } = {}): Hit[] {
   }
   if (!skipHex) add(HEX, 'raw-color', (m) => rawColorMessage(m[0]))
   add(COLOR_FN, 'raw-color', (m) => rawColorMessage(`${m[0]}…)`))
+  for (const m of text.matchAll(GLSL_COLOR)) {
+    if (/\.\d*[1-9]/.test(m[0])) hits.push({ rule: 'raw-color', index: m.index, message: rawColorMessage(m[0]) })
+  }
   add(FONT_SIZE, 'arbitrary-font-size', (m) => fontSizeMessage(m[0], m[1] ?? ''))
   for (const m of text.matchAll(DISABLED_OPACITY)) {
     if (!isFullTailwindOpacity(m[1] ?? '')) {

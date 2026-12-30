@@ -2,7 +2,6 @@
 //!
 //! 全域 subscriber 整個程序只能設定一次，所以只由這裡安裝，測試不要自己呼叫 `init()`。
 //! 需要時在該執行檔的 `main.rs` 宣告 `#[path = "../common/logs.rs"] mod logs;`；
-//! 不放進 `common/mod.rs`，因為 fuzzing 也會編譯那個檔案，但沒有 `tracing-subscriber`。
 
 #![allow(dead_code)]
 
@@ -56,6 +55,10 @@ static KEEP_PROCESS_LOGS: AtomicBool = AtomicBool::new(false);
 
 /// 安裝全域 subscriber。預設不輸出，但會讓每個 callsite 保持可用：沒有它的話，其他測試的執行緒
 /// 可能先把 callsite 記成「沒有人要」，`capture` 就收不到（同 `logging.rs` 單元測試的處理）。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "整合測試程序唯一的全域 subscriber"
+)]
 fn process_logs() -> &'static Captured {
     static LOGS: OnceLock<Captured> = OnceLock::new();
     LOGS.get_or_init(|| {
@@ -63,8 +66,7 @@ fn process_logs() -> &'static Captured {
         let layer = tracing_subscriber::fmt::layer()
             .with_writer(logs.clone())
             .with_ansi(false)
-            // tungstenite 在 TRACE 會印出收送的整個訊息（含語音），測試自己的 WebSocket 用戶端也一樣，
-            // 分不出是不是被測程式寫的，所以不收
+            // 不收 tungstenite 的日誌
             .with_filter(dynamic_filter_fn(|metadata, _| {
                 KEEP_PROCESS_LOGS.load(Ordering::Relaxed)
                     && !metadata.target().starts_with("tungstenite")

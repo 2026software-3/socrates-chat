@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { cn } from 'cn'
 import { useLocation } from 'react-router'
 import { toast } from 'sonner'
 import { useAuth } from '@/auth/auth-context'
+import { useSignOut } from '@/auth/use-sign-out'
 import type { NavItem } from '@/app/feature'
+import { useOnboarding } from '@/app/onboarding'
 import {
   AREAS_BY_ROLE,
   AreaSubTabs,
-  BUILDINGS,
   BackHeader,
   Colophon,
   PageHeader as VedutePageHeader,
@@ -23,8 +25,11 @@ import {
   type ConversationWorkspaceMode,
   type ShellHeaderContextValue,
 } from '@/components/vedute/shell'
+import { arrive } from '@/components/vedute/entry/passage'
+import { sites } from '@/components/vedute/entry/plan'
+import type { Outfit } from '@/components/vedute/companion/parts-index'
 import { WorkspaceContext } from '@/components/page'
-import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
+import { StudentAvatarContext, StudentPointsContext } from '@/components/vedute/shell/shell-context'
 import { AiJobsIndicator } from '@/features/jobs/ai-jobs-indicator'
 import { AnnouncementBar } from '@/features/announcements/announcement-banner'
 import { NotificationBanner } from '@/features/notifications/notification-banner'
@@ -39,13 +44,16 @@ import { useFetch } from '@/lib/use-fetch'
 export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: ReactNode }) {
   const { lang, setLang, t } = useI18n()
   const auth = useAuth()
-  const { pathname, hash } = useLocation()
+  const signOut = useSignOut()
+  const { pathname, hash, state } = useLocation()
 
   const role = resolveShellRole(pathname, me.roles)
   const areas = AREAS_BY_ROLE[role]
   const currentArea = resolveCurrentArea(role, pathname, hash)
   const subTabs = resolveAreaSubTabs(currentArea, pathname)
-  const focusConfig = resolveFocusConfig(pathname, role)
+  const focusConfig = resolveFocusConfig(pathname, role, hash)
+
+  const onboarding = useOnboarding(me, role === 'student')
 
   const locationKey = `${pathname}${hash}`
   const isMobile = useMediaQuery('(max-width: 767px)', true)
@@ -82,10 +90,20 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
 
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const sheetTriggerRef = useRef<HTMLElement | null>(null)
+  const mainRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => arrive(mainRef.current), []) // 剛從入口登入時才有動作
 
   const balance = useFetch<{ balance: number }>(
     role === 'student' && focusConfig === null ? '/api/points' : null,
   )
+
+  const { data: outfits, error: outfitsError, reload: reloadOutfits } = useFetch<(Outfit & { active: boolean })[]>(
+    me.roles.student && focusConfig === null ? '/api/outfits' : null,
+  )
+  const avatar = useMemo(() => ({
+    outfit: outfits?.find(({ active }) => active) ?? (me.roles.student && !outfits && !outfitsError ? 'loading' as const : null),
+    reload: reloadOutfits,
+  }), [me.roles.student, outfits, outfitsError, reloadOutfits])
 
   const handleOpenDrawer = useCallback(() => {
     setDrawerAt(locationKey)
@@ -151,8 +169,9 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const showReportLink = me.roles.student || me.roles.teacher
 
   if (focusConfig) {
-    const focusBuilding = BUILDINGS[focusConfig.building]
-    const isConversation = pathname.startsWith('/conversations/')
+    const focusBuilding = sites[focusConfig.building]
+    const isConversation = /^\/conversations\/[^/]+$/.test(pathname)
+    const isArgumentTree = /^\/conversations\/[^/]+\/argument-tree$/.test(pathname)
     const wideConversation = isConversation && conversationWorkspace !== null
     const activeConversation = wideConversation && conversationWorkspace === 'active'
     // LOCAL RESEARCH ONLY: exclude this width override from product delivery.
@@ -164,11 +183,12 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
           <div className={activeConversation ? 'flex h-dvh flex-col bg-surface' : 'flex min-h-svh flex-col bg-surface'}>
             <BackHeader
               backTo={focusConfig.backTo}
+              backState={isConversation ? state : undefined}
               backLabel={t(focusConfig.backLabelKey)}
               title={focusTitle ?? t(focusConfig.titleKey)}
               numeral={focusConfig.numeral}
-              latin={focusBuilding.latin}
-              detail={focusDetail ?? t('shell.focus.rostraDetail')}
+              inscription={focusBuilding.la}
+              detail={focusDetail ?? t('shell.focus.zeusDetail')}
               className={wideConversation ? 'min-h-16 border-paper-deep px-6 py-0 md:py-0 lg:min-h-18 lg:px-9 [&>p]:type-h1' : undefined}
               trailing={activeConversation ? <div ref={setFocusActions} className="hidden items-center gap-3 lg:flex" /> : undefined}
             />
@@ -183,11 +203,12 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
                   ? 'mx-auto flex min-h-0 w-full flex-1 flex-col'
                   : isConversation
                   ? localScores ? 'mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col' : 'mx-auto flex min-h-0 w-full max-w-[760px] flex-1 flex-col'
-                  : 'mx-auto w-full max-w-[760px] flex-1 px-4 py-6 md:px-6 md:py-8'
+                  : cn('mx-auto w-full max-w-[760px] flex-1 px-4 py-6 md:px-6 md:py-8', isArgumentTree && 'lg:max-w-[1200px]')
               }
             >
               {children}
             </main>
+            {onboarding.guide}
           </div>
         </ShellHeaderContext.Provider>
       </WorkspaceContext.Provider>
@@ -209,6 +230,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             role={role}
             area={currentArea}
             points={balance.error ? null : balance.data?.balance}
+            outfit={avatar.outfit}
             drawerOpen={drawerOpen}
             sheetOpen={sheetOpen}
             onOpenDrawer={handleOpenDrawer}
@@ -216,14 +238,13 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             menuButtonRef={menuButtonRef}
             onSelectLanguage={(next) => void handleSelectLanguage(next)}
             languageDisabled={savingLang}
-            onLogout={() => void auth.logout()}
+            onLogout={() => void signOut()}
           />
 
           <div className="flex min-h-0 flex-1">
-            <div className="vedute-sidebar-fixed hidden shrink-0 border-r border-ink-faint bg-paper lg:block">
-              <aside className="sticky top-13 h-[calc(100svh-52px)] overflow-y-auto">
+            <div data-guide-shell="" className="vedute-sidebar-fixed hidden shrink-0 border-r border-ink-faint bg-paper lg:block">
+              <aside className="sticky top-13 h-[calc(100svh-52px)] overflow-x-hidden overflow-y-auto">
                 <Sidebar
-                  role={role}
                   areas={areas}
                   currentArea={currentArea}
                   footerExtra={sidebarExtra}
@@ -236,14 +257,13 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
               open={drawerOpen}
               onClose={handleCloseDrawer}
               returnFocusTo={menuButtonRef}
-              role={role}
               areas={areas}
               currentArea={currentArea}
               footerExtra={sidebarExtra}
             />
 
             <div className="vedute-work-main flex min-w-0 flex-1 flex-col bg-surface">
-              <main className="flex min-w-0 flex-1 flex-col">
+              <main ref={mainRef} tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
                 <AiJobsIndicator />
                 <div ref={setHeaderSlot} data-vedute-header-slot="" className="empty:hidden" />
                 {pageHeaderCount === 0 && currentArea && (
@@ -263,12 +283,12 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
 
                 <div className="w-full flex-1 px-4 py-6 md:px-7 md:py-8 lg:px-10">
                   <StudentPointsContext.Provider value={role === 'student' ? balance : null}>
-                    {children}
+                    <StudentAvatarContext.Provider value={avatar}>{children}</StudentAvatarContext.Provider>
                   </StudentPointsContext.Provider>
                 </div>
               </main>
 
-              <Colophon showReportLink={showReportLink} />
+              <Colophon showReportLink={showReportLink} onOpenGuide={onboarding.replay} />
             </div>
           </div>
 
@@ -287,6 +307,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             onClose={handleCloseSheet}
             returnFocusTo={sheetTriggerRef}
           />
+          {onboarding.guide}
         </div>
       </ShellHeaderContext.Provider>
     </WorkspaceContext.Provider>

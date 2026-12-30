@@ -47,6 +47,7 @@ pub struct Book {
     pub publication_year: Option<String>,
     pub isbn: Option<String>,
     pub source_url: Option<String>,
+    #[serde(serialize_with = "super::description::serialize")]
     pub description: Option<String>,
     pub recommendation_note: Option<String>,
     #[sqlx(json)]
@@ -64,6 +65,7 @@ pub struct StudentBook {
     pub authors: Option<String>,
     pub isbn: Option<String>,
     pub source_url: Option<String>,
+    #[serde(serialize_with = "super::description::serialize")]
     pub description: Option<String>,
     pub recommendation_note: Option<String>,
 }
@@ -285,17 +287,29 @@ pub struct BookWork {
 }
 
 // A single statement observes a consistent work and edition snapshot.
+macro_rules! work_select_sql {
+    ($tail:expr) => {
+        concat!(
+            "SELECT w.*, COALESCE((SELECT jsonb_agg(to_jsonb(b) ORDER BY b.created_at,b.id) FROM books b WHERE b.work_id=w.id),'[]'::jsonb) AS editions FROM book_works w ",
+            $tail
+        )
+    };
+}
 
 pub async fn list_works(pool: &PgPool, query: Option<&str>) -> Result<Vec<BookWork>, sqlx::Error> {
-    sqlx::query_as("SELECT w.*, COALESCE((SELECT jsonb_agg(to_jsonb(b) ORDER BY b.created_at,b.id) FROM books b WHERE b.work_id=w.id),'[]'::jsonb) AS editions FROM book_works w WHERE ($1::text IS NULL OR strpos(lower(w.title),lower($1))>0 OR EXISTS (SELECT 1 FROM books b WHERE b.work_id=w.id AND (strpos(lower(b.title),lower($1))>0 OR strpos(lower(COALESCE(b.authors,'')),lower($1))>0))) ORDER BY w.created_at DESC,w.id")
-        .bind(query).fetch_all(pool).await
+    sqlx::query_as(work_select_sql!(
+        "WHERE ($1::text IS NULL OR strpos(lower(w.title),lower($1))>0 OR EXISTS (SELECT 1 FROM books b WHERE b.work_id=w.id AND (strpos(lower(b.title),lower($1))>0 OR strpos(lower(COALESCE(b.authors,'')),lower($1))>0))) ORDER BY w.created_at DESC,w.id"
+    ))
+    .bind(query)
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn get_work<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     id: Uuid,
 ) -> Result<Option<BookWork>, sqlx::Error> {
-    sqlx::query_as("SELECT w.*, COALESCE((SELECT jsonb_agg(to_jsonb(b) ORDER BY b.created_at,b.id) FROM books b WHERE b.work_id=w.id),'[]'::jsonb) AS editions FROM book_works w WHERE w.id=$1")
+    sqlx::query_as(work_select_sql!("WHERE w.id=$1"))
         .bind(id)
         .fetch_optional(executor)
         .await
@@ -315,8 +329,12 @@ pub async fn topic_books<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     topic_id: Uuid,
 ) -> Result<Vec<BookWork>, sqlx::Error> {
-    sqlx::query_as("SELECT w.*, COALESCE((SELECT jsonb_agg(to_jsonb(b) ORDER BY b.created_at,b.id) FROM books b WHERE b.work_id=w.id),'[]'::jsonb) AS editions FROM book_works w JOIN topic_books tb ON tb.book_id=w.id WHERE tb.topic_id=$1 ORDER BY w.title,w.id")
-        .bind(topic_id).fetch_all(executor).await
+    sqlx::query_as(work_select_sql!(
+        "JOIN topic_books tb ON tb.book_id=w.id WHERE tb.topic_id=$1 ORDER BY w.title,w.id"
+    ))
+    .bind(topic_id)
+    .fetch_all(executor)
+    .await
 }
 
 pub async fn activity_books<'e>(
@@ -324,8 +342,13 @@ pub async fn activity_books<'e>(
     activity_id: Uuid,
     topic_id: Uuid,
 ) -> Result<Vec<BookWork>, sqlx::Error> {
-    sqlx::query_as("SELECT w.*, COALESCE((SELECT jsonb_agg(to_jsonb(b) ORDER BY b.created_at,b.id) FROM books b WHERE b.work_id=w.id),'[]'::jsonb) AS editions FROM book_works w JOIN activity_topic_books ab ON ab.book_id=w.id WHERE ab.activity_id=$1 AND ab.topic_id=$2 ORDER BY w.title,w.id")
-        .bind(activity_id).bind(topic_id).fetch_all(executor).await
+    sqlx::query_as(work_select_sql!(
+        "JOIN activity_topic_books ab ON ab.book_id=w.id WHERE ab.activity_id=$1 AND ab.topic_id=$2 ORDER BY w.title,w.id"
+    ))
+    .bind(activity_id)
+    .bind(topic_id)
+    .fetch_all(executor)
+    .await
 }
 
 /// Acquire before topic/activity/work/edition row locks in any catalog/list write transaction.

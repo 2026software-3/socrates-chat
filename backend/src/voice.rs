@@ -1,13 +1,18 @@
 //! 辨識完成或失敗後即丟棄，不寫入資料庫、磁碟或日誌。
 
+pub(crate) mod admin_common;
 pub(crate) mod admin_nodes;
 pub(crate) mod admin_service_nodes;
 pub mod cascade;
-pub(crate) mod node_relay;
+pub(crate) mod node_health;
+#[doc(hidden)]
+pub mod node_relay;
 pub mod nodes;
 pub mod orchestrator;
 pub mod sentence;
 pub mod service_nodes;
+pub(crate) mod turn;
+mod upstream;
 pub mod vad;
 
 use std::{
@@ -30,8 +35,14 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    AppState, ai::key_pool::KeyPool, auth::RequireStudent, config::Config, error::ApiError,
+    AppState,
+    ai::{key_pool::KeyPool, read_bounded_body},
+    auth::RequireStudent,
+    config::Config,
+    error::ApiError,
+    mutex::lock,
 };
+use upstream::{MAX_TRANSCRIPT_BYTES, SpeechFormat};
 
 pub const MAX_AUDIO_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_SPEECH_CHARS: usize = 4000;
@@ -43,6 +54,22 @@ const SPEECH_BUSY: ApiError = ApiError::new(
     "speech_busy",
     "語音合成忙碌中，請稍後再試",
 );
+
+pub(crate) fn with_traceparent(req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    match crate::observability::telemetry::current_traceparent() {
+        Some(tp) => req.header(crate::observability::telemetry::TRACEPARENT_HEADER, tp),
+        None => req,
+    }
+}
+
+pub(crate) fn parse_iso_language(lang: &str) -> Option<&'static str> {
+    match lang {
+        "zh-TW" => Some("zh"),
+        "en" => Some("en"),
+        "es" => Some("es"),
+        _ => None,
+    }
+}
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -106,8 +133,7 @@ pub(crate) struct SpeechSlots(Mutex<HashSet<Uuid>>);
 
 impl SpeechSlots {
     fn acquire(self: &Arc<Self>, user: Uuid) -> Option<SpeechSlot> {
-        let mut users = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        users.insert(user).then(|| SpeechSlot {
+        lock(&self.0).insert(user).then(|| SpeechSlot {
             slots: self.clone(),
             user,
         })
@@ -121,8 +147,7 @@ struct SpeechSlot {
 
 impl Drop for SpeechSlot {
     fn drop(&mut self) {
-        let mut users = self.slots.0.lock().unwrap_or_else(|e| e.into_inner());
-        users.remove(&self.user);
+        lock(&self.slots.0).remove(&self.user);
     }
 }
 
@@ -141,10 +166,7 @@ pub struct OpenAiVoice {
 impl OpenAiVoice {
     pub fn from_config(c: &Config) -> Self {
         Self {
-            http: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(30))
-                .build()
-                .unwrap_or_default(),
+            http: upstream::client(std::time::Duration::from_secs(30)),
             base_url: c.openai_base_url.trim_end_matches('/').to_string(),
             stt_base_url: c
                 .openai_stt_base_url
@@ -199,15 +221,14 @@ impl VoiceProvider for OpenAiVoice {
             .part("file", part)
             .text("model", model.to_string())
             .text("language", language.to_string());
-        let mut req = self
+        let req = self
             .http
             .post(format!("{}/audio/transcriptions", self.stt_base_url))
             .multipart(form);
-        if let Some(lease) = &lease {
-            req = req.bearer_auth(&lease.key);
-        } else if let Some(tp) = crate::observability::telemetry::current_traceparent() {
-            req = req.header(crate::observability::telemetry::TRACEPARENT_HEADER, tp);
-        }
+        let req = match &lease {
+            Some(lease) => req.bearer_auth(&lease.key),
+            None => with_traceparent(req),
+        };
         let res = req
             .send()
             .await
@@ -219,7 +240,10 @@ impl VoiceProvider for OpenAiVoice {
                 crate::ai::AiError::response(res).await,
             ));
         }
-        let v: serde_json::Value = res.json().await.map_err(|_| VoiceError::Failed)?;
+        let body = read_bounded_body(res, MAX_TRANSCRIPT_BYTES)
+            .await
+            .ok_or(VoiceError::Failed)?;
+        let v: serde_json::Value = serde_json::from_slice(&body).map_err(|_| VoiceError::Failed)?;
         v["text"]
             .as_str()
             .map(|t| t.trim().to_string())
@@ -235,31 +259,23 @@ impl VoiceProvider for OpenAiVoice {
                 Some(self.keys.acquire().ok_or(VoiceError::Failed)?),
             ),
         };
-        let body = if self.tts_base_url.is_some() {
-            json!({
-                "model": model,
-                "voice": self.tts_voice,
-                "input": text,
-                "language": language,
-                "response_format": "mp3",
-            })
-        } else {
-            json!({
-                "model": model,
-                "voice": self.tts_voice,
-                "input": text,
-                "response_format": "mp3",
-            })
-        };
-        let mut req = self
+        let mut body = json!({
+            "model": model,
+            "voice": self.tts_voice,
+            "input": text,
+            "response_format": "mp3",
+        });
+        if self.tts_base_url.is_some() {
+            body["language"] = json!(language);
+        }
+        let req = self
             .http
             .post(format!("{base_url}/audio/speech"))
             .json(&body);
-        if let Some(lease) = &lease {
-            req = req.bearer_auth(&lease.key);
-        } else if let Some(tp) = crate::observability::telemetry::current_traceparent() {
-            req = req.header(crate::observability::telemetry::TRACEPARENT_HEADER, tp);
-        }
+        let req = match &lease {
+            Some(lease) => req.bearer_auth(&lease.key),
+            None => with_traceparent(req),
+        };
         let res = req
             .send()
             .await
@@ -271,10 +287,9 @@ impl VoiceProvider for OpenAiVoice {
                 crate::ai::AiError::response(res).await,
             ));
         }
-        res.bytes()
+        read_bounded_body(res, SpeechFormat::Mp3.max_bytes(text))
             .await
-            .map(Vec::from)
-            .map_err(|_| VoiceError::Failed)
+            .ok_or(VoiceError::Failed)
     }
 
     async fn speak_openai_fallback(
@@ -284,19 +299,17 @@ impl VoiceProvider for OpenAiVoice {
         api_key: &str,
         model: &str,
     ) -> Result<Vec<u8>, VoiceError> {
-        let mut req = self
-            .http
-            .post(format!("{}/audio/speech", self.base_url))
-            .bearer_auth(api_key)
-            .json(&json!({
-                "model": model,
-                "voice": self.tts_voice,
-                "input": text,
-                "response_format": "mp3",
-            }));
-        if let Some(tp) = crate::observability::telemetry::current_traceparent() {
-            req = req.header(crate::observability::telemetry::TRACEPARENT_HEADER, tp);
-        }
+        let req = with_traceparent(
+            self.http
+                .post(format!("{}/audio/speech", self.base_url))
+                .bearer_auth(api_key)
+                .json(&json!({
+                    "model": model,
+                    "voice": self.tts_voice,
+                    "input": text,
+                    "response_format": "mp3",
+                })),
+        );
         let res = req
             .send()
             .await
@@ -307,10 +320,9 @@ impl VoiceProvider for OpenAiVoice {
                 crate::ai::AiError::response(res).await,
             ));
         }
-        res.bytes()
+        read_bounded_body(res, SpeechFormat::Mp3.max_bytes(text))
             .await
-            .map(Vec::from)
-            .map_err(|_| VoiceError::Failed)
+            .ok_or(VoiceError::Failed)
     }
 
     fn self_hosted_speech(&self) -> bool {
@@ -362,15 +374,6 @@ async fn observe_voice<T>(
         result
     })
     .await
-}
-
-fn iso_language(lang: &str) -> Option<&'static str> {
-    match lang {
-        "zh-TW" => Some("zh"),
-        "en" => Some("en"),
-        "es" => Some("es"),
-        _ => None,
-    }
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -439,7 +442,7 @@ pub(crate) async fn transcribe(
     headers: HeaderMap,
     body: AudioBody,
 ) -> Result<Json<Transcript>, ApiError> {
-    let language = iso_language(&q.language).ok_or(ApiError::invalid_language())?;
+    let language = parse_iso_language(&q.language).ok_or(ApiError::invalid_language())?;
     let mime = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -491,7 +494,7 @@ pub(crate) async fn speech(
     State(state): State<AppState>,
     Json(b): Json<SpeechBody>,
 ) -> Result<Response, ApiError> {
-    let language = iso_language(&b.language).ok_or(ApiError::invalid_language())?;
+    let language = parse_iso_language(&b.language).ok_or(ApiError::invalid_language())?;
     let text = b.text.trim();
     if text.is_empty() || text.chars().count() > MAX_SPEECH_CHARS {
         return Err(ApiError::bad_request("invalid_text", "文字長度不符"));

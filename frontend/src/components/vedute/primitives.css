@@ -1,4 +1,4 @@
-:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast) {
+:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast, .vedute-work-toggle, .vedute-work-panel) {
   --vedute-motion: 320ms cubic-bezier(.2, .7, .2, 1);
   --vedute-fade: 250ms ease;
 }
@@ -212,6 +212,11 @@ span:has(> .vedute-switch:disabled) + .vedute-label.type-switch-label {
   background-position: left bottom;
   background-size: 0 var(--vedute-field-focus), 100% var(--vedute-field-rule);
   transition: background-size var(--vedute-motion);
+}
+
+/* Edge 自帶的顯示密碼按鈕，和我們的重複 */
+.vedute-password::-ms-reveal {
+  display: none;
 }
 
 .vedute-input::placeholder,
@@ -604,7 +609,14 @@ textarea.vedute-dialogue-input {
 }
 
 .vedute-info-hint {
-  @apply -mx-1.5 -my-3.5 inline-flex size-11 shrink-0 cursor-help items-center justify-center align-middle;
+  @apply -mx-1.5 -my-3.5 inline-flex size-11 shrink-0 cursor-help items-center justify-center;
+  /* 接在文字後面時對齊中文字的中心（基線上 0.38em）；圖示高 16，底邊往下退一半。flex 列裡不受影響。 */
+  vertical-align: calc(0.38em - --spacing(2));
+}
+
+/* 大標題的字在行框裡略低，和標題並排時圖示下移 1px 才置中。 */
+:is(h1, .type-h2, .type-h3) + .vedute-info-hint {
+  @apply translate-y-px;
 }
 
 .vedute-info-hint[data-standalone] {
@@ -620,11 +632,65 @@ textarea.vedute-dialogue-input {
 }
 
 .vedute-info-hint-content {
-  @apply type-note z-50 max-w-xs border border-ink bg-paper px-3 py-2 text-ink;
+  @apply type-note z-50 border border-ink bg-paper px-3 py-2 text-ink;
+  /* 螢幕比 20rem 窄時（例如 320 寬）縮到可用寬度，不超出畫面 */
+  max-width: min(var(--container-xs), var(--radix-tooltip-content-available-width));
+}
+
+/* 純圖示按鈕的名稱提示：外層的上下內距蓋住與按鈕之間的空隙，滑鼠移到提示上時不會中斷。
+   對話框開著時 body 不收指標事件，這裡要自己打開。 */
+.vedute-icon-tooltip {
+  @apply pointer-events-auto z-50 max-w-xs py-1.5;
+}
+
+.vedute-icon-tooltip > span {
+  @apply type-note block border border-ink bg-paper px-2 py-1 text-ink wrap-anywhere;
 }
 
 .vedute-title-link {
   /* 可點的標題與姓名：平常不加底線，滑鼠移上或鍵盤聚焦才出現紅粉筆底線。
      行內連結的上下內距不影響排版，只把觸控範圍撐到 44 以上 */
   @apply py-2.5 decoration-chalk decoration-1 underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk;
+}
+
+/* 作品列的版本：展開與收合都看得出內容從哪裡來、收到哪裡去 */
+.vedute-work-toggle > svg {
+  transition: rotate var(--vedute-motion);
+}
+
+.vedute-work-toggle[data-state="open"] > svg {
+  rotate: 90deg;
+}
+
+.vedute-work-panel {
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.vedute-work-panel[data-state="open"] {
+  animation: vedute-work-open var(--vedute-motion);
+}
+
+.vedute-work-panel[data-state="closed"] {
+  animation: vedute-work-close var(--vedute-motion);
+}
+
+@keyframes vedute-work-open {
+  from { height: 0; opacity: 0; }
+  to { height: var(--radix-collapsible-content-height); opacity: 1; }
+}
+
+@keyframes vedute-work-close {
+  from { height: var(--radix-collapsible-content-height); opacity: 1; }
+  to { height: 0; opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vedute-work-toggle > svg {
+    transition: none;
+  }
+
+  .vedute-work-panel[data-state] {
+    animation: none;
+  }
 }

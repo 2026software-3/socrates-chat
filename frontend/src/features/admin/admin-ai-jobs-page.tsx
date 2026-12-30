@@ -121,11 +121,10 @@ export function AdminAiJobsPage() {
     <div className="space-y-6">
       <PageHeader
         title={t('admin.aiJobs.title')}
-        description={t('admin.aiJobs.intro')}
+        hint={t('admin.aiJobs.intro')}
         actions={<AutoRefreshControl loading={view.loading} onRefresh={view.reload} />}
       />
 
-      <p className="type-note border-l border-caeruleum py-1 pl-3 text-ink-soft">{t('admin.aiJobs.privacy')}</p>
 
       {view.data ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

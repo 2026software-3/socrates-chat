@@ -6,10 +6,12 @@ import { CarvedInscription } from './carved-inscription'
 
 export type BackHeaderProps = {
   backTo: string
+  /** 返回時一併帶回的頁面位置。 */
+  backState?: unknown
   backLabel: string
   title: ReactNode
   numeral: string
-  latin: string
+  inscription: string
   detail?: string
   trailing?: ReactNode
   /** Renders title as `<h1>` when the page itself does not render an `<h1>`. */
@@ -19,10 +21,11 @@ export type BackHeaderProps = {
 
 export function BackHeader({
   backTo,
+  backState,
   backLabel,
   title,
   numeral,
-  latin,
+  inscription,
   detail,
   trailing,
   asHeading = false,
@@ -32,6 +35,7 @@ export function BackHeader({
 
   return (
     <header
+      data-guide-shell="top"
       className={cn(
         'sticky top-0 z-20 flex min-h-14 shrink-0 items-center gap-2 border-b border-ink bg-paper px-3 py-2.5 md:gap-4 md:px-10 md:py-6',
         className,
@@ -39,6 +43,7 @@ export function BackHeader({
     >
       <Link
         to={backTo}
+        state={backState}
         className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 px-1 text-ink no-underline hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk"
       >
         <ArrowLeft aria-hidden="true" className="size-6 shrink-0" />
@@ -61,8 +66,8 @@ export function BackHeader({
           {numeral}
         </span>
         <CarvedInscription
-          text={latin}
-          animateKey={`focus-${numeral}-${latin}`}
+          text={inscription}
+          animateKey={`focus-${numeral}-${inscription}`}
           variant="back"
           className="hidden md:inline"
         />

@@ -33,9 +33,6 @@ const PUBLIC: [&str; 7] = [
     "POST /api/auth/logout",
 ];
 
-/// 路徑帶 id，但不屬於某位教師或學生的資源（題庫、書庫、商店、任務為全域，S-14）。
-/// 造型路徑的編號是自己的第幾套，指不到別人的造型。
-/// 管理端點由角色矩陣保證只有管理者能用。
 const SHARED_PREFIXES: [&str; 7] = [
     "/api/admin/",
     "/api/book-works/",
@@ -46,11 +43,9 @@ const SHARED_PREFIXES: [&str; 7] = [
     "/api/topics/",
 ];
 
-/// 不會回一般 JSON 的 GET：WebSocket、SSE 與導向 Google。
-const NOT_CRAWLED: [&str; 4] = [
+const NOT_CRAWLED: [&str; 3] = [
     "/api/auth/google/callback",
     "/api/auth/google/link",
-    "/api/conversations/{id}/stream",
     "/api/conversations/{id}/voice",
 ];
 

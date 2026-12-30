@@ -19,7 +19,7 @@ export function LoadMore({
   if (!hasMore) return null
   return (
     <div>
-      <Button variant="outline" disabled={loading} onClick={onLoadMore}>
+      <Button type="button" variant="outline" disabled={loading} onClick={onLoadMore}>
         {loading ? t('common.loadingMore') : t('common.loadMore')}
       </Button>
     </div>

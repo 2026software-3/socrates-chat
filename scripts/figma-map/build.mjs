@@ -48,9 +48,9 @@ export function normalize(name) {
   s = s.replace(/^\[02\] RWD｜(Tablet|Mobile)｜/, '')
   s = s.replace(/^(桌機|平板|手機)｜/, '')
   s = s.replace(/^Entry · [DTM](\d) /, '$1 ')
-  s = s.replace(/^([SRE]\d+(?:-\d)?)-[tm](?![A-Za-z0-9])/, '$1')
-  s = s.replace(/^([SRE]\d+)｜(桌面|平板|手機)・/, '$1 · ')
-  s = s.replace(/^([SRE]\d+(?:-\d)?)\.?\s*/, '$1 ')
+  s = s.replace(/^([SREG]\d+(?:-\d)?)-[tm](?![A-Za-z0-9])/, '$1')
+  s = s.replace(/^([SREG]\d+)｜(桌面|平板|手機)・/, '$1 · ')
+  s = s.replace(/^([SREG]\d+(?:-\d)?)\.?\s*/, '$1 ')
   s = s.replace(/（(桌機|平板|手機)）$/, '')
   s = s.replace(/ · (平板|手機)$/, '')
   s = s.replace(/\s*·\s*/g, ' · ')
@@ -308,7 +308,11 @@ for (const path of actualRoutes) {
 const doc = lines.join('\n')
 if (process.argv.includes('--check')) {
   const current = existsSync(outPath) ? readFileSync(outPath, 'utf8') : ''
-  if (current !== doc) problems.push('docs/design/figma-map.md 不是最新的，請執行 node scripts/figma-map/build.mjs')
+  if (current !== doc) {
+    problems.push(
+      'docs/design/figma-map.md 和產生的內容不同。不要手改這份文件：要改對照就改 scripts/figma-map/screens.mjs，Figma 有新畫面就重新匯出 scripts/figma-map/frames/，再執行 node scripts/figma-map/build.mjs',
+    )
+  }
 } else {
   writeFileSync(outPath, doc)
   console.log(`已寫入 ${outPath}`)

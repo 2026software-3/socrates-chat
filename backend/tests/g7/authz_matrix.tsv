@@ -1,4 +1,5 @@
 operation	outsider	student	teacher	admin
+POST /api/admin/students/{id}/points	-	-	-	yes
 GET /api/achievements	-	yes	-	-
 GET /api/activities	-	-	yes	yes
 POST /api/activities	-	-	yes	yes
@@ -124,7 +125,7 @@ POST /api/conversations/{id}/radar/retry	-	yes	-	-
 GET /api/conversations/{id}/recommendations	-	yes	-	-
 POST /api/conversations/{id}/recommendations	-	yes	-	-
 POST /api/conversations/{id}/recommendations/retry	-	yes	-	-
-GET /api/conversations/{id}/stream	-	yes	-	-
+POST /api/conversations/{id}/stream	-	yes	-	-
 GET /api/conversations/{id}/summary	-	yes	-	-
 POST /api/conversations/{id}/summary/retry	-	yes	-	-
 POST /api/conversations/{id}/unarchive	-	yes	-	-
@@ -140,6 +141,7 @@ GET /api/notifications	-	yes	yes	-
 POST /api/notifications/{id}/read	-	yes	yes	-
 GET /api/outfits	-	yes	-	-
 PUT /api/outfits/{number}	-	yes	-	-
+PUT /api/outfits/{number}/active	-	yes	-	-
 GET /api/parts	-	yes	-	-
 POST /api/parts/{id}/purchase	-	yes	-	-
 GET /api/points	-	yes	-	-
@@ -148,6 +150,7 @@ GET /api/points/history	-	yes	-	-
 DELETE /api/students/{email}	-	-	yes	yes
 PUT /api/students/{id}/student-number	-	-	yes	yes
 GET /api/summaries	-	-	yes	yes
+GET /api/summaries/{id}/insights	-	-	yes	yes
 GET /api/summaries/{id}/messages	-	-	yes	yes
 POST /api/summaries/{id}/translation	-	-	yes	-
 GET /api/tasks	-	yes	-	-

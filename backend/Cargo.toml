@@ -11,7 +11,7 @@ async-trait = "0.1.92"
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
-# 不用內建的 reqwest 0.12：HTTP 呼叫由 auth::identity 轉接到本專案的 reqwest
+# HTTP 呼叫由 auth::identity 轉接到本專案的 reqwest
 openidconnect = { version = "4.1.0", default-features = false }
 rand = "0.10.3"
 serde_json = "1.0.151"
@@ -40,13 +40,14 @@ rustls-platform-verifier = "0.7"
 ndarray = "0.17"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-24"] }
 rustfft = "6"
-# 只開 rustls（沿用 reqwest 的 aws-lc-rs），不拉 openssl／native-tls。
+# 只開 rustls（沿用 reqwest 的 aws-lc-rs）。
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "rustls", "aws-lc-rs", "webpki-roots"] }
 genai = "=0.7.7"
 # AI 回覆語言檢驗（S-12.1 每回合語言）：lingua（Apache-2.0）只載入中、英、西三種模型；
 # hanconv（MIT，字典為 OpenCC 的 Apache-2.0）檢查繁體中文回覆是否混入簡體字。
 lingua = { version = "1.8", default-features = false, features = ["chinese", "english", "spanish"] }
 hanconv = "0.6"
+html5gum = "0.9.2"
 
 [dev-dependencies]
 # start_paused：重試測試用虛擬時鐘，不靠真實等待

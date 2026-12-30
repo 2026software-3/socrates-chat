@@ -49,7 +49,7 @@ export function NotificationBanner() {
               {timeFormat.format(new Date(notice.created_at))}
             </time>
           </AlertDescription>
-          <Button variant="ghost" size="icon-sm" className="-my-1 -mr-1 shrink-0" disabled={busy} aria-label={t('notifications.dismiss')} onClick={() => void dismiss(notice.id)}>
+          <Button type="button" variant="ghost" size="icon-sm" className="-my-1 -mr-1 shrink-0" disabled={busy} aria-label={t('notifications.dismiss')} onClick={() => void dismiss(notice.id)}>
             <X aria-hidden />
           </Button>
         </Alert>

@@ -11,6 +11,8 @@ rules:
     ignore:
       # 只讀 base 分支的腳本，不 checkout 也不執行 PR 的程式碼
       - project-status.yml
+      # 同上；審查事件由沒有權限的 approval-review.yml 轉發，只取 commit SHA
+      - approval.yml
       # 只 checkout main，且先驗證留言者有寫入權限，才進入有密鑰的 job
       - staging-bot-mention.yml
       # 只接受本 repo staging 分支上成功的部署，腳本取自 main
