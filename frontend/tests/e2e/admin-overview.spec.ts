@@ -75,8 +75,13 @@ test('each status reads as working, failing or unknown', async ({ page }) => {
 test('the unparseable output note opens on its own and the rest of the row still leads on', async ({ page }) => {
   await useScenario(page, 'busy')
   await page.goto('/admin')
-  const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: /AI 輸出無法解析/ }) })
+  const row = page.getByRole('region', { name: '整體狀態' }).getByRole('listitem').filter({ has: page.getByRole('link', { name: /AI 輸出無法解析/ }) })
   const hint = row.getByRole('button', { name: 'AI 輸出無法解析說明' })
+  // 捲動會關掉提示；手機上圖示可能在底部導覽列後面，click() 會自己再捲一次。先捲到中央，等捲動事件送完再點
+  await hint.evaluate((el) => new Promise<void>((done) => {
+    el.scrollIntoView({ block: 'center' })
+    requestAnimationFrame(() => requestAnimationFrame(() => done()))
+  }))
   const box = (await hint.boundingBox())!
   expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
 
