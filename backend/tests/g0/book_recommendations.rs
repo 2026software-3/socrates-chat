@@ -4055,6 +4055,32 @@ async fn on_demand_books_require_owner_and_one_explicit_request(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_student_who_also_teaches_still_gets_their_own_recommendations(pool: PgPool) {
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([COVERED].into()),
+        ..ScriptedAi::default()
+    });
+    let (app, actors, conv) = fixture(&pool, ai, Arc::new(Sources::default())).await;
+    let book = seed_book(&pool, None, "公平的原則", Some("zh")).await;
+    put_on_activity_list(&pool, &conv, book.work_id).await;
+    let promoted = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/admin/teachers",
+            Some(&actors.admin),
+            Some(json!({"email": "student@example.com"})),
+        ),
+    )
+    .await;
+    assert_eq!(promoted.status(), StatusCode::NO_CONTENT);
+
+    finish_dialogue(&app, &actors, &conv).await;
+
+    assert_eq!(settled(&app, &actors, &conv).await["status"], "ready");
+}
+
+#[sqlx::test]
 async fn translated_author_review_preserves_full_names_for_only_this_edition(pool: PgPool) {
     let mut b = external("Google Books", "合成問題", "zh");
     b.authors = Some("合成・作者（Synthetic Writer）".into());

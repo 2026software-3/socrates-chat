@@ -47,7 +47,7 @@ pub fn routes(
 ) -> Router<AppState> {
     Router::new()
         .route("/api/auth/google/login", get(login))
-        .route("/api/auth/google/link", get(link_start))
+        .route("/api/auth/google/link", post(link_start))
         .route("/api/auth/google/callback", get(callback))
         .route(
             "/api/auth/login",

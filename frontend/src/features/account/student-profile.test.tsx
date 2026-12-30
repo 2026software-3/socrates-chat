@@ -25,7 +25,7 @@ function mockStudent(overrides: Partial<Me> = {}, { patch }: { patch?: (body: { 
     },
   )
   const patches: unknown[] = []
-  const deletes: string[] = []
+  const deletes: unknown[] = []
   server.use(
     http.get('/api/me', () => HttpResponse.json(me)),
     http.get('/api/dashboard/me', () =>
@@ -48,8 +48,8 @@ function mockStudent(overrides: Partial<Me> = {}, { patch }: { patch?: (body: { 
       me = { ...me, display_name: body.display_name }
       return HttpResponse.json(me)
     }),
-    http.delete('/api/me/google-link', () => {
-      deletes.push('x')
+    http.delete('/api/me/google-link', async ({ request }) => {
+      deletes.push(await request.json())
       me = { ...me, email: null }
       return new HttpResponse(null, { status: 204 })
     }),
@@ -180,7 +180,7 @@ describe('student security settings', () => {
     mockStudent({ email: null })
     await open()
     expect(within(security()).getByText('尚未連結 Google 帳號')).toBeInTheDocument()
-    expect(within(security()).getByRole('link', { name: '連結 Google 帳號' })).toHaveAttribute('href', '/api/auth/google/link')
+    expect(within(security()).getByRole('button', { name: '連結 Google 帳號' })).toBeInTheDocument()
     expect(within(security()).queryByRole('button', { name: '取消連結' })).not.toBeInTheDocument()
   })
 
@@ -188,7 +188,27 @@ describe('student security settings', () => {
     mockStudent()
     await open()
     expect(within(security()).getByText('mine@example.com')).toBeInTheDocument()
-    expect(within(security()).getByRole('link', { name: '改連結其他 Google 帳號' })).toHaveAttribute('href', '/api/auth/google/link')
+    expect(within(security()).getByRole('button', { name: '改連結其他 Google 帳號' })).toBeInTheDocument()
+  })
+
+  it('asks for the current password before linking and stays in the dialog when it is wrong', async () => {
+    mockStudent({ email: null })
+    const sent: unknown[] = []
+    server.use(
+      http.post('/api/auth/google/link', async ({ request }) => {
+        sent.push(await request.json())
+        return apiError(400, 'invalid_current_password')
+      }),
+    )
+    await open()
+    await userEvent.click(within(security()).getByRole('button', { name: '連結 Google 帳號' }))
+    const dialog = await screen.findByRole('alertdialog', { name: '連結前先確認密碼' })
+    const submit = within(dialog).getByRole('button', { name: '前往 Google' })
+    expect(submit).toBeDisabled()
+    await userEvent.type(within(dialog).getByLabelText('目前密碼'), 'synthetic-wrong{Enter}')
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('目前密碼不正確。')
+    expect(submit).toBeEnabled()
+    expect(sent).toEqual([{ current_password: 'synthetic-wrong' }])
   })
 
   it('explains what unlinking means in a dialog before unlinking, then shows the unlinked state', async () => {
@@ -201,10 +221,13 @@ describe('student security settings', () => {
     expect(within(dialog).getByText(/只能用學號和密碼登入/)).toBeInTheDocument()
     expect(within(dialog).getByText('這個信箱會從你的帳號移除。')).toBeInTheDocument()
 
-    await userEvent.click(within(dialog).getByRole('button', { name: '確定取消連結' }))
+    const confirm = within(dialog).getByRole('button', { name: '確定取消連結' })
+    expect(confirm).toBeDisabled()
+    await userEvent.type(within(dialog).getByLabelText('目前密碼'), 'synthetic-password')
+    await userEvent.click(confirm)
     expect(await within(security()).findByText('尚未連結 Google 帳號')).toBeInTheDocument()
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    expect(deletes).toHaveLength(1)
+    expect(deletes).toEqual([{ current_password: 'synthetic-password' }])
     expect(toastText()).toContain('已取消連結 Google 帳號。')
   })
 
@@ -235,6 +258,7 @@ describe('student security settings', () => {
     await open()
     await userEvent.click(within(security()).getByRole('button', { name: '取消連結' }))
     const dialog = await screen.findByRole('alertdialog')
+    await userEvent.type(within(dialog).getByLabelText('目前密碼'), 'synthetic-password')
     await userEvent.click(within(dialog).getByRole('button', { name: '確定取消連結' }))
     expect(await within(dialog).findByRole('alert')).not.toHaveTextContent(/^$/)
     expect(screen.getByRole('alertdialog')).toBeInTheDocument()

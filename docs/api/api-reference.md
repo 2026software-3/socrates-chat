@@ -88,7 +88,7 @@
 修課名單屬於教室（S-14、S-01.4）；名單端點的路徑都帶教室 ID，由教室的建立者或管理者操作。其他教師存取他人的教室，與教室不存在、ID 格式不正確一律回相同的 `404 not_found`；學生、名單外帳號回 `403`，未登入回 `401`。
 
 - `GET /api/classrooms/{id}/roster?limit=&cursor=`：該教室名單，依帳號 UUID 排序分頁，項目為 `{ "id": "<帳號 UUID>", "email": "..." | null, "student_number": "<大寫學號>", "display_name": "..." }`（`display_name` 與學生列表相同，是學生目前的顯示名稱，預設為匯入姓名，S-08.2）；排序鍵不隨電子郵件變動；原本以電子郵件為鍵的游標失效，請重新從第一頁開始。
-- `POST /api/classrooms/{id}/roster/import`：`{ text }` → `{ added, existing, errors, invalid, credentials }`。`added`／`existing` 是相對這間教室新增／已存在的名單筆數；匯入沒有電子郵件欄，不會設定或修改任何帳號的電子郵件；一次最多 500 位學生，超過回 `400 roster_too_large`，不匯入任何人；`errors` 是錯誤總筆數，`invalid`（只列前 20 筆）為 `{ line, reason }` 陣列，原因為 `missing_fields` 或 `invalid_format`（包含多出欄位，例如舊格式的電子郵件欄），不回顯姓名、學號。`credentials` 包含 `{ student_number, temporary_password }`，僅本次新建帳號回傳，回應帶 `Cache-Control: no-store`。同一學號可加入多個教室，帳號仍只有一個。
+- `POST /api/classrooms/{id}/roster/import`：`{ text }` → `{ added, existing, errors, invalid, credentials }`。`added`／`existing` 是相對這間教室新增／已存在的名單筆數；匯入沒有電子郵件欄，不會設定或修改任何帳號的電子郵件；一次最多 500 位學生，超過回 `400 roster_too_large`，不匯入任何人；`errors` 是錯誤總筆數，`invalid`（只列前 20 筆）為 `{ line, reason }` 陣列，原因為 `missing_fields`、`invalid_format`（包含多出欄位，例如舊格式的電子郵件欄）或 `classroom_owner`（該學號是這間教室的建立者，S-01.4），不回顯姓名、學號。`credentials` 包含 `{ student_number, temporary_password }`，僅本次新建帳號回傳，回應帶 `Cache-Control: no-store`。同一學號可加入多個教室，帳號仍只有一個。
 - `DELETE /api/classrooms/{id}/roster/{email}`：路徑參數可用學生信箱或帳號 UUID，只移出這間教室；原本就不在這間教室名單內回 `404`。學生仍在其他教室的名單時保有學生權限；不在任何教室名單內時，登入後看到 `403 not_enrolled`（尚未開通）。
 - `GET /api/classrooms/{id}/students?limit=&cursor=&q=`（#333）：該教室名單上的學生與帳號狀態（包含 `student_number` 學號；學生的帳號 UUID 是 `id`；僅該教室的教師與管理者可存取），依帳號 UUID 排序分頁，回 `{ items, next_cursor, total }`。`q` 搜尋電子郵件、學號與顯示名稱（不分大小寫的子字串，前後空白忽略，最多 100 字元；`%`、`_` 當一般字元），由後端對所有頁搜尋，不比對對話內容或其他欄位；空白或過長回 `400 invalid_filter`。`total` 是符合同一個 `q` 的學生總數，每一頁都帶，不受游標影響。舊版以電子郵件為鍵的游標失效，請從第一頁開始。游標綁定產生它時的 `q`（正規化後的雜湊，不含姓名或電子郵件）：換了 `q` 還沿用舊游標回 `400 invalid_cursor`，要從第一頁開始。`completed_conversations` 是該學生在這間教室內已完成的活動對話數，個人練習與其他教室的對話不計入。
 - `GET /api/dashboard/class` 的 `students_total`：教師為自己建立的所有教室內不重複的學生數，管理者為全部教室。
@@ -118,7 +118,7 @@
 
 ## 對話（只有修課名單內的學生）
 
-教師與管理者不參與討論：對話、可選清單、語音與 `/api/dashboard/me` 對教師與管理者一律回 `403 forbidden`（名單外帳號回 `not_enrolled`）。
+不在任何修課名單內的教師與管理者不參與討論：對話、可選清單、語音與 `/api/dashboard/me` 一律回 `403 forbidden`（名單外帳號回 `not_enrolled`）。
 
 - `GET /api/conversations?limit=&cursor=` 依 `updated_at DESC, id ASC` 回 `{ items, next_cursor }`；`updated_at` 表示最後一則訊息的時間，尚無訊息時以 `created_at` 替代。預設 50 筆，limit 必須為 1–200 的整數，否則 400 `invalid_limit`。cursor 使用上一頁的非空 `next_cursor`，最後一頁為 null，損壞的 cursor 回 400 `invalid_cursor`。只查詢本人資料，不含訊息；前端可往前／往後翻頁。預設只列未封存的對話，`?archived=true` 只列已封存的（只接受 `true`／`false`，其他值回 `400 invalid_archived`）；每筆帶 `is_archived`。對話（列表、單場與建立的回應）帶 `classroom_name`（來源教室目前的名稱，教室改名後跟著變；個人練習為 `null`）與 `classroom_archived`（來源教室已封存；個人練習為 `false`），教室刪除時對話一併刪除（S-14）。`?activity_id=` 只列該活動的對話（格式不正確回 `400 invalid_activity_id`），前端用它判斷「已有一場」的對話是否被自己封存。
 - 對話（列表、單場與建立的回應）帶 `conversation_number`（#990，S-08.5）：這位學生的第幾場對話，從 1 起算的整數，供「TAV.」版號使用。建立時保存，之後不隨排序、分頁、篩選、封存或刪除其他對話而改變；號碼可能不連續（刪除的號碼不重用，待確認）。教師與管理者的總結列表、對話原文等回應不帶這個欄位。

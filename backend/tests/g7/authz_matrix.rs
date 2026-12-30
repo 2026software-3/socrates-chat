@@ -43,11 +43,7 @@ const SHARED_PREFIXES: [&str; 7] = [
     "/api/topics/",
 ];
 
-const NOT_CRAWLED: [&str; 3] = [
-    "/api/auth/google/callback",
-    "/api/auth/google/link",
-    "/api/conversations/{id}/voice",
-];
+const NOT_CRAWLED: [&str; 2] = ["/api/auth/google/callback", "/api/conversations/{id}/voice"];
 
 const ENDED: &str = "已結束對話的合成原文甲";
 const ACTIVE: &str = "進行中對話的合成原文乙";

@@ -315,7 +315,7 @@ async fn student_owned_conversation(
     user: &CurrentUser,
     id: Uuid,
 ) -> Result<Conversation, ApiError> {
-    if user.roles.can_teach() {
+    if user.roles.admin {
         return Err(ApiError::forbidden("forbidden", "只提供給學生本人"));
     }
     owned_conversation(state, user.user.id, id).await
@@ -452,7 +452,7 @@ pub(crate) async fn start(
     ),
     ApiError,
 > {
-    if user.roles.can_teach() {
+    if user.roles.admin {
         return Err(ApiError::forbidden("forbidden", "只提供給學生本人"));
     }
     let conversation = owned_conversation(&state, user.user.id, id).await?;

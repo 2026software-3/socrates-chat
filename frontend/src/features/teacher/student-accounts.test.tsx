@@ -160,6 +160,30 @@ describe('E71 standalone student accounts', () => {
     expect(remove).toHaveAttribute('aria-disabled', 'true')
   })
 
+  it('removes the Google link only when the administrator ticks the option for that reset', async () => {
+    mockRoster()
+    const sent: unknown[] = []
+    server.use(http.post('/api/admin/users/reset-password', async ({ request }) => {
+      sent.push(await request.json())
+      return HttpResponse.json({ email: null, temporary_password: 'SYNTHETIC5678' })
+    }))
+    const user = userEvent.setup()
+    renderTeacherPage(<RosterPage />, 'zh-TW', { admin: true })
+    await screen.findByText(email)
+    await user.click(screen.getByRole('button', { name: `${name}的更多操作` }))
+    await user.click(await screen.findByRole('menuitem', { name: '重設密碼' }))
+    const option = await screen.findByRole('checkbox', { name: /一併取消 Google 帳號連結/ })
+    expect(option).not.toBeChecked()
+    await user.click(option)
+    await user.click(screen.getByRole('button', { name: '重設密碼' }))
+    expect(await screen.findByLabelText('臨時密碼')).toHaveValue('SYNTHETIC5678')
+    expect(sent).toEqual([{ email, unlink_google: true }])
+    await user.click(screen.getByRole('button', { name: '我已記下，關閉' }))
+    await user.click(screen.getByRole('button', { name: `${name}的更多操作` }))
+    await user.click(await screen.findByRole('menuitem', { name: '重設密碼' }))
+    expect(await screen.findByRole('checkbox')).not.toBeChecked()
+  })
+
   it('copies the reset result once and clears it on close without claiming email delivery', async () => {
     mockRoster()
     const sent: unknown[] = []

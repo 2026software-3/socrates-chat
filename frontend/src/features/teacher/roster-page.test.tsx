@@ -147,8 +147,8 @@ describe('RosterPage', () => {
         return HttpResponse.json({
           added: 2,
           existing: 1,
-          errors: 1,
-          invalid: [{ line: 4, reason: 'invalid_format' }],
+          errors: 2,
+          invalid: [{ line: 4, reason: 'invalid_format' }, { line: 5, reason: 'classroom_owner' }],
           credentials: [],
         })
       }),
@@ -162,7 +162,9 @@ describe('RosterPage', () => {
     expect(body).toEqual({ text: '甲,12345678A' })
     expect(within(result).getByText('新增：2')).toBeInTheDocument()
     expect(within(result).getByText('已在名單中：1')).toBeInTheDocument()
+    expect(within(result).getByText('未匯入的行數：2')).toBeInTheDocument()
     expect(within(result).getByText(/^第 4 行：格式不正確：每行只能有姓名與學號兩欄/)).toBeInTheDocument()
+    expect(within(result).getByText('第 5 行：教室的建立者不能加入自己的教室。')).toBeInTheDocument()
   })
 
   it('refuses to import empty text', async () => {
@@ -241,7 +243,7 @@ describe('RosterPage', () => {
     await openImport()
     await userEvent.type(screen.getByLabelText('名單（姓名,學號）'), '甲')
     await userEvent.click(screen.getByRole('button', { name: '匯入' }))
-    expect(await screen.findByText('格式不正確的行數：45')).toBeInTheDocument()
+    expect(await screen.findByText('未匯入的行數：45')).toBeInTheDocument()
     expect(screen.getByText('另有 25 行格式不正確。')).toBeInTheDocument()
   })
 

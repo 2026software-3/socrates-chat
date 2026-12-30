@@ -151,6 +151,8 @@ pub enum LinkOutcome {
     /// 信箱或 Google 帳號已屬於另一個帳號，或信箱是教師／管理者的；不揭露是哪一種。
     InUse,
     NotStudent,
+    /// 發起連結的 session 已失效（登出、重設密碼）。
+    SessionEnded,
 }
 
 /// 把已由 Google 證明的信箱與 Google 帳號寫進學號帳號；再次連結會取代原本的。
@@ -159,6 +161,7 @@ pub enum LinkOutcome {
 pub async fn link_google(
     conn: &mut sqlx::PgConnection,
     user_id: Uuid,
+    session_id: Uuid,
     google_sub: &str,
     email: &str,
     admin_emails: &[String],
@@ -175,6 +178,16 @@ pub async fn link_google(
             .await?;
     if is_student != Some(true) {
         return Ok(LinkOutcome::NotStudent);
+    }
+    // 重設密碼會先改 users 再刪 session：取得列鎖後才看，等待 Google 期間失效的 session 不能完成連結
+    let signed_in: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2)")
+            .bind(session_id)
+            .bind(user_id)
+            .fetch_one(&mut *conn)
+            .await?;
+    if !signed_in {
+        return Ok(LinkOutcome::SessionEnded);
     }
     let taken: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM users WHERE id <> $1 AND (email = $2 OR google_sub = $3))
@@ -195,6 +208,14 @@ pub async fn link_google(
         .execute(&mut *conn)
         .await?;
     Ok(LinkOutcome::Linked)
+}
+
+/// 有學號的帳號才能連結與取消連結 Google 帳號。
+pub async fn has_student_number(pool: &PgPool, user_id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT student_id IS NOT NULL FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
 }
 
 /// 取消連結：清除信箱與 Google 帳號，學號與密碼照舊可登入。回傳是否為學號帳號。

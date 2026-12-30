@@ -43,9 +43,14 @@ async fn database_enforces_student_identifier_and_name_invariants(pool: PgPool) 
     .fetch_one(&pool)
     .await
     .unwrap();
+    let without_number: uuid::Uuid =
+        sqlx::query_scalar("INSERT INTO users (email) VALUES ('other@example.com') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     let mut conn = pool.acquire().await.unwrap();
     assert!(
-        socrates_chat_backend::classrooms::roster_store::add_user(&mut conn, room, owner)
+        socrates_chat_backend::classrooms::roster_store::add_user(&mut conn, room, without_number)
             .await
             .is_err()
     );
@@ -280,6 +285,63 @@ async fn second_teacher(app: &axum::Router, admin: &str) -> String {
     .await;
     assert_eq!(response.status(), axum::http::StatusCode::NO_CONTENT);
     login_as(app, "second-teacher", "second@example.com").await
+}
+
+#[sqlx::test]
+async fn a_classroom_owner_cannot_be_imported_into_their_own_classroom(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let number: String =
+        sqlx::query_scalar("SELECT student_id FROM users WHERE email = 'student@example.com'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let response = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/admin/teachers",
+            Some(&a.admin),
+            Some(json!({"email": "student@example.com"})),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), axum::http::StatusCode::NO_CONTENT);
+    let own = create_classroom(&app, &a.student, "助教自己的教室").await;
+    let text = format!("缺學號\n本人,{number}\n甲,12345678A\n缺學號");
+
+    for cookie in [&a.student, &a.admin] {
+        let result = import_text(&app, cookie, &own, &text).await;
+        assert_eq!(result["errors"], 3);
+        assert_eq!(
+            result["invalid"],
+            json!([
+                {"line": 1, "reason": "missing_fields"},
+                {"line": 2, "reason": "classroom_owner"},
+                {"line": 4, "reason": "missing_fields"},
+            ])
+        );
+    }
+    let members: Vec<String> =
+        sqlx::query_scalar("SELECT student_id FROM enrollments WHERE classroom_id = $1::uuid")
+            .bind(&own)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(members, ["12345678A"]);
+    let times_added: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs a JOIN users u ON u.id::text = a.target_email
+         WHERE a.action = 'roster_added' AND u.email = 'student@example.com'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(times_added, 1);
+
+    let elsewhere = create_classroom(&app, &a.teacher, "別人的教室").await;
+    let joined = import_text(&app, &a.teacher, &elsewhere, &format!("本人,{number}")).await;
+    assert_eq!(joined["added"], 1);
+    assert_eq!(joined["errors"], 0);
 }
 
 async fn import_text(
