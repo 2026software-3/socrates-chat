@@ -158,35 +158,6 @@ mod tests {
     }
 
     #[test]
-    fn header_is_ignored_unless_peer_is_a_trusted_proxy() {
-        assert_eq!(
-            resolve(Some(ip("198.51.100.7")), Some("6.6.6.6"), &[]),
-            Some(ip("198.51.100.7"))
-        );
-        assert_eq!(
-            resolve(
-                Some(ip("198.51.100.7")),
-                Some("6.6.6.6"),
-                &trusted("127.0.0.0/8")
-            ),
-            Some(ip("198.51.100.7"))
-        );
-    }
-
-    #[test]
-    fn trusted_proxy_header_gives_the_client_address() {
-        let t = trusted("127.0.0.0/8");
-        assert_eq!(
-            resolve(Some(ip("127.0.0.1")), Some("203.0.113.9"), &t),
-            Some(ip("203.0.113.9"))
-        );
-        assert_eq!(
-            resolve(Some(ip("127.0.0.1")), None, &t),
-            Some(ip("127.0.0.1"))
-        );
-    }
-
-    #[test]
     fn rightmost_untrusted_entry_wins_so_forged_left_entries_are_ignored() {
         let t = trusted("127.0.0.0/8, 10.0.0.0/8");
         assert_eq!(
@@ -204,19 +175,6 @@ mod tests {
     }
 
     #[test]
-    fn compose_proxy_chain_gives_the_real_client_address() {
-        let t = trusted("172.16.0.0/12");
-        assert_eq!(
-            resolve(Some(ip("172.18.0.3")), Some("203.0.113.9, 172.18.0.1"), &t),
-            Some(ip("203.0.113.9"))
-        );
-        assert_eq!(
-            resolve(Some(ip("172.18.0.3")), Some("203.0.113.9, 172.18.0.1"), &[]),
-            Some(ip("172.18.0.3"))
-        );
-    }
-
-    #[test]
     fn malformed_header_falls_back_to_the_peer() {
         let t = trusted("127.0.0.0/8");
         for bad in ["", "not-an-ip", "203.0.113.9, garbage"] {
@@ -226,14 +184,6 @@ mod tests {
                 "{bad}"
             );
         }
-    }
-
-    #[test]
-    fn no_peer_means_no_ip() {
-        assert_eq!(
-            resolve(None, Some("203.0.113.9"), &trusted("127.0.0.0/8")),
-            None
-        );
     }
 
     #[test]

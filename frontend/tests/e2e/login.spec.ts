@@ -23,17 +23,48 @@ test.describe('靜態版（減少動態或沒有 WebGL）', () => {
     await expect(account(page)).toBeFocused()
     await expect(account(page)).toBeInViewport()
     await page.keyboard.press('Tab')
-    await expect(page.getByLabel('密碼')).toBeFocused()
+    await expect(page.getByLabel('密碼', { exact: true })).toBeFocused()
   })
 
   test('密碼錯誤時說明原因，留在原地可以重填', async ({ page }) => {
     await account(page).fill('student@example.com')
-    await page.getByLabel('密碼').fill('wrong-password')
+    await page.getByLabel('密碼', { exact: true }).fill('wrong-password')
     await page.getByRole('button', { name: '登入', exact: true }).click()
     await expect(page.getByRole('alert')).toHaveText('學號、電子郵件或密碼錯誤。')
-    await expect(page.getByLabel('密碼')).toHaveAttribute('aria-invalid', 'true')
+    await expect(page.getByLabel('密碼', { exact: true })).toHaveAttribute('aria-invalid', 'true')
     await expect(page).toHaveURL(/\/login$/)
     await expectNoA11yViolations(page)
+  })
+
+  test('登入成功直接進內頁，沒有轉場，焦點落在主內容', async ({ page, loginAs }) => {
+    await page.addInitScript(() => {
+      new MutationObserver(() => {
+        if (document.querySelector('.entry-passage')) document.documentElement.dataset.passageSeen = ''
+      }).observe(document, { childList: true, subtree: true })
+    })
+    await loginAs('student')
+    await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible()
+    await expect(main(page)).toBeFocused()
+    await expect(page.locator('html')).not.toHaveAttribute('data-passage-seen')
+  })
+
+  test('登入表單在頁面下方，登入後內頁仍從最上面開始', async ({ page, loginAs }) => {
+    await page.setViewportSize({ width: page.viewportSize()!.width, height: 480 }) // 內頁要比畫面高，才看得出有沒有捲動
+    await loginAs('student')
+    await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeGreaterThan(0)
+    expect(await page.evaluate(() => scrollY)).toBe(0)
+  })
+
+  test('眼睛按鈕切換顯示密碼，焦點留在欄位', async ({ page }) => {
+    const password = page.getByLabel('密碼', { exact: true })
+    await password.fill('synthetic-password')
+    await page.getByRole('button', { name: '顯示密碼' }).click()
+    await expect(password).toHaveAttribute('type', 'text')
+    await expect(password).toBeFocused()
+    await expectNoA11yViolations(page)
+    await page.getByRole('button', { name: '隱藏密碼' }).click()
+    await expect(password).toHaveAttribute('type', 'password')
   })
 })
 

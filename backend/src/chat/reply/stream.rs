@@ -5,8 +5,10 @@ use crate::{
     AppState,
     ai::{
         AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, TurnMeta,
-        continuation_instruction, continuation_instruction_structured, json_reply::ReplySplitter,
+        continuation_instruction, continuation_instruction_structured,
+        json_reply::{ReplySplitter, Subject},
         language_retry_instruction,
+        newline_entities::{self, NewlineEntities},
     },
     observability::diagnostics::Failure,
 };
@@ -57,30 +59,24 @@ fn emit(reply: &LiveReply, sent: &mut String, emitted: &mut bool, piece: &str) {
     }
 }
 
-/// 策略模式的緩衝結構化輸出：在整則回覆期限內取完並驗證形狀後再一次送出給學生。
-pub(super) async fn attempt_exploration_buffered(
-    ai: &dyn AiProvider,
-    state: &AppState,
-    reply: &LiveReply,
-    req: &AiRequest,
-) -> Result<(String, TurnMeta), (AiError, bool)> {
-    // Local experiment: one buffered structured completion, under the total
-    // response deadline. No JSON or unvalidated reply is streamed to students.
-    let completion = tokio::time::timeout(
-        state.config.ai_total_timeout,
-        ai.complete_json(crate::exploration_structured::request(req)),
-    )
-    .await
-    .map_err(|_| (AiError::classified(Failure::Timeout), false))?
-    .map_err(|e| (e, false))?;
-    let (text, meta) =
-        crate::exploration_structured::decode(&completion.content).map_err(|e| (e, false))?;
-    reply.delta(&text);
-    Ok((text, meta))
+/// 帳本要求 `next_question` 與回覆裡的問句逐字相同，所以跟回覆做一樣的轉換。
+fn decode_next_question(meta: &mut TurnMeta) {
+    if let Some(serde_json::Value::String(question)) = meta
+        .exploration
+        .as_mut()
+        .and_then(|e| e.pointer_mut("/next_question/text"))
+    {
+        *question = newline_entities::decode(question);
+    }
 }
 
 /// 一次 AI 串流呼叫。失敗時回傳「是否已經送出內容給學生」，決定能不能自動重試。
+/// `after_care`：上一則回覆在關心學生的安危，這時不再用固定的話打斷，讓模型自己接。
 /// 啟用 `lang_guard` 時，語言檢驗攔下會從已送出的地方接續；接續共用同一個完整回覆期限，不會延長一則回覆的總時間。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "一次串流呼叫的各項選項，只有 `generate` 呼叫"
+)]
 pub(super) async fn attempt(
     ai: &dyn AiProvider,
     state: &AppState,
@@ -89,6 +85,7 @@ pub(super) async fn attempt(
     lang_guard: Option<Guard<'_>>,
     scrub: bool,
     schema: Option<crate::ai::ReplySchema>,
+    after_care: bool,
 ) -> Result<(String, TurnMeta), (AiError, bool)> {
     let structured = schema.is_some();
     let start = Instant::now();
@@ -120,6 +117,8 @@ pub(super) async fn attempt(
         let mut got_chunk = false;
         let mut got_text = false;
         let mut splitter = ReplySplitter::new(structured);
+        // 模型寫成 HTML 代碼的換行；在送出與保存共用的這一處轉換，文字與語音都經過
+        let mut newlines = NewlineEntities::default();
         // 維度規則的對話：拿掉給學生看的文字裡的內部代號與「（關鍵詞：…）」標註（只在這裡，存檔與串流一致）
         let mut filter = scrub.then(crate::chat::dimension_dialogue::ReplyFilter::default);
         let mut rejected = None;
@@ -142,6 +141,17 @@ pub(super) async fn attempt(
                     got_chunk = true;
                     got_text |= !chunk.is_empty();
                     let mut out = splitter.push(&chunk);
+                    // 判斷在回覆之前就到了：不必等回覆寫完，學生也不會看到
+                    let subject = splitter.subject();
+                    if sent.is_empty()
+                        && !after_care
+                        && matches!(subject, Subject::OffTopic | Subject::UnclearSafety)
+                    {
+                        let mut meta = crate::ai::parse_turn_meta(true, "{}", 0);
+                        meta.subject = subject;
+                        return Ok((String::new(), meta));
+                    }
+                    out = newlines.push(&out);
                     if let Some(filter) = filter.as_mut() {
                         out = filter.push(&out);
                     }
@@ -174,7 +184,10 @@ pub(super) async fn attempt(
         }
         if rejected.is_none() {
             let delimited = splitter.has_meta();
+            let subject = splitter.subject();
             let (mut rest, meta_raw) = splitter.finish();
+            rest = newlines.push(&rest);
+            rest.push_str(&newlines.finish());
             if let Some(mut filter) = filter {
                 rest = filter.push(&rest);
                 rest.push_str(&filter.finish());
@@ -215,8 +228,10 @@ pub(super) async fn attempt(
                         return Err((error, emitted));
                     }
                     let text = sent.trim().to_string();
-                    let meta =
+                    let mut meta =
                         crate::ai::parse_turn_meta(delimited, &meta_raw, text.chars().count());
+                    meta.subject = subject;
+                    decode_next_question(&mut meta);
                     return Ok((text, meta));
                 }
                 Err(r) => rejected = Some(r),
@@ -237,5 +252,26 @@ pub(super) async fn attempt(
         );
         request = continuation_request(req, &sent, guard.language, structured);
         monitor.begin_continuation(&sent);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_recorded_question_still_matches_the_decoded_reply() {
+        let mut meta = crate::ai::parse_meta(
+            r##"{"exploration":{"next_question":{"text":"小華呢？&#10;為什麼？&lt;"}}}"##,
+        );
+        decode_next_question(&mut meta);
+        assert_eq!(
+            meta.exploration.unwrap()["next_question"]["text"],
+            "小華呢？\n為什麼？&lt;"
+        );
+        let mut without_question =
+            crate::ai::parse_meta(r#"{"exploration":{"next_question":null}}"#);
+        decode_next_question(&mut without_question);
+        assert!(without_question.exploration.unwrap()["next_question"].is_null());
     }
 }

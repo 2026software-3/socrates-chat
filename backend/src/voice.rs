@@ -5,12 +5,14 @@ pub(crate) mod admin_nodes;
 pub(crate) mod admin_service_nodes;
 pub mod cascade;
 pub(crate) mod node_health;
-pub(crate) mod node_relay;
+#[doc(hidden)]
+pub mod node_relay;
 pub mod nodes;
 pub mod orchestrator;
 pub mod sentence;
 pub mod service_nodes;
 pub(crate) mod turn;
+mod upstream;
 pub mod vad;
 
 use std::{
@@ -33,9 +35,14 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    AppState, ai::key_pool::KeyPool, auth::RequireStudent, config::Config, error::ApiError,
+    AppState,
+    ai::{key_pool::KeyPool, read_bounded_body},
+    auth::RequireStudent,
+    config::Config,
+    error::ApiError,
     mutex::lock,
 };
+use upstream::{MAX_TRANSCRIPT_BYTES, SpeechFormat};
 
 pub const MAX_AUDIO_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_SPEECH_CHARS: usize = 4000;
@@ -159,10 +166,7 @@ pub struct OpenAiVoice {
 impl OpenAiVoice {
     pub fn from_config(c: &Config) -> Self {
         Self {
-            http: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(30))
-                .build()
-                .unwrap_or_default(),
+            http: upstream::client(std::time::Duration::from_secs(30)),
             base_url: c.openai_base_url.trim_end_matches('/').to_string(),
             stt_base_url: c
                 .openai_stt_base_url
@@ -236,7 +240,10 @@ impl VoiceProvider for OpenAiVoice {
                 crate::ai::AiError::response(res).await,
             ));
         }
-        let v: serde_json::Value = res.json().await.map_err(|_| VoiceError::Failed)?;
+        let body = read_bounded_body(res, MAX_TRANSCRIPT_BYTES)
+            .await
+            .ok_or(VoiceError::Failed)?;
+        let v: serde_json::Value = serde_json::from_slice(&body).map_err(|_| VoiceError::Failed)?;
         v["text"]
             .as_str()
             .map(|t| t.trim().to_string())
@@ -280,10 +287,9 @@ impl VoiceProvider for OpenAiVoice {
                 crate::ai::AiError::response(res).await,
             ));
         }
-        res.bytes()
+        read_bounded_body(res, SpeechFormat::Mp3.max_bytes(text))
             .await
-            .map(Vec::from)
-            .map_err(|_| VoiceError::Failed)
+            .ok_or(VoiceError::Failed)
     }
 
     async fn speak_openai_fallback(
@@ -314,10 +320,9 @@ impl VoiceProvider for OpenAiVoice {
                 crate::ai::AiError::response(res).await,
             ));
         }
-        res.bytes()
+        read_bounded_body(res, SpeechFormat::Mp3.max_bytes(text))
             .await
-            .map(Vec::from)
-            .map_err(|_| VoiceError::Failed)
+            .ok_or(VoiceError::Failed)
     }
 
     fn self_hosted_speech(&self) -> bool {

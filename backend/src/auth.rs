@@ -7,8 +7,6 @@ mod extractors;
 mod oauth;
 mod password_handlers;
 mod profile;
-#[cfg(test)]
-mod tests;
 
 use axum::{
     Router,
@@ -109,7 +107,8 @@ pub(crate) fn session_token_hash(headers: &HeaderMap) -> Option<[u8; 32]> {
 
 /// `Accept-Language` 中權重（q）最高的支援語言，同分取先出現的；`q=0` 代表瀏覽器不接受，
 /// 一律略過。沒有可接受的支援語言時使用繁體中文。
-fn preferred_language(headers: &HeaderMap) -> &'static str {
+#[doc(hidden)]
+pub fn preferred_language(headers: &HeaderMap) -> &'static str {
     let mut best: Option<(&'static str, f32)> = None;
     let value = headers
         .get(header::ACCEPT_LANGUAGE)
@@ -159,7 +158,9 @@ pub(crate) async fn logout(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     if let Some(token) = token_from_headers(&headers) {
-        store::delete_session(&state.pool, &hash_token(token)).await?;
+        let token_hash = hash_token(token);
+        store::delete_session(&state.pool, &token_hash).await?;
+        state.api_limiter.forget(&token_hash);
     }
     Ok((
         StatusCode::NO_CONTENT,

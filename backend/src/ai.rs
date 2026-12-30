@@ -1,4 +1,5 @@
-pub(crate) mod book_openai;
+#[doc(hidden)]
+pub mod book_openai;
 pub mod embeddings;
 pub mod genai_provider;
 pub mod job_store;
@@ -7,7 +8,9 @@ pub mod json_reply;
 pub mod key_pool;
 pub mod lang_check;
 mod meta;
-mod openai;
+#[doc(hidden)]
+pub mod newline_entities;
+pub mod openai;
 pub mod pii;
 mod prompts;
 pub mod providers;
@@ -16,11 +19,15 @@ mod summary_prompts;
 pub mod usage;
 pub mod usage_api;
 
-use std::{sync::OnceLock, time::Duration};
+use std::{future::Future, sync::OnceLock, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::{StreamExt, stream::BoxStream};
 
+#[doc(hidden)]
+pub use crate::summary::google_translation::{
+    Failure as GoogleTranslationFailure, GoogleTranslation,
+};
 pub(crate) use meta::QUESTION_TYPES;
 pub use meta::{META_DELIM, MetaSplitter, TurnMeta, parse_meta, parse_turn_meta};
 pub use openai::{OpenAiProvider, SseDecoder, SseItem, parse_sse_line};
@@ -29,6 +36,8 @@ pub use prompts::{
     continuation_instruction, continuation_instruction_structured, guiding_questions_inline,
     language_instruction, language_retry_instruction, rules_version,
 };
+#[doc(hidden)]
+pub use summary_prompts::MAX_CLAIM_CHARS;
 pub(crate) use summary_prompts::validated_summary_translation;
 pub use summary_prompts::{
     Summary, TranslatedSummary, build_group_assign_prompt, build_regroup_prompt,
@@ -36,6 +45,26 @@ pub use summary_prompts::{
     no_clear_claim, parse_group_name, parse_regroup, parse_summary, parse_summary_translation,
     regroup_user_message,
 };
+
+#[doc(hidden)]
+#[derive(Debug, Default)]
+pub struct AiUsageTrace {
+    pub requests: i32,
+    pub usage: Option<genai_provider::TokenUsage>,
+}
+
+#[doc(hidden)]
+pub async fn traced_usage<F: Future>(future: F, capture_usage: bool) -> (F::Output, AiUsageTrace) {
+    let (output, snapshot) =
+        crate::observability::diagnostics::traced_usage(future, capture_usage).await;
+    (
+        output,
+        AiUsageTrace {
+            requests: snapshot.requests,
+            usage: snapshot.usage,
+        },
+    )
+}
 
 /// 不跟隨重導向的共用 HTTP 連線池；呼叫端再依需要於單次請求上設定 `.timeout(...)`。
 pub(crate) fn http_client() -> Result<&'static reqwest::Client, reqwest::Error> {
@@ -204,6 +233,10 @@ impl AiError {
             None
         };
         Self::classified(classify_http_status(status, body.as_ref()))
+    }
+
+    pub fn class(&self) -> crate::observability::diagnostics::Failure {
+        self.class
     }
 
     pub fn retry_after(&self) -> Option<Duration> {

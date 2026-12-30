@@ -1,5 +1,7 @@
 use serde::{Deserialize, de::DeserializeOwned};
 
+use super::json_reply::Subject;
+
 pub(super) fn extract_json<T: DeserializeOwned>(raw: &str) -> Option<T> {
     let (start, end) = (raw.find('{')?, raw.rfind('}')?);
     if end < start {
@@ -130,6 +132,8 @@ pub struct TurnMeta {
     /// 模型對階段判斷的理由（S-03.2）；只供稽核與評估，不回傳給學生。
     pub reason: Option<String>,
     pub dimensions: crate::chat::dimension_dialogue::Progress,
+    /// 模型在寫回覆前對學生這則訊息的判斷（只用於 R3 對話）。離題與看不清楚時沒有要顯示的回覆，由程式回固定的話。
+    pub subject: Subject,
 }
 
 pub(super) const MAX_REASON_CHARS: usize = 500;
@@ -170,6 +174,7 @@ pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMe
             advance: r.advance,
             reason: r.reason.and_then(|s| clip(&s, MAX_REASON_CHARS)),
             dimensions: r.dimensions,
+            subject: Subject::default(),
         },
         None => {
             // 只記形狀（有無 META、欄位型別），不記內容；用來分辨模型漏掉 META 還是欄位型別不符
@@ -184,6 +189,7 @@ pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMe
                 advance: false,
                 reason: None,
                 dimensions: Default::default(),
+                subject: Subject::default(),
             }
         }
     }

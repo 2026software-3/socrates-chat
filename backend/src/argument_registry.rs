@@ -75,22 +75,9 @@ pub struct PendingQuestion {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DeliveredReply {
-    pub ai_message_id: Uuid,
-    pub student_message_id: Uuid,
-    pub text: String,
-    pub question_id: Option<String>,
-    pub scoring_accepted: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Registry {
     #[serde(default)]
     pub local_autonomy: bool,
-    #[serde(default)]
-    pub strategy: Option<crate::exploration_strategy::State>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strategy_ab: Option<crate::exploration_strategy::Assignment>,
     pub parameters: Parameters,
     pub revision: u64,
     pub last_evaluated_student_message_id: Option<Uuid>,
@@ -103,8 +90,6 @@ pub struct Registry {
     pub reason: String,
     pub active_topic_id: Option<String>,
     pub pending_question: Option<PendingQuestion>,
-    #[serde(default)]
-    pub delivered_replies: Vec<DeliveredReply>,
     pub topic_started_turn: u64,
     pub local_explorations: u64,
     pub local_no_progress: u64,
@@ -116,9 +101,6 @@ pub struct Registry {
     /// `Parameters::drill_limit` 防繞圈用；未設定 drill_limit 時永遠是空的。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_lines: Vec<Option<String>>,
-    /// 連續語意不明的回答數（`Parameters::ambiguous_limit` 用）。
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub ambiguous_streak: u32,
     /// 整場累積的證據權重（只增不減，`Parameters::novelty_tau` 用）；未設定 novelty_tau 時永遠是 0。
     #[serde(default, skip_serializing_if = "is_zero_f64")]
     pub earned_weight: f64,
@@ -182,10 +164,6 @@ pub(crate) fn id(student: Uuid, kind: &str, index: usize) -> String {
     Uuid::from_bytes(bytes).to_string()
 }
 
-fn is_zero(n: &u32) -> bool {
-    *n == 0
-}
-
 fn is_zero_f64(x: &f64) -> bool {
     *x == 0.
 }
@@ -208,8 +186,6 @@ impl Registry {
             Scores::calculate(0., 0., 0., &parameters).map_err(|_| "invalid_parameters")?;
         Ok(Self {
             local_autonomy: false,
-            strategy: None,
-            strategy_ab: None,
             parameters,
             scores,
             revision: 0,
@@ -222,7 +198,6 @@ impl Registry {
             reason: "initial".into(),
             active_topic_id: None,
             pending_question: None,
-            delivered_replies: vec![],
             topic_started_turn: 0,
             local_explorations: 0,
             local_no_progress: 0,
@@ -230,7 +205,6 @@ impl Registry {
             partial: true,
             rejected_turns: 0,
             recent_lines: vec![],
-            ambiguous_streak: 0,
             earned_weight: 0.,
         })
     }
@@ -287,57 +261,17 @@ impl Registry {
         }
         // A supported event determines gain. An empty contradictory proposal is not
         // evidence of stagnation: keep H unobserved and forbid autonomous termination.
-        let strategy_analysis = if self.strategy.is_some() {
-            Some(
-                b.strategy
-                    .as_ref()
-                    .ok_or(if b.strategy_error.is_some() {
-                        "invalid_strategy_schema"
-                    } else {
-                        "missing_strategy_analysis"
-                    })
-                    .and_then(|a| a.validate_turn(self, &turn, &branch_ops.refs)),
-            )
-        } else {
-            None
-        };
-        let repeated_completed_goal = events.progress == Progress::NoProgress
-            && strategy_analysis.as_ref().is_some_and(|a| {
-                a.as_ref().is_ok_and(|a| {
-                    a.repeats_completed_goal(
-                        self.strategy.as_ref().and_then(|s| s.analysis.as_ref()),
-                    )
-                })
-            });
-        // Supported current-turn progress does not depend on a future plan.
-        // Without progress, retain the existing current-input classification and
-        // evidence checks; absent input is not evidence of zero progress.
-        let ambiguous_streak =
-            if b.strategy.as_ref().is_some_and(|a| {
-                a.input_class == crate::exploration_strategy::InputClass::Ambiguous
-            }) {
-                self.ambiguous_streak.saturating_add(1)
-            } else {
-                0
-            };
-        // 回答的題目所在的線，最近 drill_limit+1 題裡已有 drill_limit 題，或連續第 ambiguous_limit 次語意不明：
+        // 回答的題目所在的線，最近 drill_limit+1 題裡已有 drill_limit 題：
         // 算作停滯（H 以無進展計），持續打轉的對話幾回合內就會到 stagnation_threshold 而收斂；
         // 這一回合有轉折（改寫立場、新核心主張、解決矛盾）時不算
-        let forced_stagnation = !events.breakthrough
-            && (self.drilling_past_limit()
-                || self
-                    .parameters
-                    .ambiguous_limit
-                    .is_some_and(|limit| ambiguous_streak >= limit));
+        let forced_stagnation = !events.breakthrough && self.drilling_past_limit();
+        // 沒有事件可能是帳本漏記，也可能是學生看不懂或抱怨：模型沒說「沒有新內容」就當成不知道
+        let unexplained = self.parameters.guidance
+            && events.progress == Progress::NoProgress
+            && b.student_added != Some(StudentAdded::NothingNew);
+        let forced_stagnation = forced_stagnation && !unexplained;
         let progress_observed = forced_stagnation
-            || ((!progress_mismatch || events.progress != Progress::NoProgress)
-                && (self.strategy.is_none()
-                    || events.progress != Progress::NoProgress
-                    || b.strategy.as_ref().is_some_and(|a| {
-                        a.input_class
-                            == crate::exploration_strategy::InputClass::StableAfterExploration
-                            && proof(turn.student_text, &a.evidence).is_ok()
-                    })));
+            || (!unexplained && (!progress_mismatch || events.progress != Progress::NoProgress));
 
         let topic = self.recompute_scores_and_topic(&state::ScoreUpdateContext {
             batch: b,
@@ -350,24 +284,17 @@ impl Registry {
             progress_observed,
             forced_stagnation,
         })?;
-        let ready = self.scores.f >= self.parameters.ready_threshold
-            || self.scores.h >= self.parameters.stagnation_threshold;
         let mut reason = self.transition_candidate(&state::TransitionContext {
             batch: b,
-            previous_ready: previously_ready,
             was_wrapping: topic.was_wrapping,
             current: topic.current.as_deref(),
             progress: events.progress,
-            progress_mismatch,
             progress_observed,
             changed_direction: debt_ops.changed_direction,
             new_critical: debt_ops.new_critical,
-            strategy_analysis: strategy_analysis.as_ref(),
         });
-        let question_error =
-            self.bind_next_question(b, &turn, &branch_ops, previously_ready, &mut reason)?;
+        self.bind_next_question(b, &turn, &branch_ops, previously_ready, &mut reason)?;
 
-        self.ambiguous_streak = ambiguous_streak;
         self.last_evaluated_student_message_id = Some(turn.student_id);
         self.partial = !progress_observed;
         self.reason = reason.into();
@@ -387,20 +314,6 @@ impl Registry {
         if !progress_observed {
             reason_codes.push("H_AND_F_UNOBSERVED".into());
         }
-        if let Some(error) = question_error {
-            reason_codes.push(error.into());
-        }
-        self.reconcile_strategy(
-            b,
-            turn.reply_text,
-            strategy_analysis,
-            repeated_completed_goal,
-            previously_ready,
-            ready,
-            progress_observed,
-            question_error,
-            &mut reason_codes,
-        );
         Ok(Evaluation {
             scores: self.scores,
             candidate: self.candidate,
@@ -481,10 +394,6 @@ impl Registry {
     /// An invalid batch cannot leave an older question bound to the newly streamed reply.
     /// Retain the actual visible text conservatively, without assigning it to a student branch.
     pub fn bind_unclassified_question(&mut self, student: Uuid, reply: &str) {
-        if self.strategy.is_some() && !reply.contains(['?', '？']) {
-            self.pending_question = None;
-            return;
-        }
         self.pending_question = Some(PendingQuestion {
             id: id(student, "question", 0),
             text: reply.to_owned(),
@@ -493,32 +402,9 @@ impl Registry {
             debt: None,
             pending_label: Some("unclassified".into()),
         });
-        if self.strategy.is_none() {
-            self.active_topic_id = None;
-            self.local_explorations = 0;
-            self.local_no_progress = 0;
-        }
-    }
-
-    /// Delivery history is independent of scoring success. IDs come from stored
-    /// assistant messages, not model output; failed analysis cannot erase a reply.
-    pub fn record_delivered_reply(&mut self, ai: Uuid, student: Uuid, reply: &str, accepted: bool) {
-        if self.strategy.is_none() || self.delivered_replies.iter().any(|r| r.ai_message_id == ai) {
-            return;
-        }
-        if let Some(q) = &mut self.pending_question {
-            q.id = ai.to_string();
-        }
-        self.delivered_replies.push(DeliveredReply {
-            ai_message_id: ai,
-            student_message_id: student,
-            text: reply.chars().take(4000).collect(),
-            question_id: self.pending_question.as_ref().map(|q| q.id.clone()),
-            scoring_accepted: accepted,
-        });
-        if self.delivered_replies.len() > 32 {
-            self.delivered_replies.remove(0);
-        }
+        self.active_topic_id = None;
+        self.local_explorations = 0;
+        self.local_no_progress = 0;
     }
 
     /// Recompute from the effective ledger, including after merge/retraction; never subtract capped P.

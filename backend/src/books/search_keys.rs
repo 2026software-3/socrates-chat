@@ -18,15 +18,17 @@ use sqlx::PgPool;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 use uuid::Uuid;
 
-pub(crate) const GOOGLE: &str = "google_books";
-pub(crate) const BRAVE: &str = "brave_search";
+#[doc(hidden)]
+pub const GOOGLE: &str = "google_books";
+#[doc(hidden)]
+pub const BRAVE: &str = "brave_search";
 
 pub(crate) fn name(id: &str) -> Option<&'static str> {
     match id {
@@ -39,11 +41,12 @@ pub(crate) fn name(id: &str) -> Option<&'static str> {
 type WebSearch = (Arc<dyn BookWebSearch>, Option<Arc<dyn BookWebSearch>>);
 type Rotation = HashMap<(Option<Uuid>, &'static str), Arc<AtomicUsize>>;
 #[derive(Default)]
-pub(crate) struct Rotations(Mutex<Rotation>);
+#[doc(hidden)]
+pub struct Rotations(Mutex<Rotation>);
 
 struct Slot {
     key: UsableKey,
-    failed: AtomicBool,
+    failure: OnceLock<KeyStatus>,
 }
 struct Group {
     teacher: bool,
@@ -51,10 +54,12 @@ struct Group {
     cursor: Arc<AtomicUsize>,
 }
 #[derive(Default)]
-pub(super) struct Plan {
+#[doc(hidden)]
+pub struct Plan {
     groups: HashMap<&'static str, Vec<Group>>,
     /// Services with stored keys, including keys that are cooling down.
     configured: HashSet<&'static str>,
+    brave_quota_unknown: bool,
     pool: Option<PgPool>,
     classroom: Option<Uuid>,
 }
@@ -79,13 +84,19 @@ impl Plan {
         .await
     }
 
-    pub(super) async fn resolve(
+    #[doc(hidden)]
+    pub async fn resolve(
         pool: &PgPool,
         cipher: &crate::teacher_keys::crypto::KeyCipher,
         rotations: &Rotations,
         teacher: Option<Uuid>,
         classroom: Option<Uuid>,
     ) -> Self {
+        let mut plan = Self {
+            pool: Some(pool.clone()),
+            classroom,
+            ..Self::default()
+        };
         let teacher = if let Some(id) = classroom {
             // The student or the author of the book is never the credential owner.
             sqlx::query_scalar::<_, Uuid>(
@@ -96,15 +107,14 @@ impl Plan {
             .bind(id)
             .fetch_optional(pool)
             .await
-            .unwrap_or_default()
+            .unwrap_or_else(|_| {
+                plan.brave_quota_unknown = true;
+                None
+            })
         } else {
             teacher
         };
-        let mut plan = Self {
-            pool: Some(pool.clone()),
-            classroom,
-            ..Self::default()
-        };
+
         let services = if classroom.is_none() && teacher.is_some() {
             &[GOOGLE][..]
         } else {
@@ -116,6 +126,7 @@ impl Plan {
                 None => key_store::keys_for_providers(pool, cipher, services).await,
             };
             let Ok(mut all) = result else {
+                plan.brave_quota_unknown = true;
                 tracing::warn!("search key lookup unavailable");
                 continue;
             };
@@ -128,11 +139,18 @@ impl Plan {
                 }
                 let slots: Vec<_> = keys
                     .into_iter()
-                    .filter(is_eligible)
+                    .filter(|key| {
+                        let eligible = is_eligible(key);
+                        if service == BRAVE && !eligible && key.status != KeyStatus::QuotaExhausted
+                        {
+                            plan.brave_quota_unknown = true;
+                        }
+                        eligible
+                    })
                     .map(|key| {
                         Arc::new(Slot {
                             key,
-                            failed: AtomicBool::new(false),
+                            failure: OnceLock::new(),
                         })
                     })
                     .collect();
@@ -153,15 +171,16 @@ impl Plan {
         plan
     }
 
-    pub(super) fn has(&self, service: &str) -> bool {
+    #[doc(hidden)]
+    pub fn has(&self, service: &str) -> bool {
         self.groups.get(service).is_some_and(|groups| {
             groups
                 .iter()
-                .any(|g| g.slots.iter().any(|s| !s.failed.load(Ordering::Relaxed)))
+                .any(|g| g.slots.iter().any(|s| s.failure.get().is_none()))
         })
     }
-    /// Web lookup backed by keys managed in the UI. Cooling keys still enable it:
-    /// Brave then fails without a request and the OpenAI fallback takes over.
+    /// Keep cooling keys in the plan so we can distinguish exhausted quota
+    /// from a temporary rate limit even when there are no eligible slots.
     pub(super) fn web_search(&self, config: &SearchFallback) -> Option<WebSearch> {
         if !config.enabled || !self.configured.contains(BRAVE) {
             return None;
@@ -171,16 +190,49 @@ impl Plan {
             config.openai(),
         ))
     }
-    pub(super) async fn run<F: Future>(self, f: F) -> F::Output {
+    #[doc(hidden)]
+    pub fn web_search_with_fallback(
+        &self,
+        enabled: bool,
+        openai: Option<(String, String)>,
+    ) -> Option<WebSearch> {
+        self.web_search(&SearchFallback {
+            enabled,
+            backup: None,
+            openai,
+        })
+    }
+    #[doc(hidden)]
+    pub async fn run<F: Future>(self, f: F) -> F::Output {
         SEARCH.scope(self, f).await
     }
 }
 
-pub(super) fn available(service: &str) -> bool {
+/// lookup tries environment keys only after the managed keys. Its final
+/// error alone cannot prove that every managed key exhausted its quota.
+pub(super) fn managed_brave_exhausted(has_env: bool) -> bool {
+    SEARCH
+        .try_with(|plan| {
+            !plan.brave_quota_unknown
+                && (has_env || plan.configured.contains(BRAVE))
+                && plan
+                    .groups
+                    .get(BRAVE)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|g| &g.slots)
+                    .all(|slot| slot.failure.get() == Some(&KeyStatus::QuotaExhausted))
+        })
+        .unwrap_or(has_env)
+}
+
+#[doc(hidden)]
+pub fn available(service: &str) -> bool {
     SEARCH.try_with(|plan| plan.has(service)).unwrap_or(false)
 }
 
-struct Attempt {
+#[doc(hidden)]
+pub struct Attempt {
     slot: Arc<Slot>,
     teacher: bool,
     pool: PgPool,
@@ -188,12 +240,19 @@ struct Attempt {
     service: &'static str,
 }
 impl Attempt {
-    fn secret(&self) -> &str {
+    #[doc(hidden)]
+    pub fn secret(&self) -> &str {
         self.slot.key.secret()
     }
-    async fn finish(&self, operation: &str, status: Option<KeyStatus>, retry: Option<Duration>) {
-        if status.is_some_and(|s| s != KeyStatus::Ok) {
-            self.slot.failed.store(true, Ordering::Relaxed);
+    #[doc(hidden)]
+    pub async fn finish(
+        &self,
+        operation: &str,
+        status: Option<KeyStatus>,
+        retry: Option<Duration>,
+    ) {
+        if let Some(reason) = status.filter(|s| *s != KeyStatus::Ok) {
+            let _ = self.slot.failure.set(reason);
         }
         record(
             &self.pool,
@@ -209,7 +268,8 @@ impl Attempt {
 }
 
 // Only advance a tier's cursor when that tier is actually reached.
-fn attempts(service: &'static str, teacher: bool) -> Vec<Attempt> {
+#[doc(hidden)]
+pub fn attempts(service: &'static str, teacher: bool) -> Vec<Attempt> {
     SEARCH
         .try_with(|plan| {
             let pool = plan.pool.as_ref()?;
@@ -221,7 +281,7 @@ fn attempts(service: &'static str, teacher: bool) -> Vec<Attempt> {
             let mut slots: Vec<_> = group
                 .slots
                 .iter()
-                .filter(|s| !s.failed.load(Ordering::Relaxed))
+                .filter(|s| s.failure.get().is_none())
                 .cloned()
                 .collect();
             if slots.is_empty() {
@@ -367,7 +427,8 @@ async fn timed_send(
     result
 }
 
-pub(super) async fn lookup(
+#[doc(hidden)]
+pub async fn lookup(
     request: reqwest::RequestBuilder,
     service: &'static str,
     operation: &'static str,
@@ -452,6 +513,3 @@ pub(crate) async fn check(
         KeyCheck::ConnectionFailed
     })
 }
-
-#[cfg(test)]
-mod tests;

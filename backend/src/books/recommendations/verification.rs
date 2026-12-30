@@ -8,9 +8,8 @@ use crate::{
     AppState,
     ai::StructuredRequest,
     books::sources::{BookCandidate, isbn13},
-    books::web_search::{BookWebSearch, WebBookPage},
+    books::web_search::{BookSearchError, WebBookPage},
 };
-use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -21,13 +20,15 @@ pub(super) struct Outcome {
     pub(super) status: crate::books::verifications::Status,
 }
 
-pub(super) struct Resolution {
+#[doc(hidden)]
+pub struct Resolution {
     pub(super) proposal: Proposal,
     isbn: Option<String>,
     pub(super) evidence: Option<serde_json::Value>,
 }
 impl Resolution {
-    pub(super) fn original(proposal: Proposal) -> Self {
+    #[doc(hidden)]
+    pub fn original(proposal: Proposal) -> Self {
         Self {
             proposal,
             isbn: None,
@@ -87,7 +88,8 @@ impl Resolution {
         };
         original
             .original_work()
-            .is_some_and(|work| work.matches(book))
+            .is_some_and(|work| work.matches(book) || work.english_variant(book))
+            || self.proposal.english_variant(book)
             || super::selection::translated_candidate(&self.proposal, book)
             || super::selection::title_matches(&self.proposal.title, &book.title)
                 && (super::selection::abbreviated_author(&self.proposal.author, names)
@@ -203,12 +205,7 @@ fn supported(
 
 pub(super) type Pages = Result<Vec<WebBookPage>, &'static str>;
 
-pub(super) async fn search_one(
-    search: &dyn BookWebSearch,
-    source: &Source,
-    proposal: &Proposal,
-    provider: &'static str,
-) -> Pages {
+pub(super) async fn search_one(state: &AppState, source: &Source, proposal: &Proposal) -> Pages {
     let query = proposal.query()?;
     let mut terms = format!("{} {}", proposal.title, proposal.author);
     if proposal.translation_lookup {
@@ -218,20 +215,47 @@ pub(super) async fn search_one(
             " 繁體中文版"
         });
     }
-    trace::record("web_query", json!({"provider":provider,"query":query}));
-    // Unquoted public metadata allows the search engine to correct spelling.
-    let results = tokio::time::timeout(
-        std::time::Duration::from_secs(if provider == "Brave" { 10 } else { 26 }),
-        search.search(&terms, &source.language),
-    )
-    .await
-    .map_err(|_| SOURCE_FAILED)?
-    .map_err(|_| SOURCE_FAILED)?;
-    trace::record(
-        "web_results",
-        json!({"provider":provider,"count":results.len()}),
-    );
-    Ok(results)
+    search_pages(state, &terms, &source.language, Some(&query)).await
+}
+
+/// Decide per query before verification, never retry a batch or an empty result.
+pub(super) async fn search_pages(
+    state: &AppState,
+    terms: &str,
+    language: &str,
+    diagnostic_query: Option<&str>,
+) -> Pages {
+    let brave = state.book_web_search.as_deref().ok_or(SOURCE_FAILED)?;
+    let lookup = async |search: &dyn crate::books::web_search::BookWebSearch,
+                        provider: &'static str,
+                        seconds| {
+        if let Some(query) = diagnostic_query {
+            trace::record("web_query", json!({"provider":provider,"query":query}));
+        }
+        let results = tokio::time::timeout(
+            std::time::Duration::from_secs(seconds),
+            search.search(terms, language),
+        )
+        .await
+        .map_err(|_| BookSearchError::Unavailable)??;
+        if diagnostic_query.is_some() {
+            trace::record(
+                "web_results",
+                json!({"provider":provider,"count":results.len()}),
+            );
+        }
+        Ok(results)
+    };
+    match lookup(brave, "Brave", 10).await {
+        Ok(pages) => Ok(pages),
+        Err(BookSearchError::QuotaExhausted) => {
+            let fallback = state.book_web_fallback.as_deref().ok_or(SOURCE_FAILED)?;
+            lookup(fallback, "OpenAI", 26)
+                .await
+                .map_err(|_| SOURCE_FAILED)
+        }
+        Err(BookSearchError::Unavailable) => Err(SOURCE_FAILED),
+    }
 }
 
 pub(super) async fn resolve(
@@ -254,62 +278,8 @@ pub(super) async fn resolve(
     if proposals.is_empty() {
         return Ok(Vec::new());
     }
-    let first = match pages.into_iter().collect::<Result<Vec<_>, _>>() {
-        Ok(pages) => verify(state, source, proposals, indices, pages).await,
-        Err(code) => Err(code),
-    };
-    let Some(fallback) = &state.book_web_fallback else {
-        return first;
-    };
-    let mut outcomes = match first {
-        Ok(outcomes) => outcomes,
-        Err(SOURCE_FAILED) => {
-            return resolve_with(
-                state,
-                source,
-                proposals,
-                indices,
-                fallback.as_ref(),
-                "OpenAI",
-            )
-            .await;
-        }
-        Err(code) => return Err(code),
-    };
-    let retry: Vec<_> = outcomes
-        .iter()
-        .enumerate()
-        .filter_map(|(i, o)| {
-            matches!(o.status, crate::books::verifications::Status::Unconfirmed).then_some(i)
-        })
-        .collect();
-    if !retry.is_empty() {
-        let books: Vec<_> = retry.iter().map(|&i| proposals[i].clone()).collect();
-        let ids: Vec<_> = retry.iter().map(|&i| indices[i]).collect();
-        if let Ok(second) =
-            resolve_with(state, source, &books, &ids, fallback.as_ref(), "OpenAI").await
-        {
-            for (i, outcome) in retry.into_iter().zip(second) {
-                outcomes[i] = outcome;
-            }
-        }
-    }
-    Ok(outcomes)
-}
-async fn fetch_web_pages(
-    source: &Source,
-    proposals: &[Proposal],
-    search: &dyn BookWebSearch,
-    provider: &'static str,
-) -> Result<Vec<Vec<WebBookPage>>, &'static str> {
-    let mut jobs = Vec::new();
-    for proposal in proposals {
-        jobs.push(search_one(search, source, proposal, provider));
-    }
-    stream::iter(jobs)
-        .buffered(super::selection::SEARCH_CONCURRENCY)
-        .try_collect::<Vec<_>>()
-        .await
+    let pages = pages.into_iter().collect::<Result<Vec<_>, _>>()?;
+    verify(state, source, proposals, indices, pages).await
 }
 
 fn verification_request(
@@ -453,112 +423,4 @@ async fn verify(
     let answer: Answer =
         super::complete_structured(state, source, "book_verification", req, false).await?;
     reconcile_choices(answer, proposals.len(), &pages, indices)
-}
-
-async fn resolve_with(
-    state: &AppState,
-    source: &Source,
-    proposals: &[Proposal],
-    indices: &[usize],
-    search: &dyn BookWebSearch,
-    provider: &'static str,
-) -> Result<Vec<Outcome>, &'static str> {
-    let pages = fetch_web_pages(source, proposals, search, provider).await?;
-    verify(state, source, proposals, indices, pages).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn translated_names_require_review_and_cannot_override_isbn_or_role() {
-        let mut proposal = Proposal {
-            title: "自我隧道：大腦的自我幻覺".into(),
-            author: "托馬斯・梅青格".into(),
-            ..Default::default()
-        };
-        let mut book = BookCandidate {
-            title: "自我隧道: 心灵科学与自我神话".into(),
-            authors: Some("梅辛格".into()),
-            language: Some("zh".into()),
-            source: "Google Books".into(),
-            source_id: "synthetic".into(),
-            isbn: None,
-            description: None,
-            publication_year: None,
-            source_url: None,
-        };
-        let mut check = Resolution::original(proposal.clone());
-        assert!(!check.matches(&book));
-        assert!(check.plausible(&book, &proposal));
-        check.isbn = Some("9780306406157".into());
-        assert!(!check.plausible(&book, &proposal));
-        proposal.title = "論自由".into();
-        proposal.author = "約翰・斯圖亞特・彌爾".into();
-        book.title = "論自由 Lūn tsū-iû（台文版）".into();
-        book.authors = Some("約翰．史都華．彌爾".into());
-        let variant = Resolution::original(proposal.clone());
-        assert!(variant.plausible(&book, &proposal));
-        assert!(!variant.matches(&book));
-        book.title.push_str("有聲書");
-        assert!(!variant.plausible(&book, &proposal));
-        proposal.title = "第一哲學沉思集".into();
-        proposal.author = "笛卡爾".into();
-        book.title = proposal.title.clone();
-        let check = Resolution::original(proposal.clone());
-        book.authors = Some("勒內·笛卡爾".into());
-        assert!(check.plausible(&book, &proposal));
-        assert!(!check.matches(&book));
-        for name in ["譯者：勒內·笛卡爾", "編者：勒內·笛卡爾", "另一位作者"]
-        {
-            book.authors = Some(name.into());
-            assert!(!check.plausible(&book, &proposal));
-        }
-    }
-
-    #[test]
-    fn attested_bilingual_name_only_admits_a_full_author_for_review() {
-        let original = Proposal {
-            title: "分配與責任".into(),
-            author: "合成作者".into(),
-            ..Default::default()
-        };
-        let mut resolution = Resolution::original(Proposal {
-            title: "分配與責任：機會與努力".into(),
-            author: "合成作者（Synthetic Author）".into(),
-            ..Default::default()
-        });
-        let mut book = BookCandidate {
-            title: "分配與責任: 機會與努力".into(),
-            authors: Some("Synthetic Author".into()),
-            language: Some("zh".into()),
-            source: "Google Books".into(),
-            source_id: "fixture".into(),
-            isbn: None,
-            description: None,
-            publication_year: None,
-            source_url: None,
-        };
-        assert!(!resolution.plausible(&book, &original));
-        resolution.evidence = Some(json!({"source_url":"https://publisher.example.test/book"}));
-        assert!(!resolution.matches(&book));
-        assert!(resolution.plausible(&book, &original));
-        for name in [
-            "Author",
-            "Different Author",
-            "譯者：Synthetic Author",
-            "編者：Synthetic Author",
-        ] {
-            book.authors = Some(name.into());
-            assert!(!resolution.plausible(&book, &original));
-        }
-        book.authors = Some("Synthetic Author".into());
-        book.title = "分配與責任：讀書指南".into();
-        assert!(!resolution.plausible(&book, &original));
-        book.title = resolution.proposal.title.clone();
-        book.isbn = Some("9780140449334".into());
-        resolution.isbn = Some("9780306406157".into());
-        assert!(!resolution.plausible(&book, &original));
-    }
 }

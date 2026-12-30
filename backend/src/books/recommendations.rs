@@ -1,18 +1,25 @@
 //! F-14.1 post-summary reading recommendations and student-only snapshots.
 mod content;
-mod digest;
+#[doc(hidden)]
+pub mod digest;
 pub use digest::BookDigests;
-mod embedding;
+#[doc(hidden)]
+pub mod embedding;
 pub(super) use embedding::schedule;
 pub use embedding::{IndexStats, index_catalog};
 mod experiments;
-mod knowledge;
+#[doc(hidden)]
+pub mod knowledge;
 pub use experiments::{LookupMode, ProposalMode};
-mod selection;
-pub(super) use selection::possible_search_title;
-mod store;
-pub(crate) mod trace;
-mod verification;
+#[doc(hidden)]
+pub mod selection;
+pub(super) use selection::{possible_search_title, title_matches};
+#[doc(hidden)]
+pub mod store;
+#[doc(hidden)]
+pub mod trace;
+#[doc(hidden)]
+pub mod verification;
 
 use axum::{
     Json, Router,
@@ -35,20 +42,24 @@ use crate::{
     error::{ApiError, db_error_class},
     observability::diagnostics::{self, AiActivity, Failure},
 };
-use selection::{AI_FAILED, Candidate, INVALID_OUTPUT};
+#[doc(hidden)]
+pub use selection::Candidate;
+use selection::{AI_FAILED, INVALID_OUTPUT};
 use store::Snapshot;
 
-const RULES_VERSION: &str = "book-recommendations-v31";
+#[doc(hidden)]
+pub const RULES_VERSION: &str = "book-recommendations-v41";
 const INTERRUPTED: &str = "recommendation_interrupted";
 const BOOKKEEPING_FAILED: &str = "recommendation_unavailable";
 
-// Decide per target, including failover. Leave final writing and other models alone.
+// Decide per target, including failover. Other models keep their defaults.
 pub(crate) fn low_selection_effort(req: &crate::ai::StructuredRequest, model: &str) -> bool {
     if model != "gpt-6-luna" {
         return false;
     }
     match req.name.as_str() {
         "book_verification" => true,
+        "book_recommendation_reasons" => req.input["phase"] == "writing",
         "book_recommendations" => match req.input["phase"].as_str() {
             Some("proposals") => true,
             Some("catalog" | "external") => req.input["content_search_complete"] == false,
@@ -83,28 +94,30 @@ enum RecommendationStatus {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
-enum RecommendationCategory {
+#[doc(hidden)]
+pub enum RecommendationCategory {
     TeacherList,
     GoogleBooks,
     OpenLibrary,
 }
 
 #[derive(Clone, Serialize, Deserialize, utoipa::ToSchema)]
-struct Edition {
-    book_id: Option<Uuid>,
-    title: String,
-    authors: Option<String>,
-    language: Option<String>,
-    publication_year: Option<String>,
-    isbn: Option<String>,
-    source_url: Option<String>,
-    external_sources: Vec<BookSourceRef>,
+#[doc(hidden)]
+pub struct Edition {
+    pub book_id: Option<Uuid>,
+    pub title: String,
+    pub authors: Option<String>,
+    pub language: Option<String>,
+    pub publication_year: Option<String>,
+    pub isbn: Option<String>,
+    pub source_url: Option<String>,
+    pub external_sources: Vec<BookSourceRef>,
     #[serde(skip)]
     #[schema(ignore)]
-    description: Option<String>,
+    pub description: Option<String>,
     #[serde(skip)]
     #[schema(ignore)]
-    teacher_note: Option<String>,
+    pub teacher_note: Option<String>,
 }
 
 impl From<Book> for Edition {
@@ -149,33 +162,43 @@ impl Edition {
                 source: book.source,
                 source_id: book.source_id,
             }],
-            description: book.description,
+            description: book
+                .description
+                .as_deref()
+                .and_then(super::description::plain),
             teacher_note: None,
         })
     }
 }
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
-struct Recommendation {
+#[doc(hidden)]
+pub struct Recommendation {
     // Only used while merging the independent selection batches.
     #[serde(skip)]
     score: u8,
-    // Ranking only. The teacher chose a different edition.
+    // A model claim alone cannot transfer a teacher bonus or suppress a work.
     #[serde(skip)]
     #[schema(ignore)]
-    translation_bonus: bool,
+    model_confirmed_translation: bool,
+    #[serde(skip)]
+    #[schema(ignore)]
+    translated_work: Option<Uuid>,
+    #[serde(skip)]
+    #[schema(ignore)]
+    translated_from: Option<selection::Proposal>,
     #[serde(skip)]
     #[schema(ignore)]
     web_content: Vec<crate::books::web_search::WebBookPage>,
     #[serde(skip)]
     #[schema(ignore)]
     needs_content: bool,
-    work_id: Option<Uuid>,
-    source: RecommendationCategory,
-    teacher_recommended: bool,
-    editions: Vec<Edition>,
-    reason: String,
-    question: String,
+    pub work_id: Option<Uuid>,
+    pub source: RecommendationCategory,
+    pub teacher_recommended: bool,
+    pub editions: Vec<Edition>,
+    pub reason: String,
+    pub question: String,
 }
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
@@ -528,9 +551,6 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
     drop(prepare);
     let mut poll = tokio::time::interval(std::time::Duration::from_secs(1));
     let mut generation = std::pin::pin!(async {
-        let filter = trace::stage("embedding_filter");
-        embedding::filter(state, &source, &turns, &mut candidates).await;
-        drop(filter);
         let routing = trace::stage("search_key_routing");
         let plan = super::search_keys::Plan::load(state, None, source.classroom_id).await;
         let mut scoped = state.clone();
@@ -543,7 +563,7 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
         drop(routing);
         plan.run(super::sources::with_volume_cache(
             Some(&state.pool),
-            selection::generate(&scoped, &source, &turns, &candidates),
+            selection::generate(&scoped, &source, &turns, &mut candidates),
         ))
         .await
     });

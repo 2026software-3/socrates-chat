@@ -2,6 +2,7 @@ import { useRef, useState, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { ChevronDown, Menu } from 'lucide-react'
 import { Button } from '@/components/vedute/button'
+import { Avatar, type AvatarOutfit } from '@/components/vedute/avatar'
 import { PointsBalance } from '@/components/vedute/points-balance'
 import { useI18n } from '@/i18n'
 import type { Lang } from '@/i18n/define'
@@ -16,6 +17,7 @@ export type TopbarProps = {
   role: ShellRole
   area?: ShellArea
   points?: number | null
+  outfit?: AvatarOutfit
   drawerOpen: boolean
   sheetOpen: boolean
   onOpenDrawer: () => void
@@ -31,6 +33,7 @@ export function Topbar({
   role,
   area,
   points,
+  outfit = null,
   drawerOpen,
   sheetOpen,
   onOpenDrawer,
@@ -46,7 +49,6 @@ export function Topbar({
   const locationBtnRef = useRef<HTMLButtonElement>(null)
 
   const name = me.display_name ?? me.email ?? ''
-  const initial = [...name][0]?.toUpperCase() ?? '?'
   const building = area ? sites[area.building] : undefined
   const areaLabel = area ? t(area.labelKey) : ''
 
@@ -62,7 +64,7 @@ export function Topbar({
           onClick={onOpenDrawer}
           className="hidden md:inline-flex lg:hidden"
         >
-          <Menu aria-hidden="true" />
+          <Menu aria-hidden="true" data-passage="door" />
         </Button>
 
         <Link
@@ -122,13 +124,8 @@ export function Topbar({
           onClick={() => setAccountOpen((v) => !v)}
           className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 border-0 bg-transparent px-1 text-ink hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk"
         >
-          <span
-            aria-hidden="true"
-            className="type-note inline-grid size-7 shrink-0 place-items-center rounded-full border border-ink-faint bg-paper-deep text-ink"
-          >
-            {initial}
-          </span>
-          <span className="type-body sr-only max-w-32 truncate md:not-sr-only">{name}</span>
+          <Avatar name={name} outfit={outfit} className="type-note size-7 border-ink-faint" />
+          <span className="type-body sr-only max-w-32 md:not-sr-only md:truncate">{name}</span>
           <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-soft" />
         </button>
 

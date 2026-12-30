@@ -9,16 +9,18 @@
 
 mod capture;
 mod http;
-#[cfg(test)]
-mod tests;
 
 pub(crate) use capture::{
-    AsyncTraceAnchor, Collector, finish_with_anchor, inherit_span_collector, is_ignored_route,
-    note_failure, purge_expired, scope, scope_anchor, timed,
+    AsyncTraceAnchor, finish_with_anchor, inherit_span_collector, note_failure, purge_expired,
+    scope_anchor, timed,
 };
 pub use capture::{
     CaptureConfig, DEFAULT_SAMPLE_PERCENT, DEFAULT_SLOW_MS, MAX_SPANS_PER_TRACE,
     MAX_STORED_TRACES_PER_HOUR, flush,
+};
+#[doc(hidden)]
+pub use capture::{
+    Collector, HourlyCap, Row, SpanRecord, is_ignored_route, rows_for, scope, should_keep,
 };
 pub use http::routes;
 pub(crate) use http::{__path_detail, __path_list};

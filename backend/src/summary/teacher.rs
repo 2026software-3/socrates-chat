@@ -338,6 +338,8 @@ pub(crate) struct ConversationTranscript {
     title: String,
     language: String,
     ended_at: DateTime<Utc>,
+    /// 對話實際回合數，語音接話可能同一回合有多則學生訊息。
+    turn_count: i32,
     /// 學生的使用者 UUID，不是學號
     student_user_id: Uuid,
     student_name: Option<String>,
@@ -350,6 +352,7 @@ struct TranscriptHead {
     title: String,
     language: String,
     ended_at: DateTime<Utc>,
+    turn_count: i32,
     student_user_id: Uuid,
     student_name: Option<String>,
 }
@@ -376,7 +379,7 @@ pub(crate) async fn transcript(
     let head: TranscriptHead = sqlx::query_as(concat!(
         "SELECT c.classroom_id,
                 COALESCE(topic.translations -> ($4::text) ->> 'title', c.title) AS title,
-                c.language, c.ended_at,
+                c.language, c.ended_at, c.turn_count,
                 u.id AS student_user_id, ",
         display_name_sql!("u"),
         " AS student_name
@@ -406,6 +409,7 @@ pub(crate) async fn transcript(
         title: head.title,
         language: head.language,
         ended_at: head.ended_at,
+        turn_count: head.turn_count,
         student_user_id: head.student_user_id,
         student_name: head.student_name,
         messages,
@@ -495,7 +499,7 @@ impl SummaryQuery {
         ("student" = Option<Uuid>, Query, description = "只看這位學生（使用者 UUID，即列表項目的 student_user_id；不是學號）"),
         ("activity" = Option<Uuid>, Query, description = "只看這個討論活動的對話（活動 ID）"),
         ("topic" = Option<String>, Query, description = "只看這個題目標題（完全相符，不分大小寫）"),
-        ("q" = Option<String>, Query, description = "搜尋學生姓名、電子郵件或題目標題與譯名（不分大小寫的子字串，最多 100 字元），涵蓋所有頁"),
+        ("q" = Option<String>, Query, description = "搜尋學生姓名、學號、電子郵件或題目標題與譯名（不分大小寫的子字串，最多 100 字元），涵蓋所有頁"),
         ("language" = Option<String>, Query, description = "題名顯示語言，省略時使用保存的題名"),
     ),
     responses((status = 200, description = "總結分頁，依總結完成時間新到舊（completed_at DESC, conversation_id ASC）", body = SummaryPage), (status = 400, description = "invalid_limit / invalid_cursor / invalid_filter", body = crate::error::ErrorBody), crate::error::CommonErrors)
@@ -570,6 +574,7 @@ pub(crate) async fn list(
         display_name_sql!("u"),
         " ILIKE $6 ESCAPE '\\'
                 OR u.email ILIKE $6 ESCAPE '\\'
+                OR u.student_id ILIKE $6 ESCAPE '\\'
                 OR c.title ILIKE $6 ESCAPE '\\'
                 OR EXISTS (
                     SELECT 1 FROM jsonb_each(topic.translations) AS translation(lang, fields)

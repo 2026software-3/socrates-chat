@@ -158,7 +158,7 @@ export function SystemAiPage() {
   }
 
   return (
-    <Page title={t('systemAi.title')} description={t('systemAi.intro')}>
+    <Page title={t('systemAi.title')} hint={t('systemAi.intro')}>
       <div aria-live="polite" className="space-y-2">
         {notice ? (
           <p role="status" className="text-sm text-green-700 dark:text-green-400">

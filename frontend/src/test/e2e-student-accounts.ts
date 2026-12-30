@@ -3,7 +3,7 @@ import type { SetupWorker } from 'msw/browser'
 import type { StudentRow } from '@/lib/types'
 import {
   ACCOUNT_CURSOR, ACCOUNT_NAME, ACCOUNT_NUMBER, ACCOUNT_PASSWORD, ACCOUNTS_RELEASE,
-  ACTIVE_ROOM, ARCHIVED_ROOM, LONG_ACCOUNT_EMAIL, LONG_ACCOUNT_NAME,
+  ACTIVE_ROOM, ARCHIVED_ROOM, LONG_ACCOUNT_EMAIL, LONG_ACCOUNT_NAME, POINT_GRANT_REQUESTS,
 } from './e2e-student-accounts-data'
 
 export function mockStudentAccounts(worker: SetupWorker, scenario: string) {
@@ -24,6 +24,12 @@ export function mockStudentAccounts(worker: SetupWorker, scenario: string) {
     : null
   let nextFailed = false
   worker.use(
+    http.post('/api/admin/students/:id/points', async ({ request }) => {
+      const requests = JSON.parse(sessionStorage.getItem(POINT_GRANT_REQUESTS) ?? '[]') as unknown[]
+      requests.push(await request.json())
+      sessionStorage.setItem(POINT_GRANT_REQUESTS, JSON.stringify(requests))
+      return requests.length === 1 ? failure(500, 'internal') : new HttpResponse(null, { status: 204 })
+    }),
     http.get('/api/classrooms', () => HttpResponse.json(scenario === 'no-classrooms' ? [] : rooms)),
     http.post('/api/classrooms/:id/roster/import', ({ params }) => {
       if (params.id !== ACTIVE_ROOM) return failure(404, 'not_found')

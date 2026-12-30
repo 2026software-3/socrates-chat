@@ -130,7 +130,7 @@ test('a refused message leaves the log at once, without replaying the previous r
   await input.fill('先送出一則')
   await page.getByRole('button', { name: '送出' }).click()
   await expect(log.getByText('先送出一則')).toBeVisible()
-  await expect(input).toBeEnabled({ timeout: 15_000 })
+  await expect(log.getByText('待回答')).toBeVisible({ timeout: 15_000 })
   const reply = await log.locator('[data-role="ai"]').last().innerText()
   await page.evaluate(() => sessionStorage.setItem('elsewhere-detail-fails', '1'))
   await input.fill('這則訊息沒有送成功')

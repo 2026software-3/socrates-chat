@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { Alert } from '@/components/vedute/alert'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from './book-states'
 import { Field } from '@/components/vedute/field'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
@@ -203,11 +204,12 @@ export function BookListEditor({
       )}
       {readOnly ? (
         <p role="status">{t('books.readonly')}</p>
-      ) : (
-        <p className="type-note text-ink-soft">{t('books.listChanges')}</p>
-      )}
+      ) : null}
       <section className="space-y-2">
-        <h3 className="type-h3">{t('books.selectedCount', { count: chosen.length })}</h3>
+        <div className="flex items-center gap-2">
+          <h3 className="type-h3">{t('books.selectedCount', { count: chosen.length })}</h3>
+          {!readOnly && <InfoHint label={t('common.hint.info')}>{t('books.removalHint')}</InfoHint>}
+        </div>
         {!readOnly && (
           <p role="status" className="type-note text-ochra">
             {t('books.pendingChanges', { added: additions.length, removed })}
@@ -219,7 +221,6 @@ export function BookListEditor({
       </section>
       {!readOnly && (
         <>
-          <p className="type-note text-ink-soft">{t('books.removalHint')}</p>
           <section className="space-y-3 border-t border-ink-faint pt-4">
             <h3 className="type-h3">{t('books.pick')}</h3>
             <div className="grid items-end gap-3 md:grid-cols-2">

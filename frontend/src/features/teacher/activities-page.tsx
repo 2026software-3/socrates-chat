@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Archive, CalendarClock, Eye, ListChecks, Pencil, RotateCcw, Send, Square, Trash2, Users } from 'lucide-react'
+import { Archive, CalendarClock, Eye, ListChecks, Pencil, RotateCcw, Send, Square, Trash2 } from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { NameConfirmDialog } from '@/components/name-confirm-dialog'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
@@ -12,7 +12,6 @@ import { Meta } from '@/components/vedute/meta'
 import { MoreMenu } from '@/components/vedute/more-menu'
 import { Select } from '@/components/vedute/select'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
-import { StackBar } from '@/components/vedute/stack-bar'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
@@ -23,6 +22,8 @@ import { api, isApiError } from '@/lib/api'
 import { LIMITS, overLimit } from '@/lib/limits'
 import type { Activity, ActivityStatus, Classroom, ListedActivity, Topic } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
+import { Participation } from './activity-participation'
+import { ClosingSoonCard, useClosingSoon } from './closing-soon'
 import { TopicListField } from './topic-list-field'
 
 const STATUS_TONE = {
@@ -43,6 +44,13 @@ function ActivityError({ error, onRetry }: { error: unknown; onRetry: () => void
 }
 
 const LIFECYCLE_ACTION = { draft: 'publish', published: 'close', closed: 'reopen' } as const
+
+/** 結束時間已過時，開放活動後學生仍無法開始對話，要先改時間。 */
+function lifecycleAction(a: Activity) {
+  const action = LIFECYCLE_ACTION[a.status]
+  const expired = a.closes_at !== null && new Date(a.closes_at).getTime() <= Date.now()
+  return action !== 'close' && expired ? 'expired' : action
+}
 
 const activityDialogLayout = 'max-h-dvh min-w-0 overflow-y-auto bg-surface sm:max-w-lg sm:p-6 lg:max-w-xl'
 
@@ -209,33 +217,6 @@ function ActivityForm({
 const ACTIVITY_VIEWS = ['all', 'published', 'draft', 'closed', 'archived'] as const
 type ActivityView = (typeof ACTIVITY_VIEWS)[number]
 
-/** Figma E31：人數圖示＋96×8 長條＋「22／28」。 */
-function Participation({ activity }: { activity: ListedActivity }) {
-  const t = useT()
-  const { students_participating: count, students_total: total } = activity
-  return (
-    <Meta
-      variant="bibliographic"
-      icon={Users}
-      value={(
-        <span className="inline-flex items-center gap-1.5">
-          <StackBar
-            size="sm"
-            showLegend={false}
-            ariaLabel={t('teacher.activities.participation', { count, total })}
-            segments={[
-              { label: 'participating', value: count, tone: 'caeruleum' },
-              { label: 'remaining', value: total - count, tone: 'track' },
-            ]}
-            className="w-24 shrink-0"
-          />
-          <span aria-hidden="true">{t('teacher.activities.participationRatio', { count, total })}</span>
-        </span>
-      )}
-    />
-  )
-}
-
 function ActivityRow({
   activity,
   numeral,
@@ -383,12 +364,13 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
   const showArchived = view === 'archived'
   const [deleting, setDeleting] = useState<Activity>()
   const [creating, setCreating] = useState(false)
-  const [confirming, setConfirming] = useState<{ activity: Activity; kind: 'publish' | 'close' | 'reopen' | 'archive' }>()
+  const [confirming, setConfirming] = useState<{ activity: Activity; kind: 'publish' | 'close' | 'reopen' | 'expired' | 'archive' }>()
   const listParams = new URLSearchParams()
   if (classroomId) listParams.set('classroom_id', classroomId)
   if (showArchived) listParams.set('archived', 'true')
   if (view !== 'all' && view !== 'archived') listParams.set('status', view)
   const list = usePagedFetch<ListedActivity>(`/api/activities${listParams.size ? `?${listParams}` : ''}`)
+  const closingSoon = useClosingSoon(classroomId)
   // /api/topics 列出全部題目；只提供啟用中的題目，與學生端目錄一致
   const available = useFetch<Topic[]>('/api/topics')
   const topics = useMemo(() => (available.data ?? []).filter((tp) => tp.is_active), [available.data])
@@ -397,9 +379,15 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
   ])), [topics, lang])
   const [topicConfirmation, setTopicConfirmation] = useState<{ resolve: (confirmed: boolean) => void }>()
   const [editing, setEditing] = useState<Activity | null>(null)
+  const [extending, setExtending] = useState(false)
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set())
   const busyRef = useRef(new Set<string>())
   const [rowError, setRowError] = useState<{ id: string; message: string }>()
+
+  function reload() {
+    list.reload()
+    closingSoon.reload()
+  }
 
   async function create(v: Values, publish: boolean) {
     if (!selectedRoom) throw new Error(t('teacher.activities.roomRequired'))
@@ -416,7 +404,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
         await api.post<Activity>(`/api/activities/${created.id}/publish`)
       } catch (err) {
         setCreating(false)
-        list.reload()
+        reload()
         setRowError({ id: created.id, message: errorText(t, err) })
         return
       }
@@ -424,7 +412,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
     toast.success(t(publish ? 'teacher.activities.published' : 'teacher.activities.created'))
     setCreating(false)
     setRowError(undefined)
-    list.reload()
+    reload()
   }
 
   async function update(a: Activity, v: Values) {
@@ -443,7 +431,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
     toast.success(t('teacher.activities.updated'))
     setEditing(null)
     setRowError(undefined)
-    list.reload()
+    reload()
   }
 
   async function toggle(a: Activity) {
@@ -455,7 +443,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
     try {
       await api.post<Activity>(`/api/activities/${a.id}/${action}`)
       toast.success(t(action === 'close' ? 'teacher.activities.closedToast' : 'teacher.activities.published'))
-      list.reload()
+      reload()
     } catch (err) {
       setRowError({ id: a.id, message: errorText(t, err) })
     } finally {
@@ -472,7 +460,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
     try {
       await api.post<Activity>(`/api/activities/${a.id}/${a.is_archived ? 'unarchive' : 'archive'}`)
       toast.success(t(a.is_archived ? 'teacher.activities.restoredToast' : 'teacher.activities.archivedToast'))
-      list.reload()
+      reload()
     } catch (err) {
       setRowError({ id: a.id, message: errorText(t, err) })
     } finally {
@@ -485,11 +473,19 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
     await api.delete(`/api/activities/${a.id}`, { confirm_title: a.title })
     setDeleting(undefined)
     toast.success(t('teacher.activities.deleted'))
-    list.reload()
+    reload()
   }
 
   return (
     <div className="space-y-6">
+      {closingSoon.error && !list.error ? <ActivityError error={closingSoon.error} onRetry={closingSoon.reload} /> : null}
+      <ClosingSoonCard
+        activities={closingSoon.activities}
+        now={closingSoon.now}
+        detailBase={detailBase}
+        canExtend={(a) => writableRoomIds.has(a.classroom_id) && !busyIds.has(a.id)}
+        onExtend={(a) => { setExtending(true); setEditing(a) }}
+      />
       {/* DESIGN.md：狀態切換一律用頁籤（Nav/Tab Item，間距 28），桌機左側頁籤、右側建立活動 */}
       <Tabs value={view} onValueChange={(v) => setView(v as ActivityView)} activationMode="manual" className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -508,7 +504,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
                 <DirectoryRowSkeleton />
               </SkeletonRegion>
             ) : null}
-            {list.error ? <ActivityError error={list.error} onRetry={list.reload} /> : null}
+            {list.error ? <ActivityError error={list.error} onRetry={reload} /> : null}
             {list.items?.length === 0 ? (
               <p className="type-note border border-dashed border-ink-faint p-6 text-center text-ink-soft">
                 {t(showArchived ? 'teacher.activities.emptyArchived' : view === 'all' ? 'teacher.activities.empty' : 'teacher.activities.emptyFilter')}
@@ -526,8 +522,8 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
                       archived={!writableRoomIds.has(a.classroom_id)}
                       busy={busyIds.has(a.id) || !writableRoomIds.has(a.classroom_id)}
                       error={rowError?.id === a.id ? rowError.message : undefined}
-                      onEdit={() => setEditing(a)}
-                      onToggle={() => setConfirming({ activity: a, kind: LIFECYCLE_ACTION[a.status] })}
+                      onEdit={() => { setExtending(false); setEditing(a) }}
+                      onToggle={() => setConfirming({ activity: a, kind: lifecycleAction(a) })}
                       onArchive={() => (a.is_archived ? void archive(a) : setConfirming({ activity: a, kind: 'archive' }))}
                       onDelete={() => setDeleting(a)}
                     />
@@ -547,6 +543,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
 
       {confirming ? (
         <ConfirmDialog
+          key={confirming.kind}
           open
           onOpenChange={(o) => !o && setConfirming(undefined)}
           title={
@@ -559,8 +556,18 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
           destructive={confirming.kind === 'archive'}
           onConfirm={() => {
             const { activity, kind } = confirming
+            // 確認視窗開著時也可能剛好截止。
+            if ((kind === 'publish' || kind === 'reopen') && lifecycleAction(activity) === 'expired') {
+              setConfirming({ activity, kind: 'expired' })
+              return
+            }
             setConfirming(undefined)
-            void (kind === 'archive' ? archive(activity) : toggle(activity))
+            if (kind === 'expired') {
+              setExtending(true)
+              setEditing(activity)
+            } else {
+              void (kind === 'archive' ? archive(activity) : toggle(activity))
+            }
           }}
         >
           {confirming.kind !== 'archive' ? (
@@ -571,6 +578,11 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
               </ConfirmFact>
               {confirming.kind !== 'publish' ? (
                 <ConfirmFact label={t('teacher.activities.fact.state')}>{t(`teacher.activities.status.${confirming.activity.status}`)}</ConfirmFact>
+              ) : null}
+              {confirming.kind === 'expired' && confirming.activity.closes_at ? (
+                <ConfirmFact label={t('teacher.activities.fact.closesAt')}>
+                  {new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(confirming.activity.closes_at))}
+                </ConfirmFact>
               ) : null}
             </>
           ) : null}
@@ -588,10 +600,9 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
       ) : null}
 
       <Dialog open={creating} onOpenChange={setCreating}>
-        <DialogContent className={activityDialogLayout} showCloseButton={false}>
+        <DialogContent className={activityDialogLayout} showCloseButton={false} aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle className="type-h2 font-bold text-ink">{t('teacher.activities.createHeading')}</DialogTitle>
-            <DialogDescription className="type-note text-ink-soft">{t('teacher.activities.createDescription')}</DialogDescription>
           </DialogHeader>
           {classroomId ? null : (
             <Select
@@ -624,10 +635,18 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
         onConfirm={() => { topicConfirmation?.resolve(true); setTopicConfirmation(undefined) }}
       />
       <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent className={activityDialogLayout} showCloseButton={false}>
+        <DialogContent
+          className={activityDialogLayout}
+          showCloseButton={false}
+          aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            if (!extending) return
+            event.preventDefault()
+            document.getElementById('edit-closesAt')?.focus()
+          }}
+        >
           <DialogHeader>
             <DialogTitle className="type-h2 font-bold text-ink">{t('teacher.activities.editHeading')}</DialogTitle>
-            <DialogDescription className="type-note text-ink-soft">{t('teacher.activities.editDescription')}</DialogDescription>
           </DialogHeader>
           {editing ? (
             <ActivityForm

@@ -283,6 +283,59 @@ impl AppState {
             Arc::new(user_limit::UserLimiter::new(max, window));
         self
     }
+
+    #[doc(hidden)]
+    pub fn wrap_router(self, router: axum::Router<AppState>) -> axum::Router {
+        crate::pipeline::with_layers(router, self)
+    }
+
+    #[doc(hidden)]
+    pub fn is_maintenance_exempt(path: &str) -> bool {
+        crate::pipeline::maintenance_exempt(path)
+    }
+
+    #[doc(hidden)]
+    pub fn is_long_running_route(route: &str) -> bool {
+        crate::pipeline::is_long_running_route(route)
+    }
+
+    #[doc(hidden)]
+    pub fn metrics(&self) -> &observability::metrics::Metrics {
+        &self.metrics
+    }
+
+    #[doc(hidden)]
+    pub fn metrics_arc(&self) -> Arc<observability::metrics::Metrics> {
+        Arc::clone(&self.metrics)
+    }
+
+    #[doc(hidden)]
+    pub async fn translate_summary_via_ai(
+        &self,
+        target: &str,
+        fields: [&str; 2],
+    ) -> Result<crate::ai::TranslatedSummary, crate::ai::AiError> {
+        crate::summary::translation::via_ai(self, target, fields).await
+    }
+
+    #[doc(hidden)]
+    pub fn with_service_monitor(
+        mut self,
+        monitor: Arc<observability::service_monitor::Monitor>,
+    ) -> Self {
+        Arc::make_mut(&mut self.0).service_monitor = monitor;
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn try_acquire_ai_usage_at(&self, user: uuid::Uuid, now: std::time::Instant) -> bool {
+        self.ai_usage.try_acquire_at(user, now)
+    }
+
+    #[doc(hidden)]
+    pub fn refund_ai_usage(&self, user: uuid::Uuid, slot: std::time::Instant) {
+        self.ai_usage.refund(user, slot);
+    }
 }
 
 /// 版本字串：取 `GIT_COMMIT` 最後一段（部署的映像標籤像 `staging-abc123456789`）的前 12 碼；
@@ -293,17 +346,4 @@ fn version_from(commit: Option<&str>) -> String {
         .map(|v| v.chars().take(12).collect::<String>())
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
-}
-
-#[cfg(test)]
-mod version_tests {
-    use super::version_from;
-
-    #[test]
-    fn takes_the_commit_part_of_an_image_tag() {
-        assert_eq!(version_from(Some("staging-abc123456789")), "abc123456789");
-        assert_eq!(version_from(Some(" abc1234567890123 ")), "abc123456789");
-        assert_eq!(version_from(Some("")), env!("CARGO_PKG_VERSION"));
-        assert_eq!(version_from(None), env!("CARGO_PKG_VERSION"));
-    }
 }

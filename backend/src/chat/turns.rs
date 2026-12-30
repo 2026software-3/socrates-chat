@@ -124,7 +124,7 @@ pub(crate) struct EditedMessage {
     path = "/api/conversations/{id}/messages/{message_id}/edit",
     tag = "conversations",
     summary = "編輯先前的學生訊息並以 SSE 串流新的 AI 回覆（回退＝編輯）",
-    description = "刪除所選訊息之後的所有訊息，對話狀態與回合數恢復成送出所選訊息當時，所選訊息改為修改後的內容（時間改為現在、來源改為 text），再串流新的回覆。任何檢查失敗都不刪除訊息。回覆失敗時回退已完成，可用 `GET /api/conversations/{id}/stream` 重試。",
+    description = "刪除所選訊息之後的所有訊息，對話狀態與回合數恢復成送出所選訊息當時，所選訊息改為修改後的內容（時間改為現在、來源改為 text），再串流新的回覆。任何檢查失敗都不刪除訊息。回覆失敗時回退已完成，可用 `POST /api/conversations/{id}/stream` 重試。",
     params(
         ("id" = Uuid, Path, description = "對話 ID"),
         ("message_id" = Uuid, Path, description = "所選的學生訊息 ID")
@@ -241,6 +241,7 @@ async fn rewind(
         .bind(target.seq)
         .execute(&mut *tx)
         .await?;
+    crate::exploration_store::repair::rewind(&mut tx, id, target.seq).await?;
     let message: Message = sqlx::query_as(
         "UPDATE messages SET content = $2, source = 'text', created_at = now() WHERE id = $1
          RETURNING id, role, content, source, question_type, created_at",

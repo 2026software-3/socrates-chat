@@ -8,6 +8,7 @@ use sqlx::{Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
 mod legacy_prompt;
+pub mod repair;
 
 #[derive(Debug, Clone)]
 pub struct Context {
@@ -16,6 +17,8 @@ pub struct Context {
     pub student_id: Uuid,
     pub student_text: String,
     pub previous_question_heard: bool,
+    /// 這回合用的提示詞；回覆與評分紀錄用同一份。
+    pub prompts: std::sync::Arc<crate::exploration_socratic::prompts::Prompts>,
 }
 
 pub async fn initialize(
@@ -51,8 +54,7 @@ fn uses_local_references(context: &Context) -> bool {
             SOCRATIC_V2_LOCAL_PROMPT_VERSION,
             LOCAL_PROMPT_VERSION,
         ]
-        .contains(&context.prompt_version.as_str())
-            || crate::exploration_strategy::is_prompt_version(&context.prompt_version))
+        .contains(&context.prompt_version.as_str()))
 }
 
 pub async fn initialize_mode(
@@ -61,58 +63,21 @@ pub async fn initialize_mode(
     parameters: &Parameters,
     local: bool,
 ) -> Result<(), sqlx::Error> {
-    initialize_with_strategy(tx, id, parameters, local, None).await
-}
-
-pub async fn initialize_with_strategy(
-    tx: &mut Transaction<'_, Postgres>,
-    id: Uuid,
-    parameters: &Parameters,
-    local: bool,
-    strategy: Option<crate::exploration_strategy::Policy>,
-) -> Result<(), sqlx::Error> {
-    initialize_assigned(tx, id, parameters, local, strategy, None).await
-}
-
-/// `assignment` 是 staging 語意策略 A/B 的分組（#801）：記在狀態裡，事後查得到；策略組必須帶策略設定，對照組不能帶。
-pub async fn initialize_assigned(
-    tx: &mut Transaction<'_, Postgres>,
-    id: Uuid,
-    parameters: &Parameters,
-    local: bool,
-    strategy: Option<crate::exploration_strategy::Policy>,
-    assignment: Option<crate::exploration_strategy::Assignment>,
-) -> Result<(), sqlx::Error> {
-    if strategy.as_ref().is_some_and(|p| !local || !p.valid()) {
-        return Err(sqlx::Error::Protocol(
-            "invalid local strategy policy".into(),
-        ));
-    }
-    if assignment.as_ref().is_some_and(|a| {
-        !local || (a.arm == crate::exploration_strategy::Arm::Semantic) != strategy.is_some()
-    }) {
-        return Err(sqlx::Error::Protocol(
-            "strategy A/B arm does not match its policy".into(),
-        ));
-    }
     let mut state = Registry::new(parameters.clone())
         .map_err(|_| sqlx::Error::Protocol("invalid exploration parameters".into()))?;
     state.local_autonomy = local;
-    state.strategy = strategy.map(crate::exploration_strategy::State::new);
-    state.strategy_ab = assignment;
+    let opt_in = local && std::env::var("EXPLORATION_ASYNC_REPAIR").is_ok_and(|s| s == "true");
     sqlx::query("INSERT INTO exploration_states (conversation_id,mode,rule_version,parameter_version,prompt_version,state) VALUES ($1,$2,$3,$4,$5,$6)")
         .bind(id).bind(if local {"dynamic"} else {"shadow"})
-        .bind(if local {local_rule_version(&state)} else {RULE_VERSION}).bind(&parameters.version)
-        .bind(if state.strategy.is_some() {crate::exploration_strategy::PROMPT_VERSION} else if local {LOCAL_PROMPT_VERSION} else {PROMPT_VERSION}).bind(Json(state)).execute(&mut **tx).await?;
-    Ok(())
-}
-
-pub fn local_rule_version(r: &Registry) -> &'static str {
-    if r.strategy.is_some() {
-        crate::exploration_strategy::RULE_VERSION
-    } else {
-        LOCAL_RULE_VERSION
+        .bind(if local {LOCAL_RULE_VERSION} else {RULE_VERSION}).bind(&parameters.version)
+        .bind(if local {LOCAL_PROMPT_VERSION} else {PROMPT_VERSION}).bind(Json(state)).execute(&mut **tx).await?;
+    if opt_in {
+        sqlx::query("UPDATE exploration_states SET repair_enabled=true WHERE conversation_id=$1")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
     }
+    Ok(())
 }
 
 pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, sqlx::Error> {
@@ -137,9 +102,7 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
         return Ok(None);
     };
     if registry.local_autonomy
-        && ((registry.strategy.is_some()
-            != crate::exploration_strategy::is_prompt_version(&prompt_version))
-            || rule_version != local_rule_version(&registry)
+        && (rule_version != LOCAL_RULE_VERSION
             || ![
                 LEGACY_LOCAL_PROMPT_VERSION,
                 "addc-local-v0.2.4",
@@ -153,12 +116,6 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
                 SOCRATIC_V1_LOCAL_PROMPT_VERSION,
                 SOCRATIC_V2_LOCAL_PROMPT_VERSION,
                 LOCAL_PROMPT_VERSION,
-                crate::exploration_strategy::LEGACY_PROMPT_VERSION,
-                crate::exploration_strategy::ACKNOWLEDGING_PROMPT_VERSION,
-                crate::exploration_strategy::OPEN_QUESTION_PROMPT_VERSION,
-                crate::exploration_strategy::SOCRATIC_V1_PROMPT_VERSION,
-                crate::exploration_strategy::SOCRATIC_V2_PROMPT_VERSION,
-                crate::exploration_strategy::PROMPT_VERSION,
             ]
             .contains(&prompt_version.as_str()))
     {
@@ -174,6 +131,7 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
         student_text,
         previous_question_heard,
         prompt_version,
+        prompts: crate::exploration_socratic::prompts::Prompts::current(),
     }))
 }
 
@@ -185,31 +143,108 @@ pub async fn save(
     raw: Option<&serde_json::Value>,
     reply: &str,
 ) -> Result<Option<Registry>, sqlx::Error> {
-    let (revision, Json(mut registry)): (i64, Json<Registry>) = sqlx::query_as(
-        "SELECT revision,state FROM exploration_states WHERE conversation_id=$1 FOR UPDATE",
+    write_turn(
+        tx,
+        conversation,
+        ai_message,
+        context,
+        raw,
+        reply,
+        repair::Origin::Live,
+    )
+    .await
+}
+
+// Both callers hold the conversation row. The historical path is only reachable
+// from an owned, ordered job; it may never change the lifecycle of a conversation.
+async fn write_turn(
+    tx: &mut Transaction<'_, Postgres>,
+    conversation: Uuid,
+    ai_message: Uuid,
+    context: &Context,
+    raw: Option<&serde_json::Value>,
+    reply: &str,
+    origin: repair::Origin,
+) -> Result<Option<Registry>, sqlx::Error> {
+    let historical = origin != repair::Origin::Live;
+    let (revision, Json(mut registry), enabled): (i64, Json<Registry>, bool) = sqlx::query_as(
+        "SELECT revision,state,repair_enabled FROM exploration_states WHERE conversation_id=$1 FOR UPDATE",
     )
     .bind(conversation)
     .fetch_one(&mut **tx)
     .await?;
     let latest: Option<Uuid> = sqlx::query_scalar("SELECT id FROM messages WHERE conversation_id=$1 AND role='student' ORDER BY seq DESC LIMIT 1")
         .bind(conversation).fetch_optional(&mut **tx).await?;
-    if latest != Some(context.student_id) || revision as u64 != context.registry.revision {
+    if !historical && latest != Some(context.student_id) {
+        return Ok(None);
+    }
+    let managed = enabled && repair::eligible(context) && !historical;
+    // The reason is set exclusively by Rust in save_reply, not by model META.
+    let control_reason: Option<String> = if enabled && repair::eligible(context) && raw.is_none() {
+        sqlx::query_scalar("SELECT advance_reason FROM messages WHERE id=$1 AND conversation_id=$2")
+            .bind(ai_message)
+            .bind(conversation)
+            .fetch_one(&mut **tx)
+            .await?
+    } else {
+        None
+    };
+    let control_only = control_reason
+        .as_deref()
+        .is_some_and(repair::control::unscored);
+    let stale = revision as u64 != context.registry.revision;
+    if stale && !managed {
+        return Ok(None);
+    }
+    if managed && (stale || repair::pending(tx, conversation).await?) {
+        repair::enqueue(
+            tx,
+            conversation,
+            ai_message,
+            context,
+            raw,
+            if control_only {
+                repair::control::UNSCORED
+            } else {
+                "waiting_for_previous"
+            },
+        )
+        .await?;
         return Ok(None);
     }
     let rule_version = if registry.local_autonomy {
-        local_rule_version(&registry)
+        LOCAL_RULE_VERSION
     } else {
         RULE_VERSION
     };
     let before = registry.clone();
-    let batch = if !context_complete(&context.registry) {
+    let transcript_first = enabled && repair::eligible(context);
+    let normalized = raw
+        .filter(|_| transcript_first)
+        .map(|value| repair::normalize::normalize(value, context));
+    // `raw` stays what the model sent; only validation sees the normalised copy.
+    let checked = normalized.as_ref().map(|n| &n.value).or(raw);
+
+    let batch = if control_only {
+        Err(repair::control::UNSCORED)
+    } else if !context_complete(&context.registry) {
         Err("context_budget_incomplete")
     } else {
-        raw.ok_or("missing_metadata")
+        checked
+            .ok_or("missing_metadata")
             .and_then(|value| parse_batch(context, value))
     };
     let mut result = batch.as_ref().map_err(|e| *e).and_then(|batch| {
-        registry.apply(
+        if transcript_first
+            && let Some(code) = raw
+                .into_iter()
+                .chain(checked)
+                .find_map(|v| repair::dialogue::review(v, &context.student_text))
+        {
+            return Err(code);
+        }
+        repair::apply(
+            &mut registry,
             batch,
             TurnEvidence {
                 student_id: context.student_id,
@@ -217,17 +252,49 @@ pub async fn save(
                 reply_text: reply,
                 previous_question_heard: context.previous_question_heard,
             },
+            origin,
+            transcript_first,
         )
     });
     if let (Ok(batch), Ok(evaluation)) = (batch.as_ref(), result.as_mut()) {
-        honor_offered_close(context, batch, &mut registry, evaluation);
+        if !historical {
+            honor_offered_close(context, batch, &mut registry, evaluation);
+        } else if registry.candidate == Candidate::WrappingUp {
+            // Only a later live reply may close. A background repair never ends a chat.
+            registry.candidate = Candidate::ConvergeReady;
+            evaluation.candidate = Candidate::ConvergeReady;
+            registry.reason = "REPAIR_WAIT_FOR_LIVE_TURN".into();
+            evaluation.reason = registry.reason.clone();
+        }
     }
-    let reason = result
+    let mut reason = result
         .as_ref()
         .map(|e| e.reason.as_str())
         .unwrap_or_else(|e| *e)
         .to_string();
     let accepted = result.is_ok();
+    if managed
+        && reason == "invalid_evidence"
+        && let Some(value) = checked
+        && repair::quotes_earlier_messages(tx, conversation, context, value).await?
+    {
+        reason = repair::EARLIER_EVIDENCE.into();
+    }
+    if managed && !accepted && repair::retryable(&reason) {
+        let already_saved: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM exploration_evaluations
+             WHERE conversation_id=$1 AND student_message_id=$2 AND rule_version=$3)",
+        )
+        .bind(conversation)
+        .bind(context.student_id)
+        .bind(rule_version)
+        .fetch_one(&mut **tx)
+        .await?;
+        if !already_saved {
+            repair::enqueue(tx, conversation, ai_message, context, raw, &reason).await?;
+            return Ok(None);
+        }
+    }
     let bounded_batch = raw.filter(|r| r.to_string().len() <= 24_000);
     let evaluation = result.ok().map(Json);
     let inserted = sqlx::query("INSERT INTO exploration_evaluations (conversation_id,student_message_id,ai_message_id,rule_version,revision,accepted,reason,batch,evaluation) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING")
@@ -241,13 +308,19 @@ pub async fn save(
         }
         // An unheard voice reply may be regenerated for the same student message. Never
         // score it twice, but bind the newly visible question instead of the discarded one.
-        registry.bind_unclassified_question(context.student_id, reply);
+        if control_only {
+            registry.pending_question = None;
+        } else {
+            registry.bind_unclassified_question(context.student_id, reply);
+        }
     }
     registry.revision = (revision + 1) as u64;
     let mut clarification_bound = false;
     if inserted != 0 && !accepted {
-        registry.partial = true;
-        registry.rejected_turns += 1;
+        if !control_only {
+            registry.partial = true;
+            registry.rejected_turns += 1;
+        }
         clarification_bound = bind_rejected_question(
             &mut registry,
             batch.as_ref().ok(),
@@ -257,10 +330,13 @@ pub async fn save(
             &reason,
         );
     }
-    registry.record_delivered_reply(ai_message, context.student_id, reply, accepted);
     if before.local_autonomy && inserted != 0 {
         let mut debug =
             crate::exploration_debug::evaluation(&before, &registry, raw, accepted, &reason);
+        if let Some(n) = &normalized {
+            debug["h"]["progress_class_proposed"] = n.value["progress_class"].clone();
+            debug["normalization"] = serde_json::json!(n.changes);
+        }
         debug["h"]["applied_gain"] = serde_json::json!(
             evaluation
                 .as_ref()
@@ -271,7 +347,30 @@ pub async fn save(
         debug["reason_codes"] =
             serde_json::json!(evaluation.as_ref().map(|Json(e)| &e.reason_codes));
         debug["clarification_target_retained"] = serde_json::json!(clarification_bound);
+        if control_only {
+            debug["dialogue_control"] = serde_json::json!(control_reason);
+        }
+        if transcript_first {
+            debug["dialogue_policy"] = serde_json::json!(
+                crate::exploration_socratic::dialogue_policy(&context.prompts)
+            );
+            debug["prompt_files"] = context.prompts.versions();
+            if context.registry.parameters.guidance {
+                debug["guidance"] = serde_json::json!({
+                    "stalled": repair::guidance::stalled(&context.registry),
+                    "open_point": repair::guidance::open_point(&context.registry)
+                        .map(|p| p["kind"].clone()),
+                });
+            }
+            debug["ledger_version"] = serde_json::json!(repair::normalize::LEDGER_VERSION);
+            debug["review_gate"] =
+                serde_json::json!(reason.starts_with("review_").then_some(&reason));
+        }
         debug["prompt_version"] = serde_json::json!(context.prompt_version);
+        if historical {
+            debug["actual_ended"] = serde_json::json!(false);
+            debug["async_repair"] = serde_json::json!(true);
+        }
         if uses_local_references(context) {
             debug["resolved_operations"] = serde_json::json!(batch.as_ref().ok());
         }
@@ -281,6 +380,12 @@ pub async fn save(
     }
     sqlx::query("UPDATE exploration_states SET revision=$2,state=$3,updated_at=now() WHERE conversation_id=$1")
         .bind(conversation).bind(revision+1).bind(Json(&registry)).execute(&mut **tx).await?;
+    if registry.local_autonomy {
+        // `repair::rewind` restores this when an earlier message is edited.
+        // Also refreshed when a regenerated reply rebinds the question of a scored turn.
+        sqlx::query("UPDATE exploration_evaluations SET state_after=$3 WHERE conversation_id=$1 AND student_message_id=$2 AND rule_version=$4")
+            .bind(conversation).bind(context.student_id).bind(Json(&registry)).bind(rule_version).execute(&mut **tx).await?;
+    }
     Ok(if accepted && inserted != 0 {
         Some(registry)
     } else {
@@ -297,13 +402,9 @@ pub fn bind_rejected_question(
     heard: bool,
     reason: &str,
 ) -> bool {
-    if let Some(state) = &mut registry.strategy {
-        state.last_reply = reply.chars().take(1500).collect();
-        state.analysis = None;
-        state.validation_error = Some(reason.into());
-        state.global_observed = false;
-        state.q_enabled = false;
-        state.conflicts = vec!["PREVIOUS_TURN_ANALYSIS_REJECTED".into()];
+    if reason == repair::control::UNSCORED {
+        registry.pending_question = None;
+        return false;
     }
     if heard
         && reason == "context_incomplete_or_unrelated"
@@ -401,8 +502,6 @@ pub fn prompt(context: &Context, language: &str) -> String {
 /// 下面三個附加段只給舊版對話。
 fn integrates_turn_directives(context: &Context) -> bool {
     crate::exploration_socratic::is_version(&context.prompt_version)
-        || crate::exploration_strategy::control_prompt_version(&context.prompt_version)
-            .is_some_and(crate::exploration_socratic::is_version)
 }
 
 /// 防繞圈（`Parameters::drill_limit`）：AI 最近幾題大多問同一條線時，要求這回合離開這條線。
@@ -509,7 +608,7 @@ pub fn closing_guard(context: &Context) -> Option<String> {
 /// 結構化串流傳輸：把提示裡寫給分隔標記格式的輸出說明換成「依 schema 回一個 JSON 物件」，並拿掉 META 範例
 /// （欄位形狀由 schema 強制），同一份提示裡不會有兩種互相矛盾的格式要求。語意規則不動。
 pub fn structured_transport(prompt: &str) -> String {
-    const REWRITES: [(&str, &str); 5] = [
+    const REWRITES: [(&str, &str); 4] = [
         (
             "Append <<<META>>> followed by JSON with question_type (clarify/reason/counterexample/assumption/perspective/wrap_up), advance:false, and exploration.",
             "Respond with exactly one JSON object as the response schema requires: reply (the visible text) first, then question_type (clarify/reason/counterexample/assumption/perspective/wrap_up) and exploration.",
@@ -525,10 +624,6 @@ pub fn structured_transport(prompt: &str) -> String {
         (
             "Before emitting META check every reference",
             "Before emitting the JSON object check every reference",
-        ),
-        (
-            "Your same existing META must include exploration.strategy with the full shape below.",
-            "exploration.strategy must follow the full shape below.",
         ),
     ];
     const EXAMPLE_START: &str = "\nMETA_OBJECT_EXAMPLE\n";
@@ -553,9 +648,9 @@ pub fn context_complete(r: &Registry) -> bool {
 }
 
 /// 這個提示版本把每回合變動的狀態放在最後一則學生訊息後的提醒，系統提示整場不變（`addc-socratic-v3` 起）。
-/// 這些版本的上一題 ID 也由伺服器綁定，兩組對話同一套規則。
+/// 這些版本的上一題 ID 也由伺服器綁定。
 fn separates_turn_state(version: &str) -> bool {
-    version == LOCAL_PROMPT_VERSION || version == crate::exploration_strategy::PROMPT_VERSION
+    version == LOCAL_PROMPT_VERSION
 }
 
 /// 一回合的提示：`system` 是系統提示；`turn_state` 是要附在最後一則學生訊息後的內容（見 [`attach_turn_state`]），
@@ -573,26 +668,8 @@ pub fn local_prompt_parts(context: &Context, title: &str, language: &str) -> Loc
             turn_state: None,
         };
     }
-    let mut base = context.clone();
-    base.registry.strategy = None;
-    let strategy = context.registry.strategy.as_ref();
-    let language = strategy
-        .and_then(|s| s.policy.test_response_language.as_deref())
-        .unwrap_or(language);
-    let mut system = crate::exploration_socratic::system_text(&base, title, language);
-    let mut turn_state = crate::exploration_socratic::turn_state(&base, language);
-    if strategy.is_some() {
-        use crate::exploration_strategy::{LAYER_END, LAYER_START, rules, turn_state as state};
-        let version = &context.prompt_version;
-        system.push_str(&format!(
-            "{LAYER_START} {version}{}{LAYER_END}",
-            rules(context)
-        ));
-        turn_state.push_str(&format!(
-            "{LAYER_START} {version}{}{LAYER_END}",
-            state(context)
-        ));
-    }
+    let system = crate::exploration_socratic::system_text(context, title, language);
+    let turn_state = crate::exploration_socratic::turn_state(context, language);
     LocalPrompt {
         system,
         turn_state: Some(turn_state),
@@ -630,27 +707,6 @@ pub fn local_prompt(context: &Context, title: &str, language: &str) -> String {
             parts.turn_state.unwrap_or_default()
         );
     }
-    if let Some(control) =
-        crate::exploration_strategy::control_prompt_version(&context.prompt_version)
-    {
-        let mut base = context.clone();
-        base.prompt_version = control.into();
-        base.registry.strategy = None;
-        let response_language = context
-            .registry
-            .strategy
-            .as_ref()
-            .and_then(|s| s.policy.test_response_language.as_deref())
-            .unwrap_or(language);
-        return format!(
-            "{}{} {}{}{}",
-            local_prompt(&base, title, response_language),
-            crate::exploration_strategy::LAYER_START,
-            context.prompt_version,
-            crate::exploration_strategy::prompt(context),
-            crate::exploration_strategy::LAYER_END
-        );
-    }
     if crate::exploration_socratic::is_version(&context.prompt_version) {
         return crate::exploration_socratic::system_prompt(context, title, language);
     }
@@ -660,22 +716,16 @@ pub fn local_prompt(context: &Context, title: &str, language: &str) -> String {
 /// Parse bounded metadata before exact local-reference expansion. All existing semantic
 /// validation still runs in Registry::apply; no fuzzy matching or score repair occurs.
 pub fn parse_batch(context: &Context, raw: &serde_json::Value) -> Result<Batch, &'static str> {
-    let phase_a = context.registry.strategy.is_some();
-    let batch = if phase_a {
-        Batch::parse_separated(raw)?
-    } else {
-        Batch::parse(raw)?
-    };
+    let batch = Batch::parse(raw)?;
     if !uses_local_references(context) {
         return Ok(batch);
     }
     // Expand the validated/normalized shape, never deserialize the original raw
-    // object again (which would undo normalization and strategy isolation).
+    // object again.
     let mut resolved = serde_json::to_value(&batch).map_err(|_| "invalid_schema")?;
     crate::exploration_references::LocalReferences::new(&context.registry).decode(&mut resolved);
     let mut resolved: Batch = serde_json::from_value(resolved).map_err(|_| "invalid_schema")?;
-    resolved.strategy_error = batch.strategy_error;
-    if phase_a || separates_turn_state(&context.prompt_version) {
+    if separates_turn_state(&context.prompt_version) {
         // A reply answers the immediately preceding delivered server question.
         // The model supplies semantic evidence, never authoritative question IDs.
         for event in &mut resolved.events {

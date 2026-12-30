@@ -7,7 +7,8 @@ use crate::books::store::{self, BookWork};
 use super::{Recommendation, RecommendationStatus, selection};
 
 #[derive(FromRow)]
-pub(super) struct Source {
+#[doc(hidden)]
+pub struct Source {
     pub id: Uuid,
     pub user_id: Uuid,
     pub classroom_id: Option<Uuid>,
@@ -107,7 +108,8 @@ pub(super) async fn references<'e>(
     }
 }
 
-pub(super) async fn shared(
+#[doc(hidden)]
+pub async fn shared(
     pool: &PgPool,
     exclude: &[Uuid],
     language: &str,

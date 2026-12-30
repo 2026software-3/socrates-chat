@@ -7,10 +7,9 @@ pub(super) struct ExplorationConfig {
     pub dynamic_experiment: bool,
     pub view_enabled: bool,
     pub parameters: crate::dialogue_scoring::Parameters,
-    pub strategy: Option<crate::exploration_strategy::Policy>,
-    pub strategy_ab: Option<u8>,
     pub active_classrooms: Vec<uuid::Uuid>,
     pub dynamic_all: bool,
+    pub ledger_model: Option<String>,
 }
 
 impl ExplorationConfig {
@@ -18,28 +17,6 @@ impl ExplorationConfig {
         let exploration_mode = exploration_mode(utf8_env("EXPLORATION_MODE")?.as_deref())?;
         let dynamic_experiment = exploration_mode == ExplorationMode::DynamicExperiment;
         let shadow = exploration_mode == ExplorationMode::Shadow;
-        let mode = strategy_mode(
-            utf8_env("EXPLORATION_STRATEGY_MODE")?.as_deref(),
-            utf8_env("EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT")?.as_deref(),
-            dynamic_experiment,
-        )?;
-        let strategy = if mode == StrategyMode::Disabled {
-            None
-        } else {
-            let policy = crate::exploration_strategy::Policy {
-                structured_output: parse_or("EXPLORATION_STRUCTURED_OUTPUT", false)?,
-                max_candidates: parse_or("EXPLORATION_STRATEGY_MAX_CANDIDATES", 6)?,
-                test_response_language: env::var("EXPLORATION_STRATEGY_TEST_LANGUAGE").ok(),
-            };
-            if !policy.valid() {
-                return Err(ConfigError("strategy candidate limit must be 1..12".into()));
-            }
-            Some(policy)
-        };
-        let strategy_ab = match mode {
-            StrategyMode::Ab { semantic_percent } => Some(semantic_percent),
-            _ => None,
-        };
         let parameters: crate::dialogue_scoring::Parameters =
             match env::var("EXPLORATION_PARAMETERS_JSON") {
                 Ok(raw) => serde_json::from_str(&raw)
@@ -60,7 +37,8 @@ impl ExplorationConfig {
             || parameters.ambiguous_limit.is_some()
             || parameters.settle_answered
             || parameters.faithful_closing
-            || parameters.novelty_tau.is_some())
+            || parameters.novelty_tau.is_some()
+            || parameters.guidance)
             && !research_parameters_allowed(
                 dynamic_experiment,
                 shadow,
@@ -69,7 +47,7 @@ impl ExplorationConfig {
         {
             return Err(ConfigError(
                 "uncapped axes, validated evidence updates, drill_limit, ambiguous_limit, settle_answered, \
-                 faithful_closing and novelty_tau require dynamic-experiment exploration, \
+                 faithful_closing, novelty_tau and guidance require dynamic-experiment exploration, \
                  or EXPLORATION_ACTIVE_CLASSROOMS / EXPLORATION_DYNAMIC_ALL without shadow mode"
                     .into(),
             ));
@@ -89,10 +67,12 @@ impl ExplorationConfig {
             dynamic_experiment,
             view_enabled,
             parameters,
-            strategy,
-            strategy_ab,
             active_classrooms,
             dynamic_all,
+            ledger_model: env::var("EXPLORATION_LEDGER_MODEL")
+                .ok()
+                .map(|model| model.trim().to_owned())
+                .filter(|model| !model.is_empty()),
         })
     }
 }
@@ -103,24 +83,6 @@ impl Config {
         self.exploration_dynamic_experiment
             || self.exploration_dynamic_all
             || !self.exploration_active_classrooms.is_empty()
-    }
-
-    /// 新對話的策略設定與 A/B 分組（建立時決定，之後不變）。不分組時 `Assignment` 是 `None`。
-    pub fn strategy_for_new_conversation(
-        &self,
-        conversation: uuid::Uuid,
-    ) -> (
-        Option<crate::exploration_strategy::Policy>,
-        Option<crate::exploration_strategy::Assignment>,
-    ) {
-        let Some(percent) = self.exploration_strategy_ab else {
-            return (self.exploration_strategy.clone(), None);
-        };
-        let assignment = crate::exploration_strategy::assign(conversation, percent);
-        let policy = (assignment.arm == crate::exploration_strategy::Arm::Semantic)
-            .then(|| self.exploration_strategy.clone())
-            .flatten();
-        (policy, Some(assignment))
     }
 
     /// 這次新建立的對話（教室內或個人練習）是否走動態維度模式。
@@ -146,7 +108,7 @@ pub fn validate_dynamic_all(dynamic_all: bool, shadow: bool) -> Result<(), Confi
 pub enum ExplorationMode {
     Legacy,
     Shadow,
-    /// 所有新對話走動態維度，並開放語意策略與除錯端點。只要動態維度時用 `EXPLORATION_DYNAMIC_ALL`。
+    /// 所有新對話走動態維度，並開放除錯端點。只要動態維度時用 `EXPLORATION_DYNAMIC_ALL`。
     DynamicExperiment,
 }
 
@@ -162,60 +124,6 @@ pub fn exploration_mode(value: Option<&str>) -> Result<ExplorationMode, ConfigEr
         Some(_) => Err(ConfigError(
             "EXPLORATION_MODE must be legacy, shadow or dynamic-experiment".into(),
         )),
-    }
-}
-
-/// `EXPLORATION_STRATEGY_MODE` 的解析結果。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StrategyMode {
-    Disabled,
-    Semantic,
-    Ab { semantic_percent: u8 },
-}
-
-pub fn strategy_mode(
-    mode: Option<&str>,
-    semantic_percent: Option<&str>,
-    dynamic_experiment: bool,
-) -> Result<StrategyMode, ConfigError> {
-    let parsed = match mode {
-        None | Some("disabled") => StrategyMode::Disabled,
-        Some("semantic") => StrategyMode::Semantic,
-        Some("ab") => StrategyMode::Ab {
-            semantic_percent: match semantic_percent {
-                None => 50,
-                Some(raw) => raw
-                    .parse()
-                    .ok()
-                    .filter(|p| (1..=99).contains(p))
-                    .ok_or_else(|| {
-                        ConfigError(
-                            "EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT must be an integer from 1 to 99"
-                                .into(),
-                        )
-                    })?,
-            },
-        },
-        Some(_) => {
-            return Err(ConfigError(
-                "EXPLORATION_STRATEGY_MODE must be disabled, semantic or ab".into(),
-            ));
-        }
-    };
-    if semantic_percent.is_some() && !matches!(parsed, StrategyMode::Ab { .. }) {
-        return Err(ConfigError(
-            "EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT only applies to EXPLORATION_STRATEGY_MODE=ab"
-                .into(),
-        ));
-    }
-    match parsed {
-        StrategyMode::Semantic if !dynamic_experiment => Err(ConfigError(
-            "semantic strategy requires EXPLORATION_MODE=dynamic-experiment; Q control is not enabled".into(),
-        )),
-        StrategyMode::Ab { .. } if !dynamic_experiment => Err(ConfigError(
-            "EXPLORATION_STRATEGY_MODE=ab requires EXPLORATION_MODE=dynamic-experiment".into(),
-        )),
-        mode => Ok(mode),
     }
 }
 

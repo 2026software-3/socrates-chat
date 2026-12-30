@@ -2,7 +2,7 @@ import { http, HttpResponse } from 'msw'
 import type { SetupWorker } from 'msw/browser'
 import type { Topic } from '@/lib/types'
 
-import { RELEASE_TOPIC_BANK_READ, TOPIC_BANK_RETRY_READY, TOPIC_TITLES } from './e2e-topic-bank-data'
+import { LONG_FORM_QUESTIONS, RELEASE_TOPIC_BANK_READ, TOPIC_BANK_RETRY_READY, TOPIC_TITLES } from './e2e-topic-bank-data'
 
 export function mockTopicBank(worker: SetupWorker, scenario: string) {
   const topics: Topic[] = TOPIC_TITLES.map((title, index) => ({
@@ -14,6 +14,13 @@ export function mockTopicBank(worker: SetupWorker, scenario: string) {
     title_pending: false,
     pending_questions: [],
   }))
+  if (scenario === 'long-form') {
+    const translate = (language: string) => Object.fromEntries([
+      ['title', `${language} title`],
+      ...LONG_FORM_QUESTIONS.map((question, i) => [`q:${question}`, `${language} guiding question ${i + 1}`]),
+    ])
+    Object.assign(topics[0]!, { guiding_questions: LONG_FORM_QUESTIONS, translations: { en: translate('English'), es: translate('Spanish') } })
+  }
   const firstRead = scenario === 'retry'
     ? new Promise<void>((resolve) => window.addEventListener(RELEASE_TOPIC_BANK_READ, () => resolve(), { once: true }))
     : null
@@ -27,11 +34,16 @@ export function mockTopicBank(worker: SetupWorker, scenario: string) {
       }
       return HttpResponse.json(topics)
     }),
-    http.patch<{ id: string }, Pick<Topic, 'is_active'>>('/api/topics/:id', async ({ request, params }) => {
+    http.post<never, Partial<Topic>>('/api/topics', async ({ request }) => {
+      const created: Topic = { id: `bank-${topics.length + 1}`, title: '', description: '', guiding_questions: [], is_active: true, ...await request.json() }
+      topics.push(created)
+      return HttpResponse.json(created, { status: 201 })
+    }),
+    http.patch<{ id: string }, Partial<Topic>>('/api/topics/:id', async ({ request, params }) => {
       if (scenario === 'patch-error') return failure()
       const topic = topics.find(({ id }) => id === params.id)
       if (!topic) return new HttpResponse(null, { status: 404 })
-      topic.is_active = (await request.json()).is_active
+      Object.assign(topic, await request.json())
       return HttpResponse.json(topic)
     }),
     http.get('/api/topics/:id/books', () => HttpResponse.json([])),

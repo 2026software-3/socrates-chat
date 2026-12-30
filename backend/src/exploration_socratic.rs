@@ -10,8 +10,18 @@
 //!
 //! v3（2026-12-22）選問題與寫回覆的規則和 v2 相同，改兩件事：
 //! - 系統提示整場不變（`system_text`），這回合的指示與帳本（`turn_state`）改附在最後一則學生訊息後面，
-//!   由 `exploration_store::attach_turn_state` 包進系統提醒標籤。供應商的提示快取只認相同的開頭。
-//! - 事件的上一題 ID 一律由伺服器綁定（`V3_RECORDING_EDITS`）。
+//!   由 `exploration_store::attach_turn_state` 包進系統提醒標籤。供應商的提示快取只認相同的開頭，
+//!   原本每回合變動的內容夾在系統提示中間，後面的規則與整段對話歷史都快取不到。
+//! - 事件的上一題 ID 一律由伺服器綁定（`V3_RECORDING_EDITS`）；原本這裡要模型填 Q1、策略層要模型填 null。
+pub mod prompts;
+mod reply_shape;
+pub(crate) use reply_shape::{
+    asked_before, closed_before, concept_note, dialogue_policy, first_answer_reminder, last_check,
+    last_question, topic_reminder,
+};
+
+use prompts::File;
+
 use crate::{
     argument_registry::Candidate, exploration_events::SCHEMA_VERSION, exploration_store::Context,
 };
@@ -151,7 +161,7 @@ END_OPEN_AND_BIND_EXAMPLE";
 const EVIDENCE_UPDATES: &str = "Evidence updates: an ambiguous reply is not automatically off-topic or missing context; ask about it without inventing facts, keeping the pending question's line and debt target when they still apply. When the student's current answer resolves an older debt that the pending question did not target, RESOLVE must set supporting_event to the matching event:N of this turn (same line, a kind in that debt's required_events, quoting the current message) and say in resolution_reason how its evidence answers the debt; otherwise leave that debt open.";
 
 /// 這回合由伺服器決定的狀態。舊版分成三段附加在提示最後，現在集中在一處，彼此不矛盾。
-fn turn_directives(context: &Context, language: &str) -> String {
+pub(crate) fn turn_directives(context: &Context, language: &str) -> String {
     let r = &context.registry;
     let mut lines = Vec::new();
     if r.candidate == Candidate::Exploring {
@@ -185,12 +195,9 @@ fn turn_directives(context: &Context, language: &str) -> String {
 }
 
 /// 帳本：一份 JSON，參照已換成這回合的短代號（B1、E1、D1、Q1）。
-fn ledger(context: &Context) -> serde_json::Value {
+pub(crate) fn ledger(context: &Context) -> serde_json::Value {
     let refs = crate::exploration_references::LocalReferences::new(&context.registry);
-    let mut r = refs.prompt_registry(&context.registry);
-    if r.strategy.is_some() {
-        r = crate::exploration_strategy::prompt_selection(&r);
-    }
+    let r = refs.prompt_registry(&context.registry);
     let lines: Vec<_> = r
         .branches
         .iter()
@@ -241,7 +248,7 @@ fn open_and_bind_example() -> String {
     .to_string()
 }
 
-fn recording(context: &Context) -> String {
+pub(crate) fn recording(context: &Context) -> String {
     let mut text = RECORDING.replace("{OPEN_AND_BIND}", &open_and_bind_example());
     if context.registry.parameters.validated_evidence_updates {
         text.push('\n');
@@ -250,13 +257,59 @@ fn recording(context: &Context) -> String {
     text
 }
 
+/// 啟用帳本修復的對話用的記帳說明（`prompts/recording.txt`）：伺服器算得出來的欄位不請模型填
+/// （`repair::normalize` 補上）。背景重記附開債務的範例。
+fn managed(context: &Context, block: &str) -> String {
+    let mut shown = vec![block];
+    if context.registry.parameters.validated_evidence_updates {
+        shown.push("evidence_links");
+    }
+    let example = without_server_fields(open_and_bind_example());
+    let fields = [("example", example.as_str())];
+    context.prompts.render(File::Recording, &shown, &fields)
+}
+
+/// 背景重建帳本的整份說明。
+pub(crate) fn repair_system(context: &Context, schema: &str) -> String {
+    let recording = managed(context, "background");
+    let fields = [("recording", recording.as_str()), ("schema", schema)];
+    context.prompts.render(File::Repair, &[], &fields)
+}
+
+/// 範例 JSON 拿掉同一批由伺服器補上的欄位。
+fn without_server_fields(example: String) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&example) else {
+        return example;
+    };
+    let batch = if value.get("exploration").is_some() {
+        &mut value["exploration"]
+    } else {
+        &mut value
+    };
+    if let Some(fields) = batch.as_object_mut() {
+        fields.retain(|name, _| {
+            !["schema_version", "progress_class", "major_change"].contains(&name.as_str())
+        });
+    }
+    for event in batch["events"].as_array_mut().into_iter().flatten() {
+        if let Some(fields) = event.as_object_mut() {
+            fields.remove("previous_question_id");
+        }
+    }
+    value.to_string()
+}
+
 fn output_format(language: &str) -> String {
+    output_format_with(&output_example(language))
+}
+
+fn output_example(language: &str) -> String {
     let question = match language {
         "es" => "¿Qué tiene que tener una situación para que la llames justa?",
         "en" => "What would a situation need to have for you to call it fair?",
         _ => "一件事要具備什麼，你才會說它公平？",
     };
-    let example = json!({
+    json!({
         "question_type":"clarify","advance":false,
         "exploration":{
             "schema_version":SCHEMA_VERSION,"relation":"related",
@@ -265,7 +318,11 @@ fn output_format(language: &str) -> String {
             "next_question":{"text":question,"branch":null,"debt":null,"opens_topic":false,"pending_label":"definition"},
             "current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false
         }
-    });
+    })
+    .to_string()
+}
+
+fn output_format_with(example: &str) -> String {
     format!(
         "{FORMAT_START}Write the visible reply, then a line with <<<META>>>, then one JSON object (never prose or a JSON-encoded string) with question_type (clarify, reason, counterexample, assumption, perspective or wrap_up), advance:false and exploration, every field present. The example shows the shape only, for a turn with no new evidence; record the real evidence of each turn and never infer NO_PROGRESS from a formatting problem.\nMETA_OBJECT_EXAMPLE\n{example}\nEND_META_OBJECT_EXAMPLE{FORMAT_END}"
     )
@@ -332,4 +389,54 @@ pub fn replace_format_block(prompt: &str) -> String {
     };
     let end = start + end + FORMAT_END.len();
     format!("{}{STRUCTURED_FORMAT}{}", &prompt[..start], &prompt[end..])
+}
+
+// R3.4 keeps the original protocol and scoring. Only repair-enabled v3 uses this policy.
+pub(crate) fn dialogue_system(c: &Context, title: &str, language: &str) -> String {
+    format!(
+        "{}\n{}\n{}",
+        reply_shape::opening_section(
+            &c.prompts,
+            language,
+            language_name(language),
+            &json!({"title":title}).to_string()
+        ),
+        managed(c, "live"),
+        output_format_with(&without_server_fields(output_example(language)))
+    )
+}
+
+#[cfg(test)]
+mod managed_tests {
+    use super::*;
+
+    #[test]
+    fn server_fields_are_not_requested() {
+        let mut c = Context {
+            prompt_version: PROMPT_VERSION.into(),
+            registry: crate::argument_registry::Registry::new(Default::default()).unwrap(),
+            student_id: uuid::Uuid::new_v4(),
+            student_text: String::new(),
+            previous_question_heard: true,
+            prompts: crate::exploration_socratic::prompts::Prompts::built_in(),
+        };
+        for links in [false, true] {
+            c.registry.parameters.validated_evidence_updates = links;
+            for text in [dialogue_system(&c, "T", "zh-TW"), repair_system(&c, "{}")] {
+                for field in [
+                    "schema_version",
+                    "progress_class",
+                    "major_change",
+                    "previous_question_id",
+                ] {
+                    assert!(!text.contains(field), "{field}");
+                }
+                assert_eq!(text.contains("supporting_event"), links);
+                assert!(text.contains("engagement answer, refusal"));
+                assert_eq!(text.matches("points at an option you offered").count(), 1);
+            }
+        }
+        // 沒有開啟背景修復的對話，提示逐字不變。
+        assert!(system_text(&c, "T", "zh-TW").contains("progress_class is the highest class"));
+    }
 }

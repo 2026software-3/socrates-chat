@@ -15,12 +15,27 @@ use super::{
     matching::{Proposal, author_matches, book_key, title_matches},
 };
 
+pub(super) fn selection_prompt(phase: Phase, mode: ProposalMode) -> String {
+    let independent = phase == Phase::Proposals;
+    let template = if independent {
+        include_str!("../proposal_prompt.txt")
+    } else {
+        PROMPT
+    };
+    let focus = include_str!("../focus.txt");
+    format!(
+        "{}\n{focus}",
+        template.replace("{{PROPOSAL_RULE}}", mode.instruction(independent))
+    )
+}
+
 const CONTENT_LIMITS: [usize; 9] = [16000, 8000, 4000, 2000, 1000, 500, 250, 128, 0];
 pub(super) const PROMPT: &str = include_str!("../selection_prompt.txt");
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum Phase {
+#[doc(hidden)]
+pub enum Phase {
     Catalog,
     External,
     Proposals,
@@ -28,7 +43,8 @@ pub(super) enum Phase {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Pick {
+#[doc(hidden)]
+pub struct Pick {
     #[serde(default)]
     pub(super) passage_ids: Vec<usize>,
     pub(super) score: u8,
@@ -37,7 +53,8 @@ pub(super) struct Pick {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Choices {
+#[doc(hidden)]
+pub struct Choices {
     #[serde(default)]
     pub(super) translation_ids: Vec<String>,
     #[serde(default)]
@@ -47,11 +64,12 @@ pub(super) struct Choices {
     pub(super) verified_ids: Vec<String>,
     pub(super) proposals: Vec<Proposal>,
     #[serde(default)]
-    pub(super) content_requests: Vec<String>,
+    pub content_requests: Vec<String>,
 }
 
 #[derive(Deserialize)]
-pub(super) struct Rejection {
+#[doc(hidden)]
+pub struct Rejection {
     pub(super) id: String,
     pub(super) reason: String,
 }
@@ -69,9 +87,10 @@ pub(super) const REASONS: &[&str] = &[
 
 /// Proposals that may be looked up, and why any nomination was lost.
 #[derive(Default)]
-pub(super) struct Nominations {
-    pub(super) proposals: Vec<Proposal>,
-    pub(super) error: Option<&'static str>,
+#[doc(hidden)]
+pub struct Nominations {
+    pub proposals: Vec<Proposal>,
+    pub error: Option<&'static str>,
 }
 
 impl Nominations {
@@ -101,16 +120,18 @@ impl Nominations {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Written {
-    pub(super) items: Vec<Invitation>,
+#[doc(hidden)]
+pub struct Written {
+    pub items: Vec<Invitation>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Invitation {
-    pub(super) id: String,
-    pub(super) reason: String,
-    pub(super) question: String,
+#[doc(hidden)]
+pub struct Invitation {
+    pub id: String,
+    pub reason: String,
+    pub question: String,
 }
 
 #[derive(Serialize)]
@@ -225,7 +246,27 @@ fn fit_candidates_within_budget(
     let mut final_bytes = 0;
     let mut content_limit = CONTENT_LIMITS[0];
     for (step, &limit) in CONTENT_LIMITS.iter().enumerate() {
-        input["candidates"] = json!(candidate_input(candidates, limit));
+        let mut books = candidate_input(candidates, limit);
+        if input["phase"] == "writing" {
+            for book in &mut books {
+                // The shortlist is final. Keep reading evidence, not identity checks or ranking flags.
+                if let Some(fields) = book.as_object_mut() {
+                    fields.retain(|key, value| {
+                        !value.is_null()
+                            && matches!(
+                                key.as_str(),
+                                "id" | "title"
+                                    | "authors"
+                                    | "description"
+                                    | "teacher_note"
+                                    | "web_content"
+                            )
+                    });
+                }
+            }
+        }
+        input["candidates"] = Value::Array(books);
+
         content_limit = limit;
         final_bytes = input.to_string().len();
         if step == 0 {
@@ -248,7 +289,8 @@ fn fit_candidates_within_budget(
     }
 }
 
-pub(super) fn make_request(
+#[doc(hidden)]
+pub fn make_request(
     source: &Source,
     turns: &[ChatTurn],
     candidates: &[Candidate],
@@ -282,22 +324,21 @@ pub(super) fn make_request(
         return Err(INVALID_OUTPUT);
     }
     Ok(StructuredRequest {
+        // Anthropic rejects numeric bounds and maxItems. Keep the limits in
+        // the prompts and enforce them in materialize and use_passages.
         name: "book_recommendations".into(),
-        system: PROMPT.replace(
-            "{{PROPOSAL_RULE}}",
-            mode.instruction(phase == Phase::Proposals),
-        ),
+        system: selection_prompt(phase, mode),
         input,
         schema: json!({
             "type": "object", "additionalProperties": false,
             "properties": {
                 "picks": { "type": "array", "items": {
                     "type": "object", "additionalProperties": false,
-                    "properties": { "id": {"type":"string"}, "score":{"type":"integer","minimum":0,"maximum":100} },
+                    "properties": { "id": {"type":"string"}, "score":{"type":"integer"} },
                     "required":["id","score"]
                 }},
                 "verified_ids":{"type":"array","items":{"type":"string"}},
-                "content_requests": {"type":"array","maxItems":5,"items":{"type":"string"}},
+                "content_requests": {"type":"array","items":{"type":"string"}},
                 "proposals": { "type": "array", "items": {
                     "type": "object", "additionalProperties": false,
                     "properties": {"title": {"type":"string"}, "author": {"type":"string"},
@@ -312,7 +353,8 @@ pub(super) fn make_request(
 
 // Select original passages, never an LLM paraphrase. Keep the mapping local to
 // this request: IDs restart at zero for each candidate and each provider batch.
-pub(super) fn passages(text: &str) -> Vec<&str> {
+#[doc(hidden)]
+pub fn passages(text: &str) -> Vec<&str> {
     if text.len() < 1000 {
         return Vec::new();
     }
@@ -374,8 +416,7 @@ pub(super) fn offer_passages(req: &mut StructuredRequest) -> Vec<Vec<String>> {
     }
     if offered.iter().any(|v| !v.is_empty()) {
         let pick = &mut req.schema["properties"]["picks"]["items"];
-        pick["properties"]["passage_ids"] =
-            json!({"type":"array","maxItems":3,"items":{"type":"integer","minimum":0}});
+        pick["properties"]["passage_ids"] = json!({"type":"array","items":{"type":"integer"}});
         pick["required"]
             .as_array_mut()
             .expect("pick schema")
@@ -389,11 +430,8 @@ pub(super) fn offer_passages(req: &mut StructuredRequest) -> Vec<Vec<String>> {
     offered
 }
 
-pub(super) fn use_passages(
-    choices: &Choices,
-    offered: &[Vec<String>],
-    candidates: &mut [Candidate],
-) {
+#[doc(hidden)]
+pub fn use_passages(choices: &Choices, offered: &[Vec<String>], candidates: &mut [Candidate]) {
     for pick in &choices.picks {
         let Ok(index) = pick.id.parse::<usize>() else {
             continue;
@@ -429,7 +467,8 @@ pub(super) fn use_passages(
     }
 }
 
-pub(super) fn materialize(
+#[doc(hidden)]
+pub fn materialize(
     choices: Choices,
     candidates: &[Candidate],
 ) -> Result<(Vec<Recommendation>, Nominations), &'static str> {
@@ -467,7 +506,9 @@ pub(super) fn materialize(
         let candidate = &candidates[index];
         results.push(Recommendation {
             score: pick.score,
-            translation_bonus: candidate.proposal.is_some()
+            translated_work: None,
+            translated_from: None,
+            model_confirmed_translation: candidate.proposal.is_some()
                 && choices.translation_ids.contains(&pick.id),
             work_id: candidate.work_id,
             source: candidate.category,
@@ -486,7 +527,8 @@ pub(super) fn materialize(
     Ok((results, Nominations::check(choices.proposals)))
 }
 
-pub(super) fn writing_request(
+#[doc(hidden)]
+pub fn writing_request(
     context: &Value,
     candidates: &[Candidate],
 ) -> Result<StructuredRequest, &'static str> {
@@ -507,10 +549,23 @@ pub(super) fn writing_request(
     })
 }
 
-pub(super) fn apply_writing(
-    books: &mut [Recommendation],
-    written: Written,
-) -> Result<(), &'static str> {
+pub(super) fn render_book_title(text: &str, title: &str) -> String {
+    static TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"《[^《》]*》|\[\[TITLE\]\]").expect("fixed book title marker")
+    });
+    TITLE
+        .replace_all(text, |m: &regex::Captures<'_>| {
+            if m[0].starts_with('《') {
+                format!("《{title}》")
+            } else {
+                title.to_owned()
+            }
+        })
+        .into_owned()
+}
+
+#[doc(hidden)]
+pub fn apply_writing(books: &mut [Recommendation], written: Written) -> Result<(), &'static str> {
     if written.items.len() != books.len() {
         return Err(INVALID_OUTPUT);
     }
@@ -518,8 +573,9 @@ pub(super) fn apply_writing(
     for item in written.items {
         let id = item.id.parse::<usize>().map_err(|_| INVALID_OUTPUT)?;
         let book = books.get_mut(id).ok_or(INVALID_OUTPUT)?;
-        let reason = item.reason.trim();
-        let question = item.question.trim();
+        let title = &book.editions.first().ok_or(INVALID_OUTPUT)?.title;
+        let reason = render_book_title(item.reason.trim(), title);
+        let question = render_book_title(item.question.trim(), title);
         if id.to_string() != item.id
             || !seen.insert(id)
             || reason.is_empty()
@@ -529,8 +585,8 @@ pub(super) fn apply_writing(
         {
             return Err(INVALID_OUTPUT);
         }
-        book.reason = reason.to_owned();
-        book.question = question.to_owned();
+        book.reason = reason;
+        book.question = question;
     }
     Ok(())
 }

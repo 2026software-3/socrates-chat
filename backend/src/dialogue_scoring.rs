@@ -29,8 +29,7 @@ pub struct Parameters {
     /// 提示要求換到別的面向或收尾。未設定時停用，舊快照序列化不變。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drill_limit: Option<u32>,
-    /// 連續第這麼多次語意不明的回答（策略模式 input_class AMBIGUOUS）起，在 H 以 NO_PROGRESS 計。
-    /// 未設定時語意不明一律不計入 H，序列化不變。
+    /// 沒有作用：只有已移除的語意策略（2026-12-29）會用到。欄位留著，讓既有對話的參數快照與環境變數照樣讀得進來。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ambiguous_limit: Option<u32>,
     /// 學生實質回答了上一題綁定的待答問題（債務）時，由伺服器結清，不再列入待答清單與 D，
@@ -46,6 +45,10 @@ pub struct Parameters {
     /// 分數照算，只是越後面開的新線越不會把 H 拉回去，對話一定收得了尾。未設定時停用，序列化不變。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub novelty_tau: Option<f64>,
+    /// 把停滯與收尾的判斷接到啟用帳本修復的對話（需求方 2026-12-28）：沒記到事件的回合，只有模型說學生
+    /// 沒有新內容時才算停滯；結果只提示 AI 與學生，不自動結束。預設關閉，序列化不變。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guidance: bool,
 }
 
 impl Default for Parameters {
@@ -72,6 +75,7 @@ impl Default for Parameters {
             settle_answered: false,
             faithful_closing: false,
             novelty_tau: None,
+            guidance: false,
         }
     }
 }

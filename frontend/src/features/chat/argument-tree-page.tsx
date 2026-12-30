@@ -4,7 +4,7 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { treeLanguage } from '@/features/chat/argument-tree'
-import { ArgumentTreeList } from '@/features/chat/argument-tree-list'
+import { ArgumentTreeExplorer } from '@/features/chat/argument-tree-explorer'
 import { useArgumentTree } from '@/features/chat/use-argument-tree'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
@@ -114,13 +114,13 @@ function TreeState({ detail, keepFocus }: { detail: ConversationDetail; keepFocu
       return <ErrorNotice error={state.error} onRetry={keepFocus(check)} />
     }
     case 'ready':
-      return <ArgumentTreeList tree={state.tree} labelLang={treeLanguage(state.promptVersion)} />
+      return <ArgumentTreeExplorer tree={state.tree} labelLang={treeLanguage(state.promptVersion)} />
   }
 }
 
 function Notice({ kind, title, body, children }: { kind?: 'error'; title: string; body?: string; children?: ReactNode }) {
   return (
-    <Alert kind={kind}>
+    <Alert kind={kind} className="max-w-190">
       <p className="type-body">{title}</p>
       {body ? <p className="type-note">{body}</p> : null}
       {children ? <div className="mt-3">{children}</div> : null}
