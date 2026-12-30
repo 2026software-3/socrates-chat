@@ -1,3 +1,4 @@
+import { E2E_PASSWORD } from '../../src/test/e2e-accounts'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 test.describe('profile tabs (settings, stats, privacy) and activity detail', () => {
@@ -64,6 +65,22 @@ test.describe('profile tabs (settings, stats, privacy) and activity detail', () 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'account-privacy.png')
+  })
+
+  test('student confirms the current password before linking another Google account', async ({ page, loginAs }) => {
+    await loginAs('student')
+    await page.goto('/account')
+    const security = page.getByRole('region', { name: '安全設定' })
+    await security.getByRole('button', { name: '改連結其他 Google 帳號' }).click()
+    const linkDialog = page.getByRole('alertdialog', { name: '連結前先確認密碼' })
+    await linkDialog.getByLabel('目前密碼').fill('synthetic-wrong')
+    await linkDialog.getByRole('button', { name: '前往 Google' }).click()
+    await expect(linkDialog.getByText('目前密碼不正確。')).toBeVisible()
+    await expectNoA11yViolations(page)
+    await expectScreenshot(page, 'account-link-google.png')
+    await linkDialog.getByLabel('目前密碼').fill(E2E_PASSWORD)
+    await linkDialog.getByRole('button', { name: '前往 Google' }).click()
+    await expect(page.getByText('已連結 Google 帳號。').last()).toBeVisible()
   })
 
   test('student opens classroom activity detail from home with a11y and screenshots', async ({ page, loginAs }) => {

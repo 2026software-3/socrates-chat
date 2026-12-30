@@ -110,7 +110,12 @@ async fn nothing_changes_when_the_audit_entry_cannot_be_written(pool: PgPool) {
             Some(&a.student),
             Some(new_password),
         ),
-        ("DELETE", "/api/me/google-link", Some(&a.student), None),
+        (
+            "DELETE",
+            "/api/me/google-link",
+            Some(&a.student),
+            Some(json!({"current_password": old_password})),
+        ),
         ("POST", "/api/auth/login", None, Some(sign_in)),
     ] {
         let res = send(

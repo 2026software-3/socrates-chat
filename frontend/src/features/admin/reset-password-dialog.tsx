@@ -16,7 +16,8 @@ import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 
 export type ResetTarget =
-  | { kind: 'email'; email: string }
+  /** `linkedStudent`：有學號、已連結 Google 帳號的學生，可以一併取消連結。 */
+  | { kind: 'email'; email: string; linkedStudent?: boolean }
   | { kind: 'student'; studentNumber: string; name: string | null; classroom: string }
 
 function labelOf(target: ResetTarget): string {
@@ -26,6 +27,7 @@ function labelOf(target: ResetTarget): string {
 
 export function ResetPasswordDialog({ target, onClose }: { target: ResetTarget | undefined; onClose: () => void }) {
   const t = useT()
+  const [unlinkGoogle, setUnlinkGoogle] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [error, setError] = useState<unknown>()
   const [issued, setIssued] = useState<{ label: string; password: string }>()
@@ -47,7 +49,7 @@ export function ResetPasswordDialog({ target, onClose }: { target: ResetTarget |
     setResetting(true)
     setError(undefined)
     try {
-      const body = target.kind === 'email' ? { email: target.email } : { student_number: target.studentNumber }
+      const body = target.kind === 'email' ? { email: target.email, ...(unlinkGoogle ? { unlink_google: true } : {}) } : { student_number: target.studentNumber }
       const res = await api.post<{ email: string | null; temporary_password: string }>(
         '/api/admin/users/reset-password',
         body,
@@ -66,6 +68,7 @@ export function ResetPasswordDialog({ target, onClose }: { target: ResetTarget |
   function close() {
     setIssued(undefined)
     setError(undefined)
+    setUnlinkGoogle(false)
     onClose()
   }
 
@@ -90,6 +93,18 @@ export function ResetPasswordDialog({ target, onClose }: { target: ResetTarget |
                 : t('admin.reset.resetDesc', { email: target ? labelOf(target) : '' })}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {target?.kind === 'email' && target.linkedStudent ? (
+            <label className="type-body flex min-h-11 cursor-pointer items-start gap-2 text-ink">
+              <input
+                type="checkbox"
+                className="mt-1 size-5 shrink-0 accent-ink"
+                disabled={resetting}
+                checked={unlinkGoogle}
+                onChange={(event) => setUnlinkGoogle(event.target.checked)}
+              />
+              {t('admin.reset.unlinkGoogle')}
+            </label>
+          ) : null}
           {error ? (
             <Alert variant="destructive" role="alert">
               <AlertTitle>{errorText(t, error)}</AlertTitle>

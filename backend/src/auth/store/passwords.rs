@@ -214,7 +214,7 @@ pub async fn clear_login_failures_of_user(
     Ok(())
 }
 
-/// 更改密碼時「目前密碼錯誤」的限流鍵：以使用者為單位（S-18），與登入共用 `login_failures`。
+/// 確認目前密碼時「輸入錯誤」的限流鍵：以使用者為單位（S-18），與登入共用 `login_failures`。
 ///
 /// 登入的鍵是「正規化後的帳號輸入」的雜湊，而帳號輸入由未驗證的人控制，所以這裡**不能**用
 /// `login_key`：否則有人送出 `change-password:<使用者 ID>` 當帳號，就會落在同一列，不登入也能把對方
@@ -228,13 +228,13 @@ fn change_password_key(user_id: Uuid) -> String {
         .collect()
 }
 
-/// 更改密碼前先「預扣」一次嘗試（S-18）：這個使用者目前被鎖定就回 `false`；否則累計一次，
+/// 確認目前密碼前先「預扣」一次嘗試（S-18）：這個使用者目前被鎖定就回 `false`；否則累計一次，
 /// 連續 `MAX_LOGIN_FAILURES` 次就鎖定 `LOGIN_LOCK_DURATION`，並回 `true` 讓這次嘗試繼續驗證。
-/// 成功更改或管理者重設密碼時由 `clear_login_failures_of_user` 清掉，所以只有輸錯才會累積。
+/// 密碼正確時由 [`clear_password_attempts`] 清掉，所以只有輸錯才會累積。
 ///
 /// 檢查與累計在同一個交易內，並以使用者為單位的 advisory lock 序列化：並行送出的猜測沒辦法
 /// 在鎖定生效前一起通過檢查，之後才各自驗證（先檢查、驗證完才記失敗會有這個競態）。
-pub async fn try_charge_change_password_attempt(
+pub async fn try_charge_password_attempt(
     pool: &PgPool,
     user_id: Uuid,
     now: DateTime<Utc>,
@@ -260,6 +260,18 @@ pub async fn try_charge_change_password_attempt(
     bump_failures(&mut *tx, &key, ACCOUNT_TOTAL_KEY, MAX_LOGIN_FAILURES, now).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+/// 目前密碼正確：清掉 [`try_charge_password_attempt`] 累計的次數。
+pub async fn clear_password_attempts(
+    conn: impl sqlx::PgExecutor<'_>,
+    user_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM login_failures WHERE login_key = $1")
+        .bind(change_password_key(user_id))
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// 設定密碼：同時清除鎖定。`must_change` 為 true 表示這是臨時密碼。

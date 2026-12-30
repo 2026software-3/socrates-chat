@@ -5673,7 +5673,7 @@
             }
           },
           "400": {
-            "description": "invalid_target（email 與 student_number 必須恰好一個）、invalid_email、invalid_student_number",
+            "description": "invalid_target（email 與 student_number 必須恰好一個）、invalid_email、invalid_student_number、not_a_student（只有學號帳號能一併取消連結 Google）",
             "content": {
               "application/json": {
                 "schema": {
@@ -6867,15 +6867,42 @@
       }
     },
     "/api/auth/google/link": {
-      "get": {
+      "post": {
         "tags": [
           "auth"
         ],
-        "summary": "學生連結 Google 帳號：導向 Google 授權頁（回呼後導回 /account?link=ok 或 ?link_error=code）",
+        "summary": "學生連結 Google 帳號：確認目前密碼後回傳 Google 授權頁（回呼後導回 /account?link=ok 或 ?link_error=code）",
         "operationId": "link_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPasswordBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
-          "303": {
-            "description": "重新導向到 Google"
+          "200": {
+            "description": "只能在這次登入中完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkStartResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_current_password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "未登入（`unauthorized`）",
@@ -6888,10 +6915,37 @@
             }
           },
           "403": {
-            "description": "沒有學號的帳號不能連結"
+            "description": "沒有學號的帳號不能連結",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too_many_attempts：與更改密碼共用錯誤次數",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
             "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "google_unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -12150,7 +12204,7 @@
           "conversations"
         ],
         "summary": "編輯先前的學生訊息並以 SSE 串流新的 AI 回覆（回退＝編輯）",
-        "description": "刪除所選訊息之後的所有訊息，對話狀態與回合數恢復成送出所選訊息當時，所選訊息改為修改後的內容（時間改為現在、來源改為 text），再串流新的回覆。任何檢查失敗都不刪除訊息。回覆失敗時回退已完成，可用 `POST /api/conversations/{id}/stream` 重試。",
+        "description": "刪除所選訊息之後的所有訊息，對話狀態與回合數恢復成送出所選訊息當時，所選訊息改為修改後的內容（時間改為現在、來源改為 text），再串流新的回覆。任何檢查失敗（含 AI 用量已達上限）都不刪除訊息。回覆失敗時回退已完成，可用 `POST /api/conversations/{id}/stream` 重試。",
         "operationId": "edit_message",
         "parameters": [
           {
@@ -12237,6 +12291,16 @@
           },
           "409": {
             "description": "classroom_archived / conversation_ended / reply_in_progress / message_not_editable（AI 訊息或功能上線前的訊息）/ conversation_changed（畫面已過期，請重新載入）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "ai_usage_exceeded：AI 用量已達上限",
             "content": {
               "application/json": {
                 "schema": {
@@ -13603,11 +13667,31 @@
         "tags": [
           "auth"
         ],
-        "summary": "取消連結 Google 帳號（清除信箱；學號與密碼照舊可登入）",
+        "summary": "確認目前密碼後取消連結 Google 帳號（清除信箱；學號與密碼照舊可登入）",
         "operationId": "unlink_google",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPasswordBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "204": {
-            "description": "已取消"
+            "description": "已取消，其他 session 失效"
+          },
+          "400": {
+            "description": "invalid_current_password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "未登入（`unauthorized`）",
@@ -13620,7 +13704,24 @@
             }
           },
           "403": {
-            "description": "沒有學號的帳號不能操作"
+            "description": "沒有學號的帳號不能操作",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "too_many_attempts：與更改密碼共用錯誤次數",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
             "description": "系統錯誤（`internal`）",
@@ -13641,7 +13742,7 @@
           "auth"
         ],
         "summary": "自己的 AI 用量",
-        "description": "滑動時間窗內已用的 AI 呼叫次數與上限。用完時，對話回覆的 SSE 會以 error 事件 `ai_usage_exceeded` 結束，語音與教師功能回 429 `ai_usage_exceeded`。",
+        "description": "滑動時間窗內已用的 AI 呼叫次數與上限。用完時，對話回覆的 SSE 會以 error 事件 `ai_usage_exceeded` 結束，編輯訊息、語音與教師功能回 429 `ai_usage_exceeded`。",
         "operationId": "usage",
         "responses": {
           "200": {
@@ -19394,6 +19495,17 @@
           }
         }
       },
+      "ConfirmPasswordBody": {
+        "type": "object",
+        "required": [
+          "current_password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string"
+          }
+        }
+      },
       "Conversation": {
         "type": "object",
         "required": [
@@ -20685,7 +20797,7 @@
           },
           "errors": {
             "type": "integer",
-            "description": "格式錯誤的總筆數",
+            "description": "沒有匯入的總筆數：格式錯誤，或該列是教室的建立者",
             "minimum": 0
           },
           "existing": {
@@ -20863,6 +20975,18 @@
           "threshold": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "LinkStartResponse": {
+        "type": "object",
+        "required": [
+          "authorize_url"
+        ],
+        "properties": {
+          "authorize_url": {
+            "type": "string",
+            "description": "Google 授權頁；前端以整頁導向前往。"
           }
         }
       },
@@ -23069,6 +23193,10 @@
               "null"
             ],
             "description": "學號（不分大小寫）；與 `email` 擇一，學號必須屬於已有帳號的學生。"
+          },
+          "unlink_google": {
+            "type": "boolean",
+            "description": "一併取消連結 Google 帳號並清除信箱；只能用在有學號的帳號。"
           }
         }
       },
@@ -23083,7 +23211,7 @@
               "string",
               "null"
             ],
-            "description": "帳號的電子郵件；沒有電子郵件的學生為 `null`。"
+            "description": "帳號的電子郵件；沒有電子郵件的學生，或這次一併取消連結 Google 帳號時為 `null`。"
           },
           "temporary_password": {
             "type": "string",

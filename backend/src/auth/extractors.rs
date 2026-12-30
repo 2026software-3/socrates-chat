@@ -1,6 +1,7 @@
 use axum::{extract::FromRequestParts, http::request::Parts};
 use chrono::Utc;
 use serde::Serialize;
+use uuid::Uuid;
 
 use super::{
     ACCOUNT_DISABLED, session_token_hash,
@@ -22,7 +23,7 @@ impl Roles {
     }
 
     /// 能使用學生功能（選題、對話、語音、個人儀表板）：只有修課名單內的學生。
-    /// 教師與管理者不參與討論，即使有教師或管理者身分也不行。
+    /// 在名單內的教師也可以；不在名單內的教師與管理者不行。
     pub fn is_participant(&self) -> bool {
         self.student
     }
@@ -33,6 +34,7 @@ impl Roles {
 #[derive(Clone)]
 pub struct CurrentUser {
     pub user: store::User,
+    pub session_id: Uuid,
     pub roles: Roles,
     pub must_change_password: bool,
 }
@@ -103,6 +105,7 @@ impl FromRequestParts<AppState> for AnyCurrentUser {
         };
         Ok(AnyCurrentUser(CurrentUser {
             user,
+            session_id: session.id,
             roles,
             must_change_password: session.must_change_password,
         }))

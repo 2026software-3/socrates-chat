@@ -51,7 +51,7 @@ pub(crate) struct Usage {
     path = "/api/me/usage",
     tag = "auth",
     summary = "自己的 AI 用量",
-    description = "滑動時間窗內已用的 AI 呼叫次數與上限。用完時，對話回覆的 SSE 會以 error 事件 `ai_usage_exceeded` 結束，語音與教師功能回 429 `ai_usage_exceeded`。",
+    description = "滑動時間窗內已用的 AI 呼叫次數與上限。用完時，對話回覆的 SSE 會以 error 事件 `ai_usage_exceeded` 結束，編輯訊息、語音與教師功能回 429 `ai_usage_exceeded`。",
     responses((status = 200, description = "用量", body = Usage), crate::error::CommonErrors)
 )]
 pub(crate) async fn usage(

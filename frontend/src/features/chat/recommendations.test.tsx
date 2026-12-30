@@ -355,10 +355,16 @@ describe('學生推薦書單線稿', () => {
     expect(await screen.findByText('合成書目：選擇與責任')).toBeInTheDocument()
   })
 
+  it('教師兼學生看得到自己的推薦', async () => {
+    mockMe(makeMe({ teacher: true, student: true }))
+    server.use(http.get('/api/conversations/c1/recommendations', () => HttpResponse.json(recommendationReady)))
+    renderApp(<RecommendationsPanel conversationId="c1" />)
+    expect(await screen.findByText('合成書目：選擇與責任')).toBeInTheDocument()
+  })
+
   it.each([
     ['未登入', null, 'anon'],
     ['教師', makeMe({ teacher: true }), 'authed'],
-    ['教師兼學生', makeMe({ teacher: true, student: true }), 'authed'],
     ['管理者兼學生', makeMe({ admin: true, student: true }), 'authed'],
     ['名單外帳號', makeMe(), 'authed'],
   ] as const)('%s 不載入或顯示個人推薦', async (_label, me, status) => {
