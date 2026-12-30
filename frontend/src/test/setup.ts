@@ -27,7 +27,8 @@ if (typeof Element.prototype.scrollIntoView !== 'function') {
   Element.prototype.scrollIntoView = () => {}
 }
 
-const CONTRACT_EXEMPT_FILE = 'src/lib/api.test.ts'
+// contract.test.ts 用虛構端點測 HTTP 客戶端（原 lib/api.test.ts），契約檢查本身由該檔直接呼叫 contractViolations / requestViolations
+const CONTRACT_EXEMPT_FILE = 'src/test/contract.test.ts'
 
 type Contract = typeof import('@/test/contract')
 const pendingChecks: Promise<string[]>[] = []

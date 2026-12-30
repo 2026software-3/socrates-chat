@@ -93,9 +93,11 @@ const CATALOG: Available & { activities: [StudentActivity & { topics: [TopicProg
       is_archived: false,
       created_at: CREATED,
       completed: false,
+      title_pending: false,
+      description_pending: false,
       topics: [
-        { topic_id: 'topic-justice', title: '正義是強者的利益嗎？', conversation_id: null, conversation_status: null, summary_ready: false },
-        { topic_id: 'topic-courage', title: '勇氣是一種知識嗎？', conversation_id: null, conversation_status: null, summary_ready: false },
+        { topic_id: 'topic-justice', title: '正義是強者的利益嗎？', title_pending: false, conversation_id: null, conversation_status: null, summary_ready: false },
+        { topic_id: 'topic-courage', title: '勇氣是一種知識嗎？', title_pending: false, conversation_id: null, conversation_status: null, summary_ready: false },
       ],
     },
   ],
@@ -106,10 +108,12 @@ const CATALOG: Available & { activities: [StudentActivity & { topics: [TopicProg
       description: '從《理想國》第一卷色拉敘馬霍斯的論點出發，探討正義的本質。',
       guiding_questions: ['如果統治者制定對自己有利的法律，服從這些法律就是正義嗎？', '強者有沒有可能看錯自己的真正利益？'],
       is_active: true,
+      title_pending: false,
+      pending_questions: [],
       book_count: 0,
       practice_count: 0,
     },
-    { id: 'topic-virtue', title: '美德可以教嗎？', description: '美諾篇的老問題：美德能不能像算術一樣被教會。', is_active: true, book_count: 0, practice_count: 0 },
+    { id: 'topic-virtue', title: '美德可以教嗎？', description: '美諾篇的老問題：美德能不能像算術一樣被教會。', is_active: true, title_pending: false, pending_questions: [], book_count: 0, practice_count: 0 },
   ],
 }
 
@@ -184,7 +188,7 @@ const e2eHandlers = [
       return HttpResponse.json({
         ...CATALOG,
         topics: [...CATALOG.topics,
-          { id: nextTopic.topic_id, title: nextTopic.title, description: '', is_active: true, guiding_questions: [] },
+          { id: nextTopic.topic_id, title: nextTopic.title, description: '', is_active: true, title_pending: false, pending_questions: [], guiding_questions: [], book_count: 0, practice_count: 0 },
         ],
         activities: [
           { ...activity, closes_at: classroomActivityDate(13), topic_ids: [topic.topic_id],
@@ -269,6 +273,7 @@ const e2eHandlers = [
       activity_title: '什麼是正義？',
       topic_id: 'topic-justice',
       title: '正義是強者的利益嗎？',
+      title_pending: false,
       description: '',
       language: 'zh-TW',
       status: 'active',
@@ -325,6 +330,8 @@ const e2eHandlers = [
       description: '從《理想國》第一卷色拉敘馬霍斯的論點出發，探討正義的本質。',
       guiding_questions: ['如果統治者制定對自己有利的法律，服從這些法律就是正義嗎？', '強者有沒有可能看錯自己的真正利益？'],
       is_active: true,
+      title_pending: false,
+      pending_questions: [],
     }),
   ),
   http.get('/api/dashboard/me', () =>
@@ -706,7 +713,7 @@ export function startWorker() {
         }),
         http.post(`${path}/retry`, () => {
           retried = true
-          return HttpResponse.json(ready)
+          return HttpResponse.json(ready, { status: 202 })
         }),
       )
     }
@@ -719,6 +726,7 @@ export function startWorker() {
           activity_title: '什麼是正義？',
           topic_id: 'topic-justice',
           title: '正義是強者的利益嗎？',
+          title_pending: false,
           description: '',
           language: 'zh-TW',
           status: 'ended',
@@ -743,6 +751,7 @@ export function startWorker() {
           generating: false,
           voice_realtime: false,
           guiding_questions: [],
+          suggest_end: false,
         }),
       ),
       http.get('/api/conversations/e2e-summary-conv/summary', () => {

@@ -71,7 +71,7 @@ export const booksHandlers = [
   http.get('/api/topics', () =>
     scenario()
       ? HttpResponse.json([
-          { id: 'ethics', title: '公平的選擇', description: '', is_active: true, guiding_questions: [] },
+          { id: 'ethics', title: '公平的選擇', description: '', is_active: true, title_pending: false, pending_questions: [], guiding_questions: [] },
         ])
       : undefined,
   ),

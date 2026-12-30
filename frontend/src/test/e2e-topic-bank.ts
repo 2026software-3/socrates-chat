@@ -40,6 +40,8 @@ export function mockTopicBank(worker: SetupWorker, scenario: string) {
     description: '',
     guiding_questions: index === 1 ? ['公平的選擇需要什麼條件？'] : [],
     is_active: index !== 1 && index !== 8,
+    title_pending: false,
+    pending_questions: [],
   }))
   if (scenario === 'long-form' || scenario.startsWith('dimensions')) {
     const translate = (language: string) => Object.fromEntries([
@@ -63,7 +65,7 @@ export function mockTopicBank(worker: SetupWorker, scenario: string) {
       return HttpResponse.json(topics)
     }),
     http.post<never, Partial<Topic>>('/api/topics', async ({ request }) => {
-      const created: Topic = { id: `bank-${topics.length + 1}`, title: '', description: '', guiding_questions: [], is_active: true, ...await request.json() }
+      const created: Topic = { id: `bank-${topics.length + 1}`, title: '', description: '', guiding_questions: [], is_active: true, title_pending: false, pending_questions: [], ...await request.json() }
       topics.push(created)
       return HttpResponse.json(created, { status: 201 })
     }),

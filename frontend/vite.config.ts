@@ -49,6 +49,7 @@ const PURE_NODE_TESTS = [
   'src/features/admin/metrics-model.test.ts',
   'src/features/admin/trace-model.test.ts',
   'src/features/books/book-works.test.ts',
+  'src/features/chat/pick-guiding-question.test.ts',
   'src/features/chat/stance-labels.test.ts',
   'src/features/chat/voice/audio/barge-in.test.ts',
   'src/features/chat/voice/audio/frame-capture.test.ts',

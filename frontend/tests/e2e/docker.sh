@@ -19,6 +19,7 @@ fi
 
 exec docker run --rm --init --ipc=host --platform linux/amd64 \
   -e CI -e GITHUB_ACTIONS \
-  -v "$PWD":/work ${node_modules_volume:+-v "$node_modules_volume"} -w /work \
+  -v "$PWD":/work -v "$PWD/../docs/api/openapi.json":/docs/api/openapi.json:ro \
+  ${node_modules_volume:+-v "$node_modules_volume"} -w /work \
   "$image" \
   sh -c "$install npx playwright test \"\$@\"" playwright-e2e "$@"
