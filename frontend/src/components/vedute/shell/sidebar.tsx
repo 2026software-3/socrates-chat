@@ -7,6 +7,7 @@ import { useT } from '@/i18n'
 import { buildingNameKey, type BuildingId, type ShellArea } from './areas'
 import { useFocusTrap } from './focus-trap'
 import { AgoraPlan } from './agora-plan'
+import { useNavMark } from './nav-mark'
 import { useAnimatedPresence } from './presence'
 
 export type LegendListProps = {
@@ -31,11 +32,14 @@ export function LegendList({
   className,
 }: LegendListProps) {
   const t = useT()
+  const menu = useRef<HTMLOListElement>(null)
+  useNavMark(menu)
 
   const list = (
     <ol
+      ref={menu}
       className={cn(
-        'm-0 list-none border-t border-ink p-0',
+        'isolate m-0 list-none border-t border-ink p-0',
         columns === 2 ? 'grid grid-cols-2 gap-x-3' : 'flex flex-col',
         className,
       )}
@@ -54,17 +58,19 @@ export function LegendList({
               onPointerLeave={onHoverBuilding ? () => onHoverBuilding(null) : undefined}
               className={cn(
                 'relative grid min-h-12 grid-cols-[30px_minmax(0,1fr)] items-center gap-x-2 border-b border-ink-faint py-1.5 pr-2 pl-1.5 no-underline outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-chalk',
-                isCurrent && 'bg-surface',
                 columns === 2 && 'min-h-13',
               )}
             >
               {isCurrent && (
-                <span aria-hidden="true" className="absolute top-2 bottom-3 left-0 w-0.5 bg-chalk" />
+                // Behind the text of every item, so nothing is covered while it slides past
+                <span aria-hidden="true" data-nav-mark="" className="absolute inset-x-0 top-0 -bottom-px -z-1 bg-surface">
+                  <span className="absolute top-2 bottom-[13px] left-0 w-0.5 bg-chalk" />
+                </span>
               )}
               <span
                 aria-hidden="true"
                 className={cn(
-                  'type-greek-label text-center',
+                  'vedute-nav-text type-greek-label text-center',
                   isCurrent ? 'text-chalk' : 'text-ink-soft',
                 )}
               >
@@ -73,7 +79,7 @@ export function LegendList({
               <span className="flex min-w-0 flex-col">
                 <span
                   className={cn(
-                    'truncate',
+                    'vedute-nav-text truncate',
                     isCurrent ? 'type-body-strong text-chalk' : 'type-body text-ink',
                     !isCurrent && isHovered && 'text-chalk',
                   )}

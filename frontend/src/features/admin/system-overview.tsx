@@ -37,7 +37,7 @@ export function OverviewCharts({ data, since }: { data: HealthTimeseriesView; si
           </Button>
         </div>
         {data.requests_available ? (
-          <RequestChart points={data.requests} bucket={data.bucket} />
+          <RequestChart points={data.requests} bucket={data.bucket} range={data.period_days} />
         ) : (
           <p className="type-note text-ink-soft">{t('admin.health.statsUnavailable')}</p>
         )}
