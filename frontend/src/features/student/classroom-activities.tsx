@@ -9,6 +9,8 @@ import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/director
 import { Field } from '@/components/vedute/field'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
+import { SkeletonRegion } from '@/components/vedute/skeleton'
+import { SlidingList } from '@/components/vedute/sliding-list'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
@@ -67,10 +69,9 @@ export function ClassroomActivities({
       )}
       {startError ? <div ref={errorRef}><Alert kind="error">{errorText(t, startError)}</Alert></div> : null}
       {catalog.loading && !catalog.data ? (
-        <div role="status" className="flex flex-col gap-3">
-          <span className="sr-only">{t('common.loading')}</span>
+        <SkeletonRegion loadingLabel={t('common.loading')} className="flex flex-col gap-3">
           <DirectoryRowSkeleton /><DirectoryRowSkeleton />
-        </div>
+        </SkeletonRegion>
       ) : null}
       {classroom ? (
         <>
@@ -144,10 +145,15 @@ export function ClassroomActivityList({
       : t('student.activities.deadlineIn', { date: short, days })
   }
 
+  function nextDueLabel(date: string) {
+    const days = daysFromToday(date, now)
+    return days <= 0 ? t('student.activities.nextDueToday') : t('student.activities.nextDue', { days })
+  }
+
   function renderRows(items: typeof rows, guideName?: string) {
     if (!items.length) return <p role="status" data-guide={guideName} className="type-note text-ink-soft">{t(needle ? 'student.available.noMatch' : 'student.available.noActivities')}</p>
     return (
-      <ul role="list" data-guide={guideName} className="flex flex-col gap-3">
+      <SlidingList role="list" data-guide={guideName} className="flex flex-col gap-3">
         {items.map(({ activity, numeral, status }) => {
           const active = !archived && status === 'open'
           const upcoming = !archived && status === 'upcoming'
@@ -203,7 +209,7 @@ export function ClassroomActivityList({
             </li>
           )
         })}
-      </ul>
+      </SlidingList>
     )
   }
 
@@ -216,9 +222,7 @@ export function ClassroomActivityList({
       )}
       {next?.topic && (
         <section aria-label={t('student.activities.next')} data-guide={guide ? 'topic' : undefined} className="flex flex-col gap-3 border border-ochra bg-ochra-wash p-4 text-ink md:p-6">
-          <Meta variant="bibliographic" icon={Timer} value={t('student.activities.nextDue', {
-            days: Math.ceil((Date.parse(next.activity.closes_at!) - now) / 86_400_000),
-          })} />
+          <Meta variant="bibliographic" icon={Timer} value={nextDueLabel(next.activity.closes_at!)} />
           <h2 className="type-h2 wrap-anywhere">{next.topic.title}</h2>
           {next.activity.title !== next.topic.title && <p className="type-note wrap-anywhere text-ink-soft">{next.activity.title}</p>}
           {next.activity.description && <p className="type-body whitespace-pre-line wrap-anywhere">{next.activity.description}</p>}

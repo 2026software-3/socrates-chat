@@ -258,6 +258,11 @@
   width: var(--vedute-side-w);
 }
 
+/* 選單換到別的項目：記號由 nav-mark.ts 滑過去，文字顏色一起淡變 */
+.vedute-nav-text {
+  transition: color 0.15s ease;
+}
+
 .vedute-area-tab {
   position: relative;
 }
@@ -278,6 +283,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .vedute-nav-text,
   .vedute-area-tab::after {
     transition: none;
   }

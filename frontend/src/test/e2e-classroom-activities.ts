@@ -26,7 +26,8 @@ export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
     title: ACTIVITY_TITLES[state], description: state === 'long' ? '合成說明'.repeat(35) : '',
     topic_ids: topics.slice(0, state === 'long' ? 5 : index + 1).map(({ id }) => id),
     status: state === 'archived' || state === 'long' ? 'draft' : state,
-    is_archived: state === 'archived', opens_at: null, closes_at: null, created_at: created,
+    is_archived: state === 'archived', opens_at: null, created_at: created,
+    closes_at: scenario === 'expires' && state === 'closed' ? '2026-11-02T02:00:00Z' : null,
     students_participating: PARTICIPATING[state], students_total: 28,
   }))
   activities.push({ ...activities[0]!, id: '00000000-0000-4000-8000-000000000339', classroom_id: ARCHIVED_ACTIVITY_ROOM })
@@ -57,6 +58,7 @@ export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
       if (before) {
         const closing = activities.filter((activity) => activity.classroom_id === query.get('classroom_id') &&
           activity.status === 'published' && !activity.is_archived && activity.closes_at !== null &&
+          (activity.opens_at === null || Date.parse(activity.opens_at) <= Date.now()) &&
           Date.parse(activity.closes_at) > Date.now() && Date.parse(activity.closes_at) < Date.parse(before))
           .sort((a, b) => Date.parse(a.closes_at!) - Date.parse(b.closes_at!))
         return HttpResponse.json({ items: closing.slice(0, Number(query.get('limit') ?? 50)), next_cursor: null })

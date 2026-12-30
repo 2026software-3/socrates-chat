@@ -8,9 +8,8 @@ use crate::{
     AppState,
     ai::StructuredRequest,
     books::sources::{BookCandidate, isbn13},
-    books::web_search::{BookWebSearch, WebBookPage},
+    books::web_search::{BookSearchError, WebBookPage},
 };
-use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -206,12 +205,7 @@ fn supported(
 
 pub(super) type Pages = Result<Vec<WebBookPage>, &'static str>;
 
-pub(super) async fn search_one(
-    search: &dyn BookWebSearch,
-    source: &Source,
-    proposal: &Proposal,
-    provider: &'static str,
-) -> Pages {
+pub(super) async fn search_one(state: &AppState, source: &Source, proposal: &Proposal) -> Pages {
     let query = proposal.query()?;
     let mut terms = format!("{} {}", proposal.title, proposal.author);
     if proposal.translation_lookup {
@@ -221,20 +215,47 @@ pub(super) async fn search_one(
             " 繁體中文版"
         });
     }
-    trace::record("web_query", json!({"provider":provider,"query":query}));
-    // Unquoted public metadata allows the search engine to correct spelling.
-    let results = tokio::time::timeout(
-        std::time::Duration::from_secs(if provider == "Brave" { 10 } else { 26 }),
-        search.search(&terms, &source.language),
-    )
-    .await
-    .map_err(|_| SOURCE_FAILED)?
-    .map_err(|_| SOURCE_FAILED)?;
-    trace::record(
-        "web_results",
-        json!({"provider":provider,"count":results.len()}),
-    );
-    Ok(results)
+    search_pages(state, &terms, &source.language, Some(&query)).await
+}
+
+/// Decide per query before verification, never retry a batch or an empty result.
+pub(super) async fn search_pages(
+    state: &AppState,
+    terms: &str,
+    language: &str,
+    diagnostic_query: Option<&str>,
+) -> Pages {
+    let brave = state.book_web_search.as_deref().ok_or(SOURCE_FAILED)?;
+    let lookup = async |search: &dyn crate::books::web_search::BookWebSearch,
+                        provider: &'static str,
+                        seconds| {
+        if let Some(query) = diagnostic_query {
+            trace::record("web_query", json!({"provider":provider,"query":query}));
+        }
+        let results = tokio::time::timeout(
+            std::time::Duration::from_secs(seconds),
+            search.search(terms, language),
+        )
+        .await
+        .map_err(|_| BookSearchError::Unavailable)??;
+        if diagnostic_query.is_some() {
+            trace::record(
+                "web_results",
+                json!({"provider":provider,"count":results.len()}),
+            );
+        }
+        Ok(results)
+    };
+    match lookup(brave, "Brave", 10).await {
+        Ok(pages) => Ok(pages),
+        Err(BookSearchError::QuotaExhausted) => {
+            let fallback = state.book_web_fallback.as_deref().ok_or(SOURCE_FAILED)?;
+            lookup(fallback, "OpenAI", 26)
+                .await
+                .map_err(|_| SOURCE_FAILED)
+        }
+        Err(BookSearchError::Unavailable) => Err(SOURCE_FAILED),
+    }
 }
 
 pub(super) async fn resolve(
@@ -257,62 +278,8 @@ pub(super) async fn resolve(
     if proposals.is_empty() {
         return Ok(Vec::new());
     }
-    let first = match pages.into_iter().collect::<Result<Vec<_>, _>>() {
-        Ok(pages) => verify(state, source, proposals, indices, pages).await,
-        Err(code) => Err(code),
-    };
-    let Some(fallback) = &state.book_web_fallback else {
-        return first;
-    };
-    let mut outcomes = match first {
-        Ok(outcomes) => outcomes,
-        Err(SOURCE_FAILED) => {
-            return resolve_with(
-                state,
-                source,
-                proposals,
-                indices,
-                fallback.as_ref(),
-                "OpenAI",
-            )
-            .await;
-        }
-        Err(code) => return Err(code),
-    };
-    let retry: Vec<_> = outcomes
-        .iter()
-        .enumerate()
-        .filter_map(|(i, o)| {
-            matches!(o.status, crate::books::verifications::Status::Unconfirmed).then_some(i)
-        })
-        .collect();
-    if !retry.is_empty() {
-        let books: Vec<_> = retry.iter().map(|&i| proposals[i].clone()).collect();
-        let ids: Vec<_> = retry.iter().map(|&i| indices[i]).collect();
-        if let Ok(second) =
-            resolve_with(state, source, &books, &ids, fallback.as_ref(), "OpenAI").await
-        {
-            for (i, outcome) in retry.into_iter().zip(second) {
-                outcomes[i] = outcome;
-            }
-        }
-    }
-    Ok(outcomes)
-}
-async fn fetch_web_pages(
-    source: &Source,
-    proposals: &[Proposal],
-    search: &dyn BookWebSearch,
-    provider: &'static str,
-) -> Result<Vec<Vec<WebBookPage>>, &'static str> {
-    let mut jobs = Vec::new();
-    for proposal in proposals {
-        jobs.push(search_one(search, source, proposal, provider));
-    }
-    stream::iter(jobs)
-        .buffered(super::selection::SEARCH_CONCURRENCY)
-        .try_collect::<Vec<_>>()
-        .await
+    let pages = pages.into_iter().collect::<Result<Vec<_>, _>>()?;
+    verify(state, source, proposals, indices, pages).await
 }
 
 fn verification_request(
@@ -456,16 +423,4 @@ async fn verify(
     let answer: Answer =
         super::complete_structured(state, source, "book_verification", req, false).await?;
     reconcile_choices(answer, proposals.len(), &pages, indices)
-}
-
-async fn resolve_with(
-    state: &AppState,
-    source: &Source,
-    proposals: &[Proposal],
-    indices: &[usize],
-    search: &dyn BookWebSearch,
-    provider: &'static str,
-) -> Result<Vec<Outcome>, &'static str> {
-    let pages = fetch_web_pages(source, proposals, search, provider).await?;
-    verify(state, source, proposals, indices, pages).await
 }

@@ -409,7 +409,7 @@ async fn retrying_a_failed_reply_does_not_check_the_same_message_again(pool: PgP
     let res = send(
         &w.app,
         json_req(
-            "GET",
+            "POST",
             &format!("/api/conversations/{}/stream", w.conv),
             Some(&w.a.student),
             None,

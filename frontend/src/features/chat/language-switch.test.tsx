@@ -39,7 +39,7 @@ describe('switching the interface language while a reply is generating', () => {
             : makeDetail({}, []),
         )
       }),
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams.push(1)
         return HttpResponse.json({ error: { code: 'nothing_to_reply', request_id: 'r' } }, { status: 409 })
       }),
