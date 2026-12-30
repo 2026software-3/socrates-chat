@@ -7,7 +7,7 @@ import { PointsBalance } from '@/components/vedute/points-balance'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { TaskCard, TaskCardSkeleton, TaskProgress } from '@/components/vedute/task-card'
-import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import { useToast } from '@/components/vedute/toast-context'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
@@ -108,11 +108,11 @@ export function TasksPage() {
   const balance = useContext(StudentPointsContext)
   const [busy, setBusy] = useState<string>()
   const [activeTab, setActiveTab] = useState('tasks')
-  const [notification, setNotification] = useState<ToastNotification | null>(null)
+  const toast = useToast()
   const [effect, setEffect] = useState<{ id: number; taskId: string; celebrate: boolean; flight: ClaimFlight }>()
   const still = useMediaQuery('(prefers-reduced-motion: reduce)')
   const inFlight = useRef(false)
-  const nextNotificationId = useRef(0)
+  const nextEffectId = useRef(0)
   const claimDisabled = busy !== undefined || loading || error !== undefined
   const numbers = new Intl.NumberFormat(lang)
   const title = t('shell.area.student.tasks')
@@ -126,21 +126,12 @@ export function TasksPage() {
       const daily = data?.filter((other) => other.period === 'daily') ?? []
       const dayDone = task.period === 'daily' && daily.length > 1
         && daily.every((other) => other.claimed || other.id === task.id)
-      const id = ++nextNotificationId.current
-      if (!still && button.isConnected) setEffect({ id, taskId: task.id, celebrate: dayDone, flight: planClaimFlight(button) })
-      setNotification({
-        id,
-        kind: 'success',
-        message: t(dayDone ? 'tasks.claimAllDaily' : 'tasks.claimSuccess', { points: numbers.format(claimed.reward) }),
-      })
+      if (!still && button.isConnected) setEffect({ id: ++nextEffectId.current, taskId: task.id, celebrate: dayDone, flight: planClaimFlight(button) })
+      toast.success(t(dayDone ? 'tasks.claimAllDaily' : 'tasks.claimSuccess', { points: numbers.format(claimed.reward) }))
     } catch (err) {
       const message = errorText(t, err)
       const requestId = isApiError(err) && err.requestId
-      setNotification({
-        id: ++nextNotificationId.current,
-        kind: 'error',
-        message: requestId ? `${message} ${t('common.requestId', { id: requestId })}` : message,
-      })
+      toast.error(requestId ? `${message} ${t('common.requestId', { id: requestId })}` : message)
     } finally {
       // A lost response or conflict can also leave both resources out of date.
       reload()
@@ -204,9 +195,6 @@ export function TasksPage() {
         {openScreens.pointsHistory && <TabsContent value="history"><PointsHistory balance={balance} /></TabsContent>}
       </Tabs>
       {effect && <ClaimEffect key={effect.id} flight={effect.flight} celebrate={effect.celebrate} onDone={() => setEffect(undefined)} />}
-      <Toast notification={notification} dismissLabel={t('tasks.dismissToast')} onDismiss={(id) => {
-        setNotification((current) => current?.id === id ? null : current)
-      }} />
     </>
   )
 }

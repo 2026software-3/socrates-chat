@@ -1,6 +1,8 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { CircleAlert, CircleCheck, Info, X } from 'lucide-react'
 import { Button } from './button'
+import { useToastSlot } from './toast-context'
 
 const DURATION_MS = 4000
 const icons = {
@@ -25,10 +27,12 @@ type ToastProps = {
   notification: ToastNotification | null
   dismissLabel: string
   onDismiss: (id: ToastNotification['id']) => void
-  placement?: 'viewport' | 'anchor'
+  /** 字卡放到別的節點；報讀區留在原處。只有共用的通知（`toaster.tsx`）會用。 */
+  container?: HTMLElement
 }
 
-export function Toast({ notification, dismissLabel, onDismiss, placement = 'viewport' }: ToastProps) {
+/** 就地顯示的通知，放在 `ToastSlot` 裡。頁面的操作結果用共用的 `useToast`。 */
+export function Toast({ notification, dismissLabel, onDismiss, container }: ToastProps) {
   const [displayed, setDisplayed] = useState(notification)
   if (notification && (!displayed || displayed.id === notification.id) && notification !== displayed) {
     setDisplayed(notification)
@@ -39,29 +43,33 @@ export function Toast({ notification, dismissLabel, onDismiss, placement = 'view
     : undefined
   const announced = exit ? null : displayed
 
+  const result = announced && announced.kind !== 'error' ? announced.message : null
+  const error = announced?.kind === 'error' ? announced.message : null
+  const card = displayed && (
+    <ToastCard key={displayed.id} notification={displayed} dismissLabel={dismissLabel} exit={exit}
+      onExit={() => setDisplayed(notification)} onDismiss={() => onDismiss(displayed.id)} />
+  )
+
   return (
     <>
-      <span className="sr-only" role="status">
-        {announced?.kind !== 'error' && announced?.message}
-      </span>
-      <span className="sr-only" role="alert">
-        {announced?.kind === 'error' && announced.message}
-      </span>
-      {displayed && (
-        <ToastCard key={displayed.id} notification={displayed} dismissLabel={dismissLabel}
-          placement={placement} exit={exit}
-          onExit={() => setDisplayed(notification)} onDismiss={() => onDismiss(displayed.id)} />
-      )}
+      {/* aria-live 一直都在，內容換上時才念得到，視窗開著時 Radix 也不會隱藏；role 只在有訊息時加上，頁面不會多出空的 alert */}
+      <span className="sr-only" aria-live="polite" role={result ? 'status' : undefined}>{result}</span>
+      <span className="sr-only" aria-live="assertive" role={error ? 'alert' : undefined}>{error}</span>
+      {container ? createPortal(card, container) : card}
     </>
   )
 }
 
+/** 輸入框或固定按鈕列上方的通知位置，放在有定位的容器裡；就地的 `Toast` 與共用的通知都疊在這裡，不互相蓋住。 */
+export function ToastSlot({ children }: { children?: ReactNode }) {
+  return <div ref={useToastSlot()} className="vedute-toast-slot">{children}</div>
+}
+
 function ToastCard({
-  notification: { kind, message, action }, dismissLabel, placement, exit, onExit, onDismiss,
+  notification: { kind, message, action }, dismissLabel, exit, onExit, onDismiss,
 }: {
   notification: ToastNotification
   dismissLabel: string
-  placement: NonNullable<ToastProps['placement']>
   exit?: 'replace' | 'dismiss'
   onExit: () => void
   onDismiss: () => void
@@ -92,7 +100,7 @@ function ToastCard({
   }, [kind, paused, exiting])
 
   return (
-    <div className="vedute-toast" data-placement={placement} data-exiting={exit} inert={exiting}
+    <div className="vedute-toast" data-exiting={exit} inert={exiting}
       onAnimationEnd={(event) => {
         if (exiting && event.target === event.currentTarget && event.animationName === 'vedute-toast-exit') onExit()
       }}

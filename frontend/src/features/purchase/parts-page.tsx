@@ -10,7 +10,8 @@ import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
-import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import type { ToastNotification } from '@/components/vedute/toast'
+import { useToastFor } from '@/components/vedute/toast-context'
 import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
@@ -201,6 +202,7 @@ export function PartsPage() {
     : purchased
       ? { id: purchased.id, kind: 'success', message: t('parts.success', { part: partName(purchased.part, lang), points: numbers.format(purchased.part.price) }) }
       : null
+  useToastFor(notification)
 
   return (
     <>
@@ -321,10 +323,6 @@ export function PartsPage() {
           </span>
         ) : null}
       </ConfirmDialog>
-      <Toast notification={notification} dismissLabel={t('parts.dismiss')} onDismiss={(id) => {
-        setPurchaseError((current) => current?.id === id ? undefined : current)
-        setPurchased((current) => current?.id === id ? undefined : current)
-      }} />
     </>
   )
 }

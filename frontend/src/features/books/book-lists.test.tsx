@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { ActivityBooksButton, BookListEditor } from './book-list'
 import type { Activity } from '@/lib/types'
-import { makeMe, mockMe, renderApp } from '@/test/render'
+import { findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const teacher = makeMe({ teacher: true })
@@ -147,7 +147,7 @@ it('restores a removed work in its original position before saving', async () =>
   await userEvent.click(await screen.findByRole('button', { name: '將「Book first」移出書單' }))
   await userEvent.click(screen.getByRole('button', { name: '復原移出「Book first」' }))
   await userEvent.click(screen.getByRole('button', { name: '儲存書單' }))
-  await screen.findByText('書單已儲存。')
+  await findToast('書單已儲存。')
   expect(saved).toEqual({ work_ids: ['first', 'second'] })
 })
 
@@ -184,7 +184,7 @@ describe('closing a list with unsaved changes', () => {
     await userEvent.click(screen.getByRole('button', { name: '將「Book new」移出書單' }))
     await userEvent.click(screen.getByRole('button', { name: '將「Book new」加入書單' }))
     await userEvent.click(screen.getByRole('button', { name: '儲存書單' }))
-    await screen.findByText('書單已儲存。')
+    await findToast('書單已儲存。')
     await userEvent.click(screen.getByRole('button', { name: '關閉' }))
     await waitFor(() => expect(list()).not.toBeInTheDocument())
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()

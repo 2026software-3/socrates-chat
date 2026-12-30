@@ -1,8 +1,8 @@
-import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { SpotlightGuide } from '@/components/vedute/guide/spotlight-guide'
 import { guideAction, guideTargets } from '@/components/vedute/guide/targets'
-import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import { useToast } from '@/components/vedute/toast-context'
 import { useT, type MessageKey } from '@/i18n'
 import { api } from '@/lib/api'
 import type { Conversation, Me, Page } from '@/lib/types'
@@ -36,6 +36,7 @@ function watchPage(notify: () => void) {
   observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-guide', 'aria-modal', 'role'] })
   return () => observer.disconnect()
 }
+const SKIPPED_NOTICE = 'onboarding-skipped'
 const watchNothing = () => () => {}
 
 /** 略過只記在這個瀏覽器；鍵值帶帳號 id，共用電腦的人不會互相影響。 */
@@ -73,13 +74,11 @@ type Phase = 'idle' | 'armed' | 'running' | 'talking'
 export function useOnboarding(me: Me, isStudentShell: boolean): { replay?: () => void; guide: ReactNode } {
   const t = useT()
   const navigate = useNavigate()
+  const toast = useToast()
   const { pathname } = useLocation()
   const [phase, setPhase] = useState<Phase>('idle')
   const [skipped, setSkipped] = useState(() => hasSkipped(me.id))
   const [started, setStarted] = useState(false)
-  const [notice, setNotice] = useState(false)
-  /** 走過指引才掛通知的報讀區；一直掛著的話，每個學生頁都會多一個空的 alert。 */
-  const [ran, setRan] = useState(false)
 
   const atHome = pathname === '/'
   const talking = pathname.startsWith('/conversations/')
@@ -97,10 +96,8 @@ export function useOnboarding(me: Me, isStudentShell: boolean): { replay?: () =>
   const active = isStudentShell && (phase === 'running' || phase === 'talking')
   const name = useSyncExternalStore(active ? watchPage : watchNothing, useCallback(() => (active ? visibleStep() : null), [active]))
 
-  if (name && !ran) setRan(true)
-
   function replay() {
-    setNotice(false)
+    toast.dismiss(SKIPPED_NOTICE)
     setPhase('armed')
     if (atHome) window.scrollTo(0, 0)
     else void navigate('/')
@@ -110,7 +107,7 @@ export function useOnboarding(me: Me, isStudentShell: boolean): { replay?: () =>
     rememberSkip(me.id)
     setSkipped(true)
     setPhase('idle')
-    setNotice(true)
+    toast.info(t('onboarding.skipped'), { id: SKIPPED_NOTICE })
   }
 
   function next() {
@@ -118,36 +115,21 @@ export function useOnboarding(me: Me, isStudentShell: boolean): { replay?: () =>
     else if (name) guideAction(guideTargets(name))?.click()
   }
 
-  const toast = useMemo<ToastNotification | null>(
-    () => (notice ? { id: 'onboarding-skipped', kind: 'info', message: t('onboarding.skipped') } : null),
-    [notice, t],
-  )
   const step = name ? STEPS[name] : undefined
-  const guide = (
-    <>
-      {name && step ? (
-        <SpotlightGuide
-          key={`${pathname}:${name}`}
-          target={name}
-          also={name === 'composer' ? 'opening' : undefined}
-          step={step.step}
-          total={TOTAL}
-          title={t(step.title)}
-          body={t(step.body)}
-          onBack={step.step === 2 ? () => void navigate('/') : undefined}
-          onNext={step.step === 1 || name === 'no-topic' ? next : undefined}
-          onSkip={step.step < TOTAL ? skip : undefined}
-          onDone={step.step === TOTAL ? () => setPhase('idle') : undefined}
-        />
-      ) : null}
-      {ran ? (
-        <Toast
-          notification={toast}
-          dismissLabel={t('onboarding.dismiss')}
-          onDismiss={() => setNotice(false)}
-        />
-      ) : null}
-    </>
-  )
+  const guide = name && step ? (
+    <SpotlightGuide
+      key={`${pathname}:${name}`}
+      target={name}
+      also={name === 'composer' ? 'opening' : undefined}
+      step={step.step}
+      total={TOTAL}
+      title={t(step.title)}
+      body={t(step.body)}
+      onBack={step.step === 2 ? () => void navigate('/') : undefined}
+      onNext={step.step === 1 || name === 'no-topic' ? next : undefined}
+      onSkip={step.step < TOTAL ? skip : undefined}
+      onDone={step.step === TOTAL ? () => setPhase('idle') : undefined}
+    />
+  ) : null
   return { replay: isStudentShell ? replay : undefined, guide: isStudentShell ? guide : null }
 }

@@ -9,7 +9,7 @@ import { useConversationWorkspace } from '@/components/vedute/shell/shell-contex
 import { Alert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { InfoHint } from '@/components/vedute/info-hint'
-import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import { Toast, ToastSlot, type ToastNotification } from '@/components/vedute/toast'
 import { MoreMenu } from '@/components/vedute/more-menu'
 import { DialoguePortrait } from '@/features/chat/dialogue-portrait'
 import { useMediaQuery } from '@/hooks/use-media-query'
@@ -339,7 +339,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           realtime={realtime}
           onRealtimeLiveChange={setRealtimeLive}
           footer={!ended ? undefined : <div className="relative flex flex-col gap-2 border-t border-paper-deep pt-3 lg:mx-6 lg:mb-5 lg:flex-row lg:items-center lg:justify-between">
-            <Toast notification={unsentToast} dismissLabel={t('voice.dismiss')} onDismiss={() => setUnsentNotice(false)} placement="anchor" />
+            <ToastSlot><Toast notification={unsentToast} dismissLabel={t('voice.dismiss')} onDismiss={() => setUnsentNotice(false)} /></ToastSlot>
             <p className="type-note text-ink-soft">{t('chat.ended.readonly')}</p>
             <VeduteButton variant="primary" onClick={goToSummary}>{t('chat.end.summary')}<ArrowRight aria-hidden /></VeduteButton>
           </div>}

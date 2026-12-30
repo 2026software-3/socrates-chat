@@ -11,7 +11,8 @@ import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { StudentAvatarContext } from '@/components/vedute/shell/shell-context'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
-import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import type { ToastNotification } from '@/components/vedute/toast'
+import { useToastFor } from '@/components/vedute/toast-context'
 import { categoryLabels, partName, type PartView } from '@/components/vedute/companion/part'
 import { errorText, useI18n, type TFunction } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
@@ -87,6 +88,7 @@ function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] })
   const [look, setLook] = useState(() => activeNumber(outfits))
   const outfit = wearable(outfits.find(({ number }) => number === look) ?? bare, parts)
   const [notification, setNotification] = useState<ToastNotification | null>(null)
+  useToastFor(notification)
   const ids = useRef(0)
   /** Quick choices go out one at a time and only the last counts, so an earlier answer cannot win. */
   const wearing = useRef({ worn: look, wanted: look, sending: false })
@@ -139,8 +141,6 @@ function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] })
           )
         })}
       </ul>
-      <Toast notification={notification} dismissLabel={t('companion.dismiss')}
-        onDismiss={(id) => setNotification((current) => current?.id === id ? null : current)} />
     </LookTabs>
   )
 }
@@ -156,6 +156,7 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
   const [saved, setSaved] = useState<Partial<Record<number, OutfitView>>>({})
   const [saving, setSaving] = useState(false)
   const [notification, setNotification] = useState<ToastNotification | null>(null)
+  useToastFor(notification)
   const [effect, setEffect] = useState<{ id: number; kind: 'worn' | 'saved' }>()
   const panel = useRef<HTMLDivElement>(null)
   const ids = useRef(0)
@@ -270,8 +271,6 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
         title={t('companion.leaveTitle')}
         description={t('companion.leaveBody', { looks: list.format(unsaved.map((number) => t('companion.look', { number }))) })}
         confirmLabel={t('companion.leave')} onConfirm={() => leaving.proceed?.()} />
-      <Toast notification={notification} dismissLabel={t('companion.dismiss')}
-        onDismiss={(id) => setNotification((current) => current?.id === id ? null : current)} />
     </>
   )
 }

@@ -16,7 +16,8 @@ import { SkeletonRegion } from '@/components/vedute/skeleton'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Textarea } from '@/components/vedute/textarea'
-import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import type { ToastNotification } from '@/components/vedute/toast'
+import { useToast } from '@/components/vedute/toast-context'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { translateInBrowser } from '@/lib/browser-translator'
@@ -193,13 +194,11 @@ export function TopicsPage() {
   const patched = useMemo(() => (patchState.base === data ? patchState.map : {}), [patchState, data])
   const [toggling, setToggling] = useState<ReadonlySet<string>>(new Set())
   // 新增、儲存成功與切換失敗都是操作造成、一次性的結果，照 DESIGN.md「怎麼選」用 Toast。
-  const [notification, setNotification] = useState<ToastNotification | null>(null)
-  const results = useRef(0)
+  const toast = useToast()
   const list = useRef<HTMLUListElement>(null)
   const filter = useRef<HTMLDivElement>(null)
   // 確認後題目可能因篩選從清單消失；記住它在本頁的位置，關閉視窗時把焦點交給下一筆。
   const confirmedAt = useRef<{ id: string; index: number }>(undefined)
-  const notify = (kind: ToastNotification['kind'], message: string) => setNotification({ id: ++results.current, kind, message })
   const [bookTopic, setBookTopic] = useState<Topic>()
   const [editing, setEditing] = useState<Topic>()
   const [reviewing, setReviewing] = useState<Topic>()
@@ -239,7 +238,7 @@ export function TopicsPage() {
     if (questions.length > 0) body.guiding_questions = questions
     await api.post('/api/topics', body)
     setCreating(false)
-    notify('success', t('admin.topics.created', { title: body.title }))
+    toast.success(t('admin.topics.created', { title: body.title }))
     reload()
   }
 
@@ -253,7 +252,7 @@ export function TopicsPage() {
     if (Object.keys(body).length > 0) {
       const updated = await api.patch<Topic>(`/api/topics/${encodeURIComponent(topic.id)}`, body)
       patch(topic.id, updated ?? body)
-      notify('success', t('admin.topics.updated', { title: v.title.trim() }))
+      toast.success(t('admin.topics.updated', { title: v.title.trim() }))
     }
     setEditing(undefined)
   }
@@ -270,7 +269,7 @@ export function TopicsPage() {
       }
     } catch (err) {
       patch(topic.id, { is_active: !next })
-      notify('error', operationErrorText(t, err))
+      toast.error(operationErrorText(t, err))
     } finally {
       setToggling((s) => {
         const copy = new Set(s)
@@ -468,9 +467,6 @@ export function TopicsPage() {
           />
         </BookDialog>
       ) : null}
-      <Toast notification={notification} dismissLabel={t('admin.topics.dismissToast')} onDismiss={(id) => {
-        setNotification((current) => current?.id === id ? null : current)
-      }} />
     </Page>
   )
 }
