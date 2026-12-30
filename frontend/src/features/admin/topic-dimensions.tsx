@@ -104,7 +104,7 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
               </div>
             ) : null}
             <DimensionsEditor
-              key={`${language}:${view.locked}:${view.pending_languages.join()}`}
+              key={language}
               language={language}
               scoreStart={view.scale === "stance" ? -2 : 1}
               dimensions={view.dimensions}
@@ -119,8 +119,8 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
                 } catch (err) {
                   setActionError(err)
                   if (isApiError(err) && err.code === 'dimensions_locked') {
-                    setLatest(undefined)
-                    reload()
+                    // 不清空目前內容，編輯區才不會卸載而丟掉還沒存的名稱與說明
+                    api.get<Dimensions>(path).then(setLatest, setActionError)
                   }
                   return false
                 } finally {
@@ -138,6 +138,7 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
   )
 }
 
+type Draft = { id: string; name: string; description: string; rubric: string[] }
 type Edit = { id: string; name: string; description: string; rubric?: string[] }
 
 function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, pending, onSave }: {
@@ -149,19 +150,24 @@ function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, pe
   onSave: (dimensions: Edit[]) => Promise<boolean>
 }) {
   const t = useT()
-  const [drafts, setDrafts] = useState(() => dimensions.map((dimension) => ({
-    id: dimension.id,
-    name: dimension.name[keys[language]],
-    description: dimension.description[keys[language]],
-    rubric: dimension.rubric,
-  })))
+  // 只記下改過的欄位，其餘一律顯示伺服器的值；補好的翻譯與鎖定狀態才會更新，又不蓋掉還沒存的修改。
+  const [edits, setEdits] = useState<Record<string, Partial<Draft>>>({})
+  const drafts = dimensions.map((dimension): Draft => {
+    const edit = edits[dimension.id]
+    return {
+      id: dimension.id,
+      name: edit?.name ?? dimension.name[keys[language]],
+      description: edit?.description ?? dimension.description[keys[language]],
+      rubric: (rubricEditable ? edit?.rubric : undefined) ?? dimension.rubric,
+    }
+  })
   const [saved, setSaved] = useState(false)
   const valid = drafts.every((draft) => draft.name.trim() && draft.description.trim() &&
     (!rubricEditable || draft.rubric.every((value) => value.trim())))
 
-  function change(id: string, patch: Partial<(typeof drafts)[number]>) {
+  function change(id: string, patch: Partial<Draft>) {
     setSaved(false)
-    setDrafts((current) => current.map((draft) => draft.id === id ? { ...draft, ...patch } : draft))
+    setEdits((current) => ({ ...current, [id]: { ...current[id], ...patch } }))
   }
 
   async function submit(event: FormEvent) {
@@ -170,7 +176,9 @@ function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, pe
     const body = drafts.map(({ id, name, description, rubric }) => ({
       id, name, description, ...(rubricEditable ? { rubric } : {}),
     }))
-    setSaved(await onSave(body))
+    const ok = await onSave(body)
+    if (ok) setEdits({})
+    setSaved(ok)
   }
 
   return (
