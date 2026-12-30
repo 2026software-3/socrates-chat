@@ -179,6 +179,7 @@ impl Modify for SessionCookie {
         crate::student_notifications::list_unread, crate::student_notifications::mark_read,
         complaints::submit, complaints::list, complaints::update, complaints::resend,
         argument_tree::read,
+        argument_tree::read_for_teacher,
         argument_tree::create,
         crate::books::student_activity_list,
     ),

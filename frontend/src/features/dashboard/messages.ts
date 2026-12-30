@@ -81,7 +81,7 @@ export const dashboardMessages = defineMessages({
     'privacy.status.summariesHint': '永不公開（授課教師可看）',
     'privacy.previewNoName': '尚未設定顯示名稱',
     'privacy.status.neverPublic': '永不公開',
-    'privacy.teacherNote': '授課教師可以看到自己教室的學習總結，以及已結束活動的對話原文；個人練習與進行中的對話不會顯示給教師。',
+    'privacy.teacherNote': '教師可查看自己教室已結束的活動對話原文、學習總結與已產生的邏輯樹。個人練習和進行中的對話不開放。',
     'privacy.previewTitle': '同學看到的樣子（預覽）',
   },
   en: {
@@ -164,7 +164,7 @@ export const dashboardMessages = defineMessages({
     'privacy.status.summariesHint': 'Never public (course teachers can view)',
     'privacy.previewNoName': 'No display name set',
     'privacy.status.neverPublic': 'Never public',
-    'privacy.teacherNote': 'Course teachers can see learning summaries from their classrooms and the full text of conversations in ended activities. Personal practice and conversations still in progress are not shown to teachers.',
+    'privacy.teacherNote': 'Teachers can see transcripts, summaries and saved argument trees for finished activity conversations in their classrooms. Personal practice and ongoing conversations stay private.',
     'privacy.previewTitle': 'How classmates see you (Preview)',
   },
   es: {
@@ -247,7 +247,7 @@ export const dashboardMessages = defineMessages({
     'privacy.status.summariesHint': 'Nunca público (los docentes pueden verlo)',
     'privacy.previewNoName': 'Sin nombre visible',
     'privacy.status.neverPublic': 'Nunca público',
-    'privacy.teacherNote': 'Los docentes pueden ver los resúmenes de aprendizaje de sus aulas y el texto completo de las conversaciones de actividades finalizadas. La práctica personal y las conversaciones en curso no se muestran a los docentes.',
+    'privacy.teacherNote': 'Los docentes pueden ver transcripciones, resúmenes y árboles de argumentos guardados de conversaciones de actividades finalizadas en sus aulas. Las prácticas personales y las conversaciones en curso son privadas.',
     'privacy.previewTitle': 'Cómo te ven tus compañeros (Vista previa)',
   },
 })

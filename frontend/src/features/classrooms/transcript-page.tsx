@@ -1,5 +1,6 @@
-import { CircleCheck, Clock, FileText, Flag, ListChecks, LockKeyhole, MessageSquare, type LucideIcon } from 'lucide-react'
+import { CircleCheck, Clock, FileText, Flag, ListChecks, LockKeyhole, MessageSquare, Network, type LucideIcon } from 'lucide-react'
 import { Link, useParams } from 'react-router'
+import { useAuth } from '@/auth/auth-context'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { DialogueBubble } from '@/components/vedute/dialogue'
@@ -108,6 +109,7 @@ export function TranscriptPage() {
   const t = useT()
   const { lang } = useI18n()
   const base = useClassroomsBase()
+  const auth = useAuth()
   const { classroomId, conversationId } = useParams()
   const transcript = useFetch<Transcript>(`/api/summaries/${encodeURIComponent(conversationId ?? '')}/messages?language=${lang}`)
   const data = transcript.data
@@ -157,6 +159,11 @@ export function TranscriptPage() {
             <Meta variant="bibliographic" icon={MessageSquare} value={t('chat.round', { count: data.turn_count })} />
             <Meta variant="bibliographic" icon={Clock} value={t('teacher.transcript.endedAt', { date: formatDate(data.ended_at, lang) })} />
           </div>
+          {auth.status === 'authed' && auth.me.roles.teacher && !auth.me.roles.admin && (
+            <Button asChild variant="quiet">
+              <Link to="argument-tree"><Network aria-hidden />{t('chat.tree.button')}</Link>
+            </Button>
+          )}
         </header>
         <section aria-labelledby="transcript-heading" className="space-y-4 border border-ink bg-surface p-3 sm:p-4">
           <h2 id="transcript-heading" className="type-h2 text-ink">{t('teacher.transcript.list')}</h2>

@@ -171,7 +171,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   if (focusConfig) {
     const focusBuilding = sites[focusConfig.building]
     const isConversation = /^\/conversations\/[^/]+$/.test(pathname)
-    const isArgumentTree = /^\/conversations\/[^/]+\/argument-tree$/.test(pathname)
+    const isArgumentTree = focusConfig.titleKey === 'shell.focus.argumentTree'
     const wideConversation = isConversation && conversationWorkspace !== null
     const activeConversation = wideConversation && conversationWorkspace === 'active'
     // LOCAL RESEARCH ONLY: exclude this width override from product delivery.
