@@ -1,6 +1,7 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
+import { I18nProvider } from '@/i18n'
 import { RequestChart } from '@/features/admin/request-chart'
 import type { HourlyRequestPoint } from '@/features/admin/service-health-model'
 import { renderApp } from '@/test/render'
@@ -65,5 +66,20 @@ describe('RequestChart', () => {
     renderApp(<RequestChart points={[]} bucket="hour" />)
     expect(screen.getByText('期間內尚無請求統計。')).toBeInTheDocument()
     expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+  })
+
+  it('keeps the bars of a background refresh, and draws another period again', () => {
+    const chart = (total: number, range: number) => (
+      <I18nProvider>
+        <RequestChart bucket="hour" range={range} points={POINTS.map((point) => ({ ...point, total }))} />
+      </I18nProvider>
+    )
+    const { container, rerender } = render(chart(3, 1))
+    const bar = container.querySelector('.vedute-chart-rise')
+    expect(bar).not.toBeNull()
+    rerender(chart(8, 1))
+    expect(container.querySelector('.vedute-chart-rise')).toBe(bar)
+    rerender(chart(8, 7))
+    expect(container.querySelector('.vedute-chart-rise')).not.toBe(bar)
   })
 })

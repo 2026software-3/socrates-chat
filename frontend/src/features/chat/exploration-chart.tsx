@@ -1,4 +1,5 @@
-import { useId } from 'react'
+import { useId, useRef } from 'react'
+import { useChartMotion } from '@/components/vedute/chart-motion'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { useI18n, useT } from '@/i18n'
@@ -35,6 +36,8 @@ export function ExplorationChart({ view }: { view: ExplorationView }) {
   const t = messages[lang]
   const common = useT()
   const title = useId()
+  const chart = useRef<SVGSVGElement>(null)
+  useChartMotion(chart)
   const uncapped = view.axis_cap === null
   const cap = view.axis_cap ?? 100
   const valid = view.axes.every((a) => Number.isFinite(a.score) && a.score >= 0 && (uncapped || a.score <= cap) && Number.isFinite(a.debt) && a.debt >= 0)
@@ -67,16 +70,16 @@ export function ExplorationChart({ view }: { view: ExplorationView }) {
       </InfoHint>
     </div>
     {axes.length === 0 ? <p className="type-body">{t.empty}</p> : <>
-      {radar && <svg viewBox="0 0 440 360" role="img" aria-label={t.title} className="mx-auto h-auto w-full max-w-md" data-testid="exploration-radar">
+      {radar && <svg ref={chart} viewBox="0 0 440 360" role="img" aria-label={t.title} className="mx-auto h-auto w-full max-w-md" data-testid="exploration-radar">
         {[25, 50, 75, 100].map((r) => <polygon key={r} points={polygon(axes.map(() => r))} className="fill-none stroke-ink-faint" />)}
         {axes.map((a, i) => { const [x,y] = point(i,100); return <line key={a.branch_id} x1={220} y1={180} x2={x} y2={y} className="stroke-ink-faint" /> })}
-        <polygon points={polygon(axes.map((a) => a.score / scale * 100))} className="fill-aerugo-wash stroke-aerugo" strokeWidth={2} data-testid="exploration-shape" />
+        <polygon points={polygon(axes.map((a) => a.score / scale * 100))} className="vedute-chart-outline fill-aerugo-wash stroke-aerugo" strokeWidth={2} data-chart-mark="" pathLength={1} data-testid="exploration-shape" />
         {axes.map((a,i) => { const [x,y] = point(i,118); const cosine = Math.cos(-Math.PI/2+i*2*Math.PI/axes.length); const label = Array.from(a.label); return <text key={a.branch_id} x={x} y={y} dominantBaseline="middle" textAnchor={Math.abs(cosine) < 0.2 ? 'middle' : cosine > 0 ? 'start' : 'end'} className="type-note fill-ink" aria-hidden="true">{label.length > 8 ? label.slice(0,7).join('') + '…' : a.label}</text> })}
       </svg>}
       <ul className="space-y-4">{axes.map((a) => <li key={a.branch_id} data-testid="exploration-axis" className="space-y-1">
         <p className="type-body-strong break-words">{a.title}: {Number(a.score.toFixed(1))}{uncapped ? null : ` / ${cap}`}</p>
         {a.status === 'superseded' && <p data-testid="exploration-superseded"><StatusChip tone="inactive">{t.revised}</StatusChip></p>}
-        {!radar && <svg viewBox="0 0 100 4" role="img" aria-label={`${a.title}: ${a.score}`} className="w-full"><rect width={100} height={4} className="fill-paper-deep" /><rect width={a.score / scale * 100} height={4} className="fill-aerugo" /></svg>}
+        {!radar && <svg viewBox="0 0 100 4" role="img" aria-label={`${a.title}: ${a.score}`} className="w-full"><rect width={100} height={4} className="fill-paper-deep" /><rect width={a.score / scale * 100} height={4} className="vedute-chart-reveal fill-aerugo" /></svg>}
         {!a.titledByClaim && <p className="type-body break-words">{a.stance_summary}</p>}
       </li>)}</ul>
     </>}

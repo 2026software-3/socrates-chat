@@ -56,6 +56,11 @@ export function mockClassrooms(worker: SetupWorker, scenario: Scenario) {
     HttpResponse.json({ error: { code, request_id: 'e2e-classrooms' } }, { status })
 
   worker.use(
+    http.get('/api/classrooms/:id', ({ params }) => {
+      const room = rooms.find((item) => item.id === params.id)
+      if (!room) return new HttpResponse(null, { status: 404 })
+      return HttpResponse.json({ ...room, ...statistics })
+    }),
     http.get('/api/classrooms', () => {
       if (scenario === 'error-then-empty' && sessionStorage.getItem('e2e-classrooms-retry') !== 'ready') {
         return error(500, 'internal')

@@ -41,7 +41,7 @@ function me(role: E2eRole): Me {
     (location.pathname.startsWith('/teacher/classrooms/') && (location.pathname.includes('/conversations/') ||
       sessionStorage.getItem(TRANSCRIPT_SCENARIO)?.startsWith('summaries'))))
     ? sessionStorage.getItem('e2e-transcript-locale')
-    : /^\/conversations\/(?:dialogue|explore)-(en|es)$/.exec(location.pathname)?.[1]
+    : role === 'admin' ? sessionStorage.getItem('e2e-admin-overview-locale') : /^\/conversations\/(?:dialogue|explore)-(en|es)$/.exec(location.pathname)?.[1]
   return {
     id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
     email: emailWithoutDisplayName ?? E2E_ACCOUNTS[role],
@@ -305,6 +305,11 @@ const e2eHandlers = [
       suggest_end: false,
     }),
   ),
+  http.get('/api/classrooms/:id', ({ params }) => {
+    const room = CLASSROOMS.find((item) => item.id === params.id)
+    if (!room) return new HttpResponse(null, { status: 404 })
+    return HttpResponse.json({ ...room, student_count: 28, joined_count: 20, never_logged_in_count: 8 })
+  }),
   http.get('/api/classrooms', () => HttpResponse.json(CLASSROOMS)),
   http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [E2E_ACCOUNTS.teacher] })),
   http.get('/api/dashboard/class', () =>

@@ -515,7 +515,7 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(screen.queryByText(/規則待確認/)).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '說明' }))
     expect((await screen.findAllByText('公開功能還沒開放，目前所有資料只有你自己看得到。')).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/個人練習與進行中的對話不會顯示給教師/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/已產生的邏輯樹。個人練習和進行中的對話不開放/).length).toBeGreaterThan(0)
     await userEvent.keyboard('{Escape}')
 
     const displayNameSwitch = screen.getByRole('switch', { name: '顯示名稱' })

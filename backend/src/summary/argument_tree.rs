@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     ai::{AiError, StructuredRequest},
-    auth::RequireStudent,
+    auth::{RequireStudent, RequireTeacher},
     chat::{load_messages, owned_conversation},
     error::{ApiError, db_error_class},
     observability::diagnostics::{self, AiActivity, Failure},
@@ -36,6 +36,7 @@ pub fn routes() -> Router<AppState> {
             "/api/conversations/{id}/argument-tree",
             get(read).post(create),
         )
+        .route("/api/summaries/{id}/argument-tree", get(read_for_teacher))
         .layer(middleware::map_response(
             |mut response: Response| async move {
                 response
@@ -67,6 +68,40 @@ async fn view(state: &AppState, id: Uuid) -> Result<ArgumentTreeView, ApiError> 
         "SELECT status, tree, prompt_version, completed_at FROM conversation_argument_trees WHERE conversation_id = $1")
         .bind(id).fetch_optional(&state.pool).await?
         .unwrap_or(ArgumentTreeView { status: "missing".into(), tree: None, prompt_version: None, completed_at: None }))
+}
+
+/// 唯讀查詢不觸發生成，也不更新逾時工作的狀態。
+#[utoipa::path(
+    get, path = "/api/summaries/{id}/argument-tree", tag = "summaries",
+    summary = "教師唯讀查看自己教室已結束活動對話的邏輯樹",
+    params(("id" = Uuid, Path, description = "對話 ID")),
+    responses(
+        (status = 200, description = "只回傳已保存的結果；只有 ready 包含 tree", body = ArgumentTreeView),
+        crate::error::CommonErrors
+    )
+)]
+pub(crate) async fn read_for_teacher(
+    RequireTeacher(cu): RequireTeacher,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ArgumentTreeView>, ApiError> {
+    if cu.roles.admin {
+        return Err(ApiError::no_permission());
+    }
+    let saved = sqlx::query_as::<_, ArgumentTreeView>(
+        "SELECT COALESCE(t.status, 'missing') AS status, t.tree, t.prompt_version, t.completed_at
+         FROM conversations c
+         JOIN classrooms cl ON cl.id = c.classroom_id AND cl.created_by = $2
+         LEFT JOIN conversation_argument_trees t ON t.conversation_id = c.id
+         WHERE c.id = $1 AND c.activity_id IS NOT NULL
+           AND c.status = 'ended' AND c.ended_at IS NOT NULL",
+    )
+    .bind(id)
+    .bind(cu.user.id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok(Json(saved))
 }
 
 async fn check_owner(

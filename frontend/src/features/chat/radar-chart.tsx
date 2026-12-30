@@ -1,4 +1,6 @@
-import type { Ref } from 'react'
+import { useRef, type Ref } from 'react'
+import { useChartMotion } from '@/components/vedute/chart-motion'
+import { toggleDetails } from '@/components/vedute/toggle-details'
 import { ExplorationChart } from './exploration-chart'
 import { StanceRadar } from './stance-radar'
 import { useI18n, useT } from '@/i18n'
@@ -32,13 +34,15 @@ function toAxes(radar: RadarView, lang: Lang): Axis[] | null {
 const shorten = (text: string) => (text.length > AXIS_LABEL_CHARS ? `${text.slice(0, AXIS_LABEL_CHARS - 1)}…` : text)
 
 function RadarChart({ axes, label }: { axes: Axis[]; label: string }) {
+  const chart = useRef<SVGSVGElement>(null)
+  useChartMotion(chart)
   const angle = (i: number) => -Math.PI / 2 + (i * 2 * Math.PI) / axes.length
   const point = (i: number, r: number) => [CX + r * Math.cos(angle(i)), CY + r * Math.sin(angle(i))] as const
   const polygon = (rs: number[]) => rs.map((r, i) => point(i, r).map((n) => n.toFixed(1)).join(',')).join(' ')
   const rings = Array.from({ length: MAX }, (_, k) => k + 1)
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} className="mx-auto h-auto w-full max-w-md" data-testid="radar-chart">
+    <svg ref={chart} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} className="mx-auto h-auto w-full max-w-md" data-testid="radar-chart">
       {rings.map((ring) => (
         <polygon
           key={ring}
@@ -53,14 +57,16 @@ function RadarChart({ axes, label }: { axes: Axis[]; label: string }) {
       })}
       <polygon
         data-testid="radar-shape"
+        data-chart-mark=""
+        pathLength={1}
         points={polygon(axes.map((axis) => (R * axis.score) / MAX))}
-        className="fill-primary/25 stroke-primary"
+        className="vedute-chart-outline fill-primary/25 stroke-primary"
         strokeWidth={2}
         strokeLinejoin="round"
       />
       {axes.map((axis, i) => {
         const [x, y] = point(i, (R * axis.score) / MAX)
-        return <circle key={axis.id} cx={x} cy={y} r={3.5} className="fill-primary" />
+        return <circle key={axis.id} data-chart-mark="" cx={x} cy={y} r={3.5} className="vedute-chart-dot fill-primary" />
       })}
       {axes.map((axis, i) => {
         const [x, y] = point(i, R + 16)
@@ -100,7 +106,7 @@ export function RadarResult({ radar, detailsRef }: { radar: RadarView; detailsRe
             {axes.map((axis, index) => (
               <li key={axis.id}>
                 <details className="rounded-lg border px-3 open:pb-3">
-                  <summary ref={index === 0 ? detailsRef : undefined} className="min-h-11 cursor-pointer py-3 text-sm font-medium break-words">
+                  <summary onClick={toggleDetails} ref={index === 0 ? detailsRef : undefined} className="min-h-11 cursor-pointer py-3 text-sm font-medium break-words">
                     <span>{axis.name}</span>
                     <span className="text-muted-foreground ml-2 font-normal">
                       {t('chat.radar.score', { value: axis.score, max: MAX })}
