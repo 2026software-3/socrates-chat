@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { mockMe, makeMe, renderApp } from '@/test/render'
+import { findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const tasks = [
@@ -269,6 +269,6 @@ describe('task settings', () => {
     await userEvent.clear(goal); await userEvent.type(goal, '2')
     await userEvent.clear(reward); await userEvent.type(reward, '8')
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    expect(await screen.findByText('設定已儲存。')).toBeInTheDocument()
+    expect(await findToast('設定已儲存。')).toBeInTheDocument()
   })
 })

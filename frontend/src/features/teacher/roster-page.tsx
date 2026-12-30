@@ -1,7 +1,6 @@
 import { Ban, CircleCheck, CloudUpload, IdCard, KeyRound, ListChecks, LockKeyhole, Mail, Plus, School, Trash2, UserMinus, UserRound, X } from 'lucide-react'
 import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { toast } from 'sonner'
 import { Page } from '@/components/page'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -24,6 +23,7 @@ import { MoreMenu } from '@/components/vedute/more-menu'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { Select } from '@/components/vedute/select'
 import { StatusChip } from '@/components/vedute/status-chip'
+import { useToast } from '@/components/vedute/toast-context'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useAuth } from '@/auth/auth-context'
@@ -333,9 +333,10 @@ function RosterSkeleton() {
   )
 }
 
-export function ClassroomRoster({ classroom, classroomDetail = false, classroomPicker }: {
+export function ClassroomRoster({ classroom, classroomDetail = false, onMembershipChange, classroomPicker }: {
   classroom: Classroom
   classroomDetail?: boolean
+  onMembershipChange?: () => void
   classroomPicker?: ReactNode
 }) {
   const t = useT()
@@ -363,6 +364,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
     setQuery('')
     setActionError(undefined)
   }
+  const toast = useToast()
   const busy = useRef(false)
   const importTrigger = useRef<HTMLButtonElement>(null)
   const accountTrigger = useRef<HTMLElement | null>(null)
@@ -392,6 +394,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
     setActionError(undefined)
     try {
       await call()
+      onMembershipChange?.()
       if (!classroomDetail && (action?.kind === 'remove' || action?.kind === 'delete')) {
         accountTrigger.current = document.getElementById(searchField.id)
       }
@@ -503,6 +506,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
     setImporting(false)
   }
   const onImported = () => {
+    onMembershipChange?.()
     setActionError(undefined)
     roster.reload()
   }

@@ -1,7 +1,6 @@
 import { act as reactAct, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { classroom, mockClassrooms, ROOM_A, renderTeacherPage } from '@/features/teacher/test-helpers'
@@ -17,7 +16,6 @@ const base = `/teacher/classrooms/${ROOM_A}/activities`
 beforeEach(() => { vi.useFakeTimers({ now: NOW, toFake: ['Date'] }) })
 afterEach(() => {
   vi.useRealTimers()
-  toast.dismiss()
 })
 
 function act(id: string, closesAt: string | null, over: Partial<ListedActivity> = {}): ListedActivity {

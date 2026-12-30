@@ -729,6 +729,7 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 
 | 路由 | 檔案 | 用途 |
 | --- | --- | --- |
+| `/teacher/classrooms/:classroomId/conversations/:conversationId/argument-tree` | `chat/argument-tree-page.tsx` | 教師唯讀檢視已保存的活動對話邏輯樹，沿用學生邏輯樹元件，沒有專屬畫稿 |
 | `/practice/:topicId` | `student/topic-detail-page.tsx` | 個人練習題目詳情，沿用題目詳情元件，沒有專屬畫稿 |
 | `/privacy` | `privacy/privacy-page.tsx` | 紀錄與隱私說明頁（S-02.7、#1014，未登入也能看，尚無 Figma 畫面） |
 | `/complaint` | `complaints/complaint-page.tsx` | 客訴（S-17） |

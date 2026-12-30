@@ -1,11 +1,9 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { toast } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Toaster } from '@/components/ui/sonner'
 import { readChatDraft, saveChatDraft } from '@/lib/chat-drafts'
-import { apiError, gatewayError, makeMe, mockMe, renderApp } from '@/test/render'
+import { apiError, findToast, gatewayError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const me = makeMe({ student: true })
@@ -14,7 +12,6 @@ const home = () => screen.queryByRole('heading', { level: 1, name: '我的教室
 const loginForm = () => screen.findByLabelText('學號或電子郵件')
 
 afterEach(() => {
-  act(() => { toast.dismiss() })
   vi.restoreAllMocks()
 })
 
@@ -22,7 +19,6 @@ async function open() {
   mockMe(me)
   server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
   renderApp(null, { route: '/' })
-  render(<Toaster />)
   await screen.findByRole('heading', { level: 1, name: '我的教室' })
   saveChatDraft(me.id, 'c1', '還沒送出')
 }
@@ -42,13 +38,13 @@ describe('a sign-out the server did not confirm', () => {
     await open()
     server.use(http.post('/api/auth/logout', answer))
     await pressLogout()
-    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(await findToast(message)).toBeInTheDocument()
     expect(home()).toBeInTheDocument()
     expect(readChatDraft(me.id, 'c1')).toBe('還沒送出')
 
     // 重試又失敗時，訊息留著
     await userEvent.click(screen.getByRole('button', { name: '重試' }))
-    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(await findToast(message)).toBeInTheDocument()
     expect(home()).toBeInTheDocument()
 
     server.use(http.post('/api/auth/logout', done))
@@ -71,7 +67,7 @@ describe('a sign-out the server did not confirm', () => {
     await waitFor(() => expect(asked).toBe(true))
     expect(home()).toBeInTheDocument()
     act(() => limit.abort(new DOMException('timed out', 'TimeoutError')))
-    expect(await screen.findByText('無法連線到伺服器，請檢查網路後再試。')).toBeInTheDocument()
+    expect(await findToast('無法連線到伺服器，請檢查網路後再試。')).toBeInTheDocument()
     expect(home()).toBeInTheDocument()
   })
 
@@ -104,7 +100,7 @@ describe('a sign-out the server did not confirm', () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem')
     server.use(http.post('/api/auth/logout', () => apiError(500, 'internal')))
     await pressLogout()
-    await screen.findByText('系統發生錯誤，請稍後再試。')
+    await findToast('系統發生錯誤，請稍後再試。')
     expect(setItem).not.toHaveBeenCalledWith('signed-in-account', expect.anything())
     act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'signed-in-account', newValue: me.id })) })
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
@@ -118,9 +114,8 @@ describe('a sign-out the server did not confirm', () => {
     arrange()
     server.use(http.post('/api/auth/logout', () => apiError(500, 'internal')))
     renderApp(null, { route: '/' })
-    render(<Toaster />)
-    await userEvent.click(await screen.findByRole('button', { name: button }))
-    expect(await screen.findByText('系統發生錯誤，請稍後再試。')).toBeInTheDocument()
+      await userEvent.click(await screen.findByRole('button', { name: button }))
+    expect(await findToast('系統發生錯誤，請稍後再試。')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: button })).toBeInTheDocument()
   })
 })

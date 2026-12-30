@@ -93,6 +93,11 @@ async fn teacher_insights_reject_other_roles_and_hide_out_of_scope_ids(pool: PgP
     ] {
         assert_eq!(send(&app, get(&path, cookie)).await.status(), expected);
     }
+    let tree_path = format!("/api/summaries/{id}/argument-tree");
+    assert_eq!(
+        send(&app, get(&tree_path, Some(&other))).await.status(),
+        StatusCode::NOT_FOUND
+    );
     let active = start_conversation(&app, &a).await;
     let practice = send(
         &app,
@@ -117,6 +122,11 @@ async fn teacher_insights_reject_other_roles_and_hide_out_of_scope_ids(pool: PgP
         .unwrap();
     save_summary(&pool, practice_id).await;
     for hidden in [active, practice_id.to_string(), Uuid::new_v4().to_string()] {
+        let tree_path = format!("/api/summaries/{hidden}/argument-tree");
+        assert_eq!(
+            send(&app, get(&tree_path, Some(&a.teacher))).await.status(),
+            StatusCode::NOT_FOUND
+        );
         let path = format!("/api/summaries/{hidden}/insights");
         let res = send(&app, get(&path, Some(&a.teacher))).await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
@@ -144,6 +154,11 @@ async fn teacher_insights_mask_admin_and_dual_role_accounts(pool: PgPool) {
             .await;
             assert!(res.status().is_success());
         }
+        let tree_path = format!("/api/summaries/{id}/argument-tree");
+        assert_eq!(
+            send(&app, get(&tree_path, Some(&a.admin))).await.status(),
+            StatusCode::FORBIDDEN
+        );
         let res = send(&app, get(&path, Some(&a.admin))).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(
@@ -187,4 +202,38 @@ async fn teacher_insights_keep_missing_and_incomplete_summaries_empty(pool: PgPo
         json_body(res).await["messages"][0]["content"],
         "合成逐字稿原文"
     );
+}
+
+#[sqlx::test]
+async fn teacher_argument_tree_only_reads_saved_results(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let id = ended_activity(&app, &pool, &a).await;
+    let path = format!("/api/summaries/{id}/argument-tree");
+    for status in ["missing", "pending", "failed", "ready"] {
+        let tree = (status == "ready").then(|| json!({"title":"合成邏輯樹"}));
+        if status != "missing" {
+            sqlx::query("INSERT INTO conversation_argument_trees (conversation_id, status, attempt, prompt_version, tree)
+                         VALUES ($1, $2, 1, 'test/en', $3)
+                         ON CONFLICT (conversation_id) DO UPDATE SET status = EXCLUDED.status, tree = EXCLUDED.tree")
+                .bind(id).bind(status).bind(&tree).execute(&pool).await.unwrap();
+        }
+        let res = send(&app, get(&path, Some(&a.teacher))).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()["cache-control"], "no-store");
+        let body = json_body(res).await;
+        assert_eq!(body["status"], status);
+        assert_eq!(body["tree"], json!(tree));
+        if status == "ready" {
+            assert_eq!(body["prompt_version"], "test/en");
+        }
+    }
+    for (cookie, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(a.student.as_str()), StatusCode::FORBIDDEN),
+        (Some(a.outsider.as_str()), StatusCode::FORBIDDEN),
+        (Some(a.admin.as_str()), StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(send(&app, get(&path, cookie)).await.status(), expected);
+    }
 }

@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw'
 
-/** `busy`：總覽有多件要處理的事；`no-activities`：教室還沒有活動（預設回應）；`participation`：教室的參與概況；`error`：總覽的統計數字讀取失敗。 */
+/** `busy`：總覽有多件要處理的事；`no-activities`：教室還沒有活動（預設回應）；`participation`：教室的參與概況；`down`：資料庫與 AI 異常；`unreadable`：健康度讀不到、只剩公開健康檢查；`error`：總覽的統計數字讀取失敗。 */
 const scenario = () => sessionStorage.getItem('e2e-admin-overview')
 const topic = (id: string, title: string, students: number) => ({
   topic_id: id, title, students_participating: students,
@@ -34,14 +34,22 @@ const failure = (minutes: number, kind: string, failure_class: string, fn: strin
 const periodDays = (request: Request) => Number(new URL(request.url).searchParams.get('period_days') ?? '1')
 
 export const adminOverviewHandlers = [
+  http.get('/health', () => {
+    if (scenario() === 'unreadable') return HttpResponse.error()
+  }),
+  http.get('/ready', () => {
+    if (scenario() === 'unreadable') return HttpResponse.json({ error: { code: 'database_unavailable', request_id: 'overview' } }, { status: 503 })
+  }),
   http.get('/api/admin/health', ({ request }) => {
-    if (scenario() !== 'busy') return
+    if (scenario() === 'unreadable') return HttpResponse.json({ error: { code: 'internal', request_id: 'overview' } }, { status: 500 })
+    const down = scenario() === 'down'
+    if (scenario() !== 'busy' && !down) return
     const days = periodDays(request)
     const series = busySeries(days)
     const total = series.reduce((sum, p) => sum + p.total, 0)
     return HttpResponse.json({
-      status: 'degraded', period_days: days,
-      database: { status: 'healthy', response_time_ms: 3 },
+      status: down ? 'unhealthy' : 'degraded', period_days: days,
+      database: down ? { status: 'unhealthy', response_time_ms: null } : { status: 'healthy', response_time_ms: 3 },
       services: { total: 4, healthy: 3, unhealthy: 1, unknown: 0 },
       pool: { size: 7, idle: 3, max: 10 },
       process: { started_at: '2026-10-28T23:00:00Z', uptime_seconds: 4 * 86_400 + 7200, version: 'abc1234' },
@@ -66,7 +74,7 @@ export const adminOverviewHandlers = [
     })
   }),
   http.get('/api/admin/status', ({ request }) => {
-    if (scenario() !== 'busy') return
+    if (scenario() !== 'busy' && scenario() !== 'down') return
     return HttpResponse.json({
       service: 'ok', database: 'ok', period: new URL(request.url).searchParams.get('period') ?? '24h', diagnostics_available: true,
       statistics: { ai_status: 'has_failures', ai_calls: 412, ai_failures: 14, ai_invalid_outputs: 4, login_failures: 11, account_locks: 1 },

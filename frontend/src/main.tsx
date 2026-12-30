@@ -14,7 +14,8 @@ async function mount() {
   const root = createRoot(document.getElementById('root')!)
   if (import.meta.env.DEV && window.location.pathname === '/__design') {
     const { DesignOverview } = await import('@/design/overview')
-    root.render(<StrictMode><I18nProvider initial="zh-TW"><DesignOverview /></I18nProvider></StrictMode>)
+    const { ToastProvider } = await import('@/components/vedute/toaster')
+    root.render(<StrictMode><I18nProvider initial="zh-TW"><ToastProvider><DesignOverview /></ToastProvider></I18nProvider></StrictMode>)
     return
   }
 

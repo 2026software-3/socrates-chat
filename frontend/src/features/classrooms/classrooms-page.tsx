@@ -16,6 +16,7 @@ import { PlateCard, PlateCardSkeleton } from '@/components/vedute/plate-card'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Textarea } from '@/components/vedute/textarea'
+import { useToast } from '@/components/vedute/toast-context'
 import { useI18n, useT, errorText } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { formatShortDate } from '@/lib/format'
@@ -167,24 +168,18 @@ export function ClassroomsPage() {
   const [deleting, setDeleting] = useState<Classroom>()
   const [archiving, setArchiving] = useState<string>()
   const [archiveError, setArchiveError] = useState<unknown>()
-  const [notice, setNotice] = useState('')
+  const toast = useToast()
   const [creating, setCreating] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState<Classroom>()
 
-  function openCreate() {
-    setNotice('')
-    setCreating(true)
-  }
-
   async function create(values: ClassroomValues) {
-    setNotice('')
     await api.post<Classroom>('/api/classrooms', {
       name: values.name,
       year_label: values.year_label || null,
       description: values.description || null,
     })
     setCreating(false)
-    setNotice(t('classrooms.created'))
+    toast.success(t('classrooms.created'))
     reload()
   }
 
@@ -196,7 +191,7 @@ export function ClassroomsPage() {
       description: values.description || null,
     })
     setEditing(undefined)
-    setNotice(t('classrooms.saved'))
+    toast.success(t('classrooms.saved'))
     reload()
   }
 
@@ -215,7 +210,7 @@ export function ClassroomsPage() {
   async function remove(room: Classroom) {
     await api.delete(`/api/classrooms/${room.id}`, { confirm_name: room.name })
     setDeleting(undefined)
-    setNotice(t('classrooms.deleted'))
+    toast.success(t('classrooms.deleted'))
     reload()
   }
 
@@ -234,7 +229,6 @@ export function ClassroomsPage() {
           <p>{t('classrooms.noModel.banner', { count: missingModel })}</p>
         </Alert>
       ) : null}
-      {notice ? <p role="status" className="type-note text-aerugo">{notice}</p> : null}
       <Tabs defaultValue="active" activationMode="manual" className="max-w-5xl">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <TabsList aria-label={t('archiveView.label')}>
@@ -245,7 +239,7 @@ export function ClassroomsPage() {
             ))}
           </TabsList>
           {canCreate ? (
-            <Button onClick={openCreate}>{t('classrooms.new')}</Button>
+            <Button onClick={() => setCreating(true)}>{t('classrooms.new')}</Button>
           ) : null}
         </div>
         {classroomViews.map(({ value, archived, rooms }) => (
@@ -309,10 +303,7 @@ export function ClassroomsPage() {
                           !archived && {
                             label: t('classrooms.editAction'),
                             icon: Pencil,
-                            onSelect: () => {
-                              setNotice('')
-                              setEditing(classroom)
-                            },
+                            onSelect: () => setEditing(classroom),
                           },
                           {
                             label: t(archived ? 'classrooms.restore' : 'classrooms.archive'),
@@ -335,7 +326,7 @@ export function ClassroomsPage() {
                 ))}
                 {canCreate && !archived ? (
                   <div className="hidden min-h-60 border border-dashed border-ink-faint md:grid">
-                    <Button variant="ghost" className="flex-col" onClick={openCreate}>
+                    <Button variant="ghost" className="flex-col" onClick={() => setCreating(true)}>
                       <Plus aria-hidden="true" />
                       <span className="type-note">{t('classrooms.create')}</span>
                     </Button>

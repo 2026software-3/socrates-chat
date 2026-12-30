@@ -44,6 +44,22 @@ function setup(data: Transcript | Response | HttpResponseResolver = transcript()
 }
 
 describe('TranscriptPage', () => {
+  it('lets a teacher check a missing tree without generating it', async () => {
+    setup()
+    server.use(http.get('/api/summaries/c1/argument-tree', () => HttpResponse.json({
+      status: 'missing', tree: null, prompt_version: null, completed_at: null,
+    })))
+    await userEvent.click(await screen.findByRole('link', { name: '查看邏輯樹' }))
+    expect(await screen.findByText('學生尚未產生邏輯樹。')).toBeVisible()
+    expect(screen.getByRole('link', { name: '返回對話原文' })).toHaveAttribute('href', '/teacher/classrooms/room-1/conversations/c1')
+  })
+
+  it.each(['/teacher', '/admin'])('hides the tree from administrators under %s', async (prefix) => {
+    setup(transcript(), { teacher: true, admin: true }, prefix)
+    await screen.findByRole('heading', { name: /電車難題/ })
+    expect(screen.queryByRole('link', { name: '查看邏輯樹' })).toBeNull()
+  })
+
   it('shows the whole conversation in order, labelled by who spoke', async () => {
     setup()
     expect(await screen.findByText('回合：1')).toBeVisible()

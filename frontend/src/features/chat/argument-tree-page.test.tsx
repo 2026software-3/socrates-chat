@@ -186,3 +186,36 @@ describe('argument tree page', () => {
     expect(await screen.findByText(text)).toBeInTheDocument()
   })
 })
+
+describe('teacher tree', () => {
+  const teacherRoute = '/teacher/classrooms/r1/conversations/c1/argument-tree'
+  const saved = '/api/summaries/c1/argument-tree'
+
+  it.each([{ student: true }, { teacher: true, admin: true }])('blocks a deep link for %j before reading', async (roles) => {
+    mockMe(makeMe(roles))
+    let reads = 0
+    server.use(http.get(saved, () => { reads++; return HttpResponse.json(ready) }))
+    renderApp(null, { route: teacherRoute })
+    expect(await screen.findByRole('heading', { name: /權限/ })).toBeVisible()
+    expect(reads).toBe(0)
+  })
+
+  it('shows a saved tree and its evidence without student-only round links', async () => {
+    mockMe(makeMe({ teacher: true }))
+    server.use(http.get(saved, () => HttpResponse.json(ready)))
+    renderApp(null, { route: teacherRoute })
+    await userEvent.click(await screen.findByText(root.label))
+    expect(await screen.findByText(root.evidence)).toBeVisible()
+    expect(screen.queryByRole('link', { name: /回到第/ })).toBeNull()
+  })
+
+  it('only checks saved results again when the tree is pending', async () => {
+    mockMe(makeMe({ teacher: true }))
+    let reads = 0
+    server.use(http.get(saved, () => HttpResponse.json(view(reads++ ? 'failed' : 'pending'))))
+    renderApp(null, { route: teacherRoute })
+    await userEvent.click(await screen.findByRole('button', { name: '再看一次' }))
+    expect(await screen.findByText('邏輯樹產生失敗。')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '重試' })).toBeNull()
+  })
+})

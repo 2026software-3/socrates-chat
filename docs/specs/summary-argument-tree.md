@@ -18,7 +18,8 @@
 - GET /api/conversations/{id}/argument-tree：200，回傳 status、tree、prompt_version、completed_at。
 - status 為 missing／pending／ready／failed；tree 只有 ready 時有值。新 DisplayTree 保留 `root` 作目前根，並包含 `views` 和 `transitions`。雙根時加上 `original_root`，前端在獨立頁由上往下列出目前根、轉向與原先根。舊版已保存的單根 JSON 仍可顯示，不重算。
 - POST 同一路徑：無需 request body；202 表示產生中，200 表示重用成功結果。資料庫主鍵與條件式更新保證只啟動一個工作，不重複扣額度。
-- 使用既有 sid cookie 與 CSRF 規則。未登入 401、名單外或角色不符 403；他人的或不存在的對話一律 404。管理者不得讀取分析結果；教師不提供此功能。
+- 使用既有 sid cookie 與 CSRF 規則。未登入 401、名單外或角色不符 403；他人的或不存在的對話一律 404。學生端點限對話擁有者。管理者（含兼任教師）不得讀取分析結果。
+- 教師從逐字稿開啟唯讀邏輯樹，GET /api/summaries/{id}/argument-tree 只讀取自己建立的教室內已結束的活動對話（含封存教室）。個人練習、進行中、其他教室和不存在的對話一律 404。未登入回 401，非教師或兼具管理者身分回 403。只有 ready 回傳樹，其他狀態顯示說明。教師無法代為產生、重試生成或編輯，也不扣額度。
 - 進行中對話回 409 conversation_not_ended；沒有學生發言回 409 empty_conversation；無法轉接的逐字稿回 409 argument_tree_input_invalid。
 - 封存教室內只可讀取既有結果，不可啟動新生成或重試（409 classroom_archived），沿用教室唯讀規則。
 - 生成計入既有 AI 用量；超額 429 ai_usage_exceeded，失敗或未啟動的重複請求退回額度。GET 與重用成功結果不計額度。
@@ -57,4 +58,4 @@
 6. Given 新代次已啟動，When 舊代次較晚完成，Then 不覆蓋新狀態。
 7. Given 刪除對話，When 刪除成功，Then 不留下樹資料。
 
-尚不包含 S-04.4 正式圖譜、每輪更新、語意去重驗證、教師顯示與人工編輯。
+尚不包含 S-04.4 正式圖譜、每輪更新、語意去重驗證、人工編輯。

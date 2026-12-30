@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/features/keys/keys-page'
+import { useToast } from '@/components/vedute/toast-context'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import type { AdminTeacherKey } from '@/lib/types'
@@ -20,6 +21,7 @@ import { useFetch } from '@/lib/use-fetch'
 
 export function AdminKeysPage() {
   const t = useT()
+  const toast = useToast()
   const { lang } = useI18n()
   const keys = useFetch<AdminTeacherKey[]>('/api/admin/teacher-keys')
   const time = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang])
@@ -27,16 +29,14 @@ export function AdminKeysPage() {
   const [toDelete, setToDelete] = useState<AdminTeacherKey>()
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState<unknown>()
-  const [notice, setNotice] = useState<string>()
 
   async function onDelete() {
     if (!toDelete || deleting) return
     setDeleting(true)
     setError(undefined)
-    setNotice(undefined)
     try {
       await api.delete(`/api/admin/teacher-keys/${encodeURIComponent(toDelete.id)}`)
-      setNotice(t('adminKeys.deleted', { email: toDelete.owner_email }))
+      toast.success(t('adminKeys.deleted', { email: toDelete.owner_email }))
       setToDelete(undefined)
       keys.reload()
     } catch (err) {
@@ -57,11 +57,6 @@ export function AdminKeysPage() {
       crumbs={[{ label: t('admin.teachers.title'), to: '/admin/teachers' }, { label: t('adminKeys.title') }]}
     >
       <div aria-live="polite">
-        {notice ? (
-          <p role="status" className="text-sm text-green-700 dark:text-green-400">
-            {notice}
-          </p>
-        ) : null}
         {error && toDelete === undefined ? (
           <Alert variant="destructive" role="alert">
             <AlertTitle>{errorText(t, error)}</AlertTitle>

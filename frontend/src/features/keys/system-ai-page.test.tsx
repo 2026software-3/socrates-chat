@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import type { SystemAiOverview } from '@/lib/types'
-import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
+import { apiError, findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const providers = [
@@ -100,7 +100,7 @@ describe('SystemAiPage', () => {
     await user.selectOptions(await screen.findByLabelText('供應商', { selector: '#sys-add-provider' }), 'openai')
     await user.type(screen.getByLabelText('API key', { selector: '#sys-add-key' }), ' sk-synthetic-1 ')
     await user.click(screen.getByRole('button', { name: '新增' }))
-    expect(await screen.findByText('已新增系統 key。')).toBeInTheDocument()
+    expect(await findToast('已新增系統 key。')).toBeInTheDocument()
     expect(bodies[0]).toEqual({ provider: 'openai', key: 'sk-synthetic-1' })
     await user.type(screen.getByLabelText('API key', { selector: '#sys-add-key' }), 'sk-synthetic-1')
     await user.click(screen.getByRole('button', { name: '新增' }))
@@ -129,7 +129,7 @@ describe('SystemAiPage', () => {
     await user.type(screen.getByLabelText('模型 ID', { selector: '#sys-model' }), 'gpt-x')
     await user.click(screen.getByRole('button', { name: '驗證並儲存' }))
     await waitFor(() => expect(puts).toEqual([{ provider: 'openai', model: 'gpt-x', fallbacks: [] }]))
-    expect(await screen.findByText('已儲存系統模型。')).toBeInTheDocument()
+    expect(await findToast('已儲存系統模型。')).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: /清除設定/ }))
     await waitFor(() => expect(deleted).toBe(true))
   })
@@ -171,7 +171,7 @@ describe('SystemAiPage', () => {
         },
       ]),
     )
-    expect(await screen.findByText('已儲存系統模型。')).toBeInTheDocument()
+    expect(await findToast('已儲存系統模型。')).toBeInTheDocument()
   })
 
   it('removes a fallback, caps them at three and names the failing entry', async () => {
@@ -276,7 +276,7 @@ describe('SystemAiPage', () => {
     await user.selectOptions(screen.getByLabelText('供應商'), 'openai')
     await user.type(screen.getByLabelText('模型 ID'), ' gpt-x ')
     await user.click(screen.getByRole('button', { name: '驗證並儲存' }))
-    expect(await screen.findByText('已儲存離題檢查的模型。')).toBeInTheDocument()
+    expect(await findToast('已儲存離題檢查的模型。')).toBeInTheDocument()
     expect(bodies).toEqual([{ provider: 'openai', model: 'gpt-x', fallbacks: [] }])
     expect(await screen.findByText(/目前使用 OpenAI／gpt-x（一般模型）/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '改用預設' }))

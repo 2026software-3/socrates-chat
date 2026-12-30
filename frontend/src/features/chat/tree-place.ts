@@ -13,5 +13,7 @@ export function readPlace(state: unknown, tree: ReadTree): TreePlace | null {
   return card && known && lens && LENSES.includes(lens) ? { card, lens, list: list === true } : null
 }
 
+export const TeacherTreeContext = createContext(false)
+
 /** 從某個想法離開時要記住的位置，由邏輯樹提供給原句旁的連結。 */
 export const TreePlaceContext = createContext<(card: string) => TreePlace>((card) => ({ card, lens: 'all', list: false }))

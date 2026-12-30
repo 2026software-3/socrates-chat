@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { useLocation } from 'react-router'
-import { toast } from 'sonner'
 import { useAuth } from '@/auth/auth-context'
 import { useSignOut } from '@/auth/use-sign-out'
 import type { NavItem } from '@/app/feature'
@@ -25,6 +24,7 @@ import {
   type ConversationWorkspaceMode,
   type ShellHeaderContextValue,
 } from '@/components/vedute/shell'
+import { useToast } from '@/components/vedute/toast-context'
 import { arrive } from '@/components/vedute/entry/passage'
 import { sites } from '@/components/vedute/entry/plan'
 import type { Outfit } from '@/components/vedute/companion/parts-index'
@@ -45,6 +45,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const { lang, setLang, t } = useI18n()
   const auth = useAuth()
   const signOut = useSignOut()
+  const toast = useToast()
   const { pathname, hash, state } = useLocation()
 
   const role = resolveShellRole(pathname, me.roles)
@@ -145,7 +146,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
         setSavingLang(false)
       }
     },
-    [auth, lang, setLang, t],
+    [auth, lang, setLang, t, toast],
   )
 
   const workspace =
@@ -171,7 +172,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   if (focusConfig) {
     const focusBuilding = sites[focusConfig.building]
     const isConversation = /^\/conversations\/[^/]+$/.test(pathname)
-    const isArgumentTree = /^\/conversations\/[^/]+\/argument-tree$/.test(pathname)
+    const isArgumentTree = focusConfig.titleKey === 'shell.focus.argumentTree'
     const wideConversation = isConversation && conversationWorkspace !== null
     const activeConversation = wideConversation && conversationWorkspace === 'active'
     // LOCAL RESEARCH ONLY: exclude this width override from product delivery.

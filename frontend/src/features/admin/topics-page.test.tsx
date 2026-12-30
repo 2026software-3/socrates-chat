@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { TopicsPage } from '@/features/admin/topics-page'
 import type { Topic } from '@/lib/types'
-import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
+import { apiError, findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const topic = (id: string, over: Partial<Topic> = {}): Topic => ({
@@ -532,7 +532,7 @@ describe('TopicsPage', () => {
     expect(within(dialog).getByText('2 / 5')).toBeInTheDocument()
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), 'T')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
-    await screen.findByText('已新增題目「T」。')
+    await findToast('已新增題目「T」。')
     expect(calls[0]!.body).toEqual({ title: 'T', guiding_questions: ['C', 'B'] })
   })
 
@@ -600,7 +600,7 @@ describe('TopicsPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '新增引導問題' }))
     await userEvent.type(within(dialog).getByLabelText('引導問題 1'), '   ')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
-    await screen.findByText('已新增題目「T」。')
+    await findToast('已新增題目「T」。')
     expect(calls[0]!.body).toEqual({ title: 'T' })
   })
 

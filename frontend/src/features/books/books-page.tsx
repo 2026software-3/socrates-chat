@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/ta
 import { Button } from '@/components/vedute/button'
 import { BookDialog } from '@/components/vedute/book-dialog'
 import { Field } from '@/components/vedute/field'
+import { useToast } from '@/components/vedute/toast-context'
 import { useI18n } from '@/i18n'
 import { api } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
@@ -27,8 +28,9 @@ import type { Book, BookInput, BookWork } from './types'
 export function BooksPage() {
   const { t, lang } = useI18n()
   const me = useMe()
+  const toast = useToast()
   const books = useFetch<BookWork[]>('/api/book-works')
-  const [related, setRelated] = useState<{ book: Book; workTitle: string; created?: boolean }>()
+  const [related, setRelated] = useState<{ book: Book; workTitle: string }>()
   const [viewing, setViewing] = useState<Book>()
   const [action, setAction] = useState<{ book: Book; action: 'delete' | 'status' }>()
   const [query, setQuery] = useState('')
@@ -47,7 +49,8 @@ export function BooksPage() {
   async function save(value: BookInput) {
     if (editing === 'new') {
       const created = await api.post<Book>('/api/books', value)
-      setRelated({ book: created, workTitle: created.title, created: true })
+      setRelated({ book: created, workTitle: created.title })
+      toast.success(t('books.createdNotice', { title: created.title }))
     } else if (editing) await api.put<Book>(`/api/books/${encodeURIComponent(editing.id)}`, value)
     setEditing(undefined)
     books.reload()
