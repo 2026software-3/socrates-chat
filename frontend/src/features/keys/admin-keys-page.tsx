@@ -53,7 +53,7 @@ export function AdminKeysPage() {
   return (
     <Page
       title={t('adminKeys.title')}
-      description={t('adminKeys.intro')}
+      hint={t('adminKeys.intro')}
       crumbs={[{ label: t('admin.teachers.title'), to: '/admin/teachers' }, { label: t('adminKeys.title') }]}
     >
       <div aria-live="polite">

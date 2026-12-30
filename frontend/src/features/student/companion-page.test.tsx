@@ -111,6 +111,26 @@ describe('the outfit in use', () => {
     expect(await screen.findByRole('tab', { name: '造型 2' })).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('changes the avatar at the top right after choosing or saving an outfit', async () => {
+    backend({ 2: { hat: 'olive_wreath' } })
+    renderApp(null, { route: '/companion' })
+    const avatar = (id: string) => screen.getByRole('banner').querySelector(`[data-slot="avatar"] img[src*="companion-avatars/${id}"]`)
+    await screen.findByRole('list', { name: '目前穿戴' })
+    await waitFor(() => expect(avatar('robe_classic')).toBeInTheDocument())
+    expect(avatar('olive_wreath')).toBeNull()
+
+    await tab('造型 2')
+    await waitFor(() => expect(avatar('olive_wreath')).toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('link', { name: '編輯' }))
+    await screen.findByRole('button', { name: '儲存' })
+    await tab('配件')
+    await press('復古圓框眼鏡', '配戴')
+    expect(avatar('round')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+    await waitFor(() => expect(avatar('round')).toBeInTheDocument())
+  })
+
   it('opens first in the dressing room unless the address names another outfit', async () => {
     backend()
     const { unmount } = renderApp(null, { route: '/companion' })

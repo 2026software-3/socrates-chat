@@ -57,6 +57,7 @@ async fn teacher_queries_go_through_their_own_classrooms(pool: PgPool) {
         classroom,
         archived: false,
         status: None,
+        closes_before: None,
     };
     let mine = activity_store::list(&pool, t1, false, filter(None), None, 200)
         .await

@@ -1,4 +1,5 @@
 export const ACCOUNTS_SCENARIO = 'e2e-student-accounts'
+export const POINT_GRANT_REQUESTS = 'e2e-point-grant-requests'
 export const ACCOUNTS_RELEASE = 'e2e-student-accounts-release'
 export const ACTIVE_ROOM = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa8301'
 export const ARCHIVED_ROOM = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa8302'

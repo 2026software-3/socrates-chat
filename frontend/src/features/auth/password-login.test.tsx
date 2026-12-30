@@ -1,8 +1,8 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
-import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { apiError, gatewayError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 describe('built-in login', () => {
@@ -79,6 +79,73 @@ describe('built-in login', () => {
     await userEvent.type(screen.getByLabelText('密碼'), 'wrong-password')
     await userEvent.click(screen.getByRole('button', { name: '登入' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(text)
+  })
+})
+
+describe('the password is right but the account cannot be read yet', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
+  /** 登入成功後，讀取帳號依序得到 answers，用完就成功。 */
+  async function signIn(...answers: (() => Response | Promise<Response>)[]) {
+    let signedIn = false
+    server.use(
+      http.get('/api/me', () => {
+        if (!signedIn) return apiError(401, 'unauthorized')
+        return answers.shift()?.() ?? HttpResponse.json(makeMe({ student: true }))
+      }),
+      http.post('/api/auth/login', () => {
+        signedIn = true
+        return HttpResponse.json({ must_change_password: false })
+      }),
+    )
+    renderApp(null, { route: '/login' })
+    await userEvent.type(await screen.findByLabelText('學號或電子郵件'), 'a@example.com')
+    await userEvent.type(screen.getByLabelText('密碼'), 'password-123')
+    await userEvent.click(screen.getByRole('button', { name: '登入' }))
+  }
+
+  async function retryAfter(message: string) {
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.getByLabelText('密碼')).toHaveValue('password-123')
+    expect(document.querySelector('.entry-passage')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '登入' }))
+    expect(await screen.findByRole('navigation', { name: '主導覽' })).toBeInTheDocument()
+  }
+
+  it.each([
+    ['no connection', () => HttpResponse.error(), '無法連線到伺服器，請檢查網路後再試。'],
+    ['429', () => gatewayError(429, 'rate_limited'), '請求過於頻繁，請稍後再試。'],
+    ['500', () => apiError(500, 'internal'), '系統發生錯誤，請稍後再試。'],
+  ])('says why and lets the student in on the next try: %s', async (_, answer, message) => {
+    await signIn(answer)
+    await retryAfter(message)
+  })
+
+  it('does not wait forever', async () => {
+    const limit = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(limit.signal)
+    let asked = false
+    await signIn(() => {
+      asked = true
+      return new Promise<never>(() => {})
+    })
+    await waitFor(() => expect(asked).toBe(true))
+    act(() => limit.abort(new DOMException('timed out', 'TimeoutError')))
+    await retryAfter('無法連線到伺服器，請檢查網路後再試。')
+  })
+
+  it('shows the maintenance page when the system is closed', async () => {
+    await signIn(() => apiError(503, 'maintenance'))
+    expect(await screen.findByRole('heading', { name: '系統維護中' })).toBeInTheDocument()
+  })
+
+  it('offers a retry after coming back from Google', async () => {
+    server.use(http.get('/api/me', () => apiError(500, 'internal')))
+    renderApp(null, { route: '/' })
+    const retry = await screen.findByRole('button', { name: '重試' })
+    mockMe(makeMe({ student: true }))
+    await userEvent.click(retry)
+    expect(await screen.findByRole('navigation', { name: '主導覽' })).toBeInTheDocument()
   })
 })
 

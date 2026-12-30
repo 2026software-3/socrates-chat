@@ -20,6 +20,7 @@ import {
   type SpanRow,
   type TraceDetail,
 } from '@/features/admin/trace-model'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { useI18n, useT } from '@/i18n'
 import { useFetch } from '@/lib/use-fetch'
 
@@ -100,9 +101,10 @@ export function TraceDetailPage() {
 
       {rows.length ? (
         <section aria-labelledby="trace-waterfall" className="space-y-3">
-          <h2 id="trace-waterfall" className="type-h3 text-ink">
-            {t('admin.trace.waterfall')}
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 id="trace-waterfall" className="type-h3 text-ink">{t('admin.trace.waterfall')}</h2>
+            <InfoHint label={t('common.hint.about', { topic: t('admin.trace.waterfall') })}>{t('admin.trace.legend')}</InfoHint>
+          </div>
           <div className="rounded-sm border border-ink-faint bg-surface">
             <div
               aria-hidden="true"
@@ -129,7 +131,6 @@ export function TraceDetailPage() {
               ))}
             </ol>
           </div>
-          <p className="type-note text-ink-soft">{t('admin.trace.legend')}</p>
         </section>
       ) : null}
     </div>

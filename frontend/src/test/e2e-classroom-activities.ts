@@ -3,7 +3,7 @@ import type { SetupWorker } from 'msw/browser'
 import type { Activity, Classroom, ListedActivity, Topic } from '@/lib/types'
 
 import {
-  ACTIVITY_CURSOR, ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM,
+  ACTIVITY_CURSOR, ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM, CLOSING_ACTIVITIES,
 } from './e2e-classroom-activities-data'
 
 const created = '2026-09-01T00:00:00Z'
@@ -26,10 +26,18 @@ export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
     title: ACTIVITY_TITLES[state], description: state === 'long' ? '合成說明'.repeat(35) : '',
     topic_ids: topics.slice(0, state === 'long' ? 5 : index + 1).map(({ id }) => id),
     status: state === 'archived' || state === 'long' ? 'draft' : state,
-    is_archived: state === 'archived', opens_at: null, closes_at: null, created_at: created,
+    is_archived: state === 'archived', opens_at: null, created_at: created,
+    closes_at: scenario === 'expires' && state === 'closed' ? '2026-11-02T02:00:00Z' : null,
     students_participating: PARTICIPATING[state], students_total: 28,
   }))
   activities.push({ ...activities[0]!, id: '00000000-0000-4000-8000-000000000339', classroom_id: ARCHIVED_ACTIVITY_ROOM })
+  if (scenario === 'closing') {
+    // 排在最後面，證明卡片不靠列表第一頁
+    activities.push(...CLOSING_ACTIVITIES.map(([title, hours], index) => ({
+      ...activities[1]!, id: `00000000-0000-4000-8000-00000000035${index}`, title,
+      closes_at: new Date(Date.now() + hours * 3_600_000).toISOString(),
+    })))
+  }
   let failedPublish = false
   const error = (status: number, code: string) => HttpResponse.json({ error: { code, request_id: 'e2e-activities' } }, { status })
   worker.use(
@@ -45,6 +53,15 @@ export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
         return sessionStorage.getItem('e2e-activities-retry')
           ? HttpResponse.json({ items: [], next_cursor: null })
           : error(500, 'internal')
+      }
+      const before = query.get('closes_before')
+      if (before) {
+        const closing = activities.filter((activity) => activity.classroom_id === query.get('classroom_id') &&
+          activity.status === 'published' && !activity.is_archived && activity.closes_at !== null &&
+          (activity.opens_at === null || Date.parse(activity.opens_at) <= Date.now()) &&
+          Date.parse(activity.closes_at) > Date.now() && Date.parse(activity.closes_at) < Date.parse(before))
+          .sort((a, b) => Date.parse(a.closes_at!) - Date.parse(b.closes_at!))
+        return HttpResponse.json({ items: closing.slice(0, Number(query.get('limit') ?? 50)), next_cursor: null })
       }
       const cursor = query.get('cursor')
       if (cursor && cursor !== ACTIVITY_CURSOR) return error(400, 'invalid_cursor')

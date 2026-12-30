@@ -81,14 +81,16 @@ impl FromRequestParts<AppState> for AnyCurrentUser {
         }
 
         let token_hash = session_token_hash(&parts.headers).ok_or_else(ApiError::unauthorized)?;
-        let SessionUser {
+        let Some(SessionUser {
             user,
             session,
             teacher,
             student,
-        } = store::find_active_session(&state.pool, &token_hash, Utc::now())
-            .await?
-            .ok_or_else(ApiError::unauthorized)?;
+        }) = store::find_active_session(&state.pool, &token_hash, Utc::now()).await?
+        else {
+            state.api_limiter.forget(&token_hash);
+            return Err(ApiError::unauthorized());
+        };
         // 停用的帳號即使還有 session 也不能使用（停用時雖已清除 session，這裡再擋一次）
         if user.disabled {
             return Err(ACCOUNT_DISABLED);

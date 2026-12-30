@@ -1158,7 +1158,8 @@ async fn shared_import_uses_system_google_only(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test]
-async fn cooling_brave_keys_still_reach_the_openai_fallback(pool: sqlx::PgPool) {
+async fn cooling_brave_keys_require_unanimous_quota_exhaustion(pool: sqlx::PgPool) {
+    use socrates_chat_backend::books::web_search::BookSearchError;
     use socrates_chat_backend::{
         books::search_keys::{BRAVE, GOOGLE, Plan, Rotations, attempts},
         system_ai::key_store,
@@ -1196,32 +1197,50 @@ async fn cooling_brave_keys_still_reach_the_openai_fallback(pool: sqlx::PgPool) 
     key_store::add(&pool, &cipher, owner, BRAVE, "system")
         .await
         .unwrap();
-    load()
+    for reason in [
+        KeyStatus::RateLimited,
+        KeyStatus::Invalid,
+        KeyStatus::QuotaExhausted,
+    ] {
+        sqlx::query(
+            "UPDATE teacher_api_keys SET status='ok',status_at=NULL WHERE provider='brave_search'",
+        )
+        .execute(&pool)
         .await
-        .run(async {
-            for teacher in [true, false] {
-                let keys = attempts(BRAVE, teacher);
-                assert_eq!(keys.len(), 1);
-                keys[0]
-                    .finish("search", Some(KeyStatus::QuotaExhausted), None)
+        .unwrap();
+        let plan = load().await;
+        let (search, _) = plan.web_search_with_fallback(true, openai.clone()).unwrap();
+        plan.run(async {
+            let teacher = attempts(BRAVE, true);
+            teacher[0].finish("search", Some(reason), None).await;
+            for key in attempts(BRAVE, false) {
+                key.finish("search", Some(KeyStatus::QuotaExhausted), None)
                     .await;
             }
+            let result = search.search("Synthetic Author", "en").await;
+            assert_eq!(
+                matches!(result, Err(BookSearchError::QuotaExhausted)),
+                reason == KeyStatus::QuotaExhausted
+            );
         })
         .await;
 
-    let plan = load().await;
-    assert!(!plan.has(BRAVE));
-    let (search, fallback) = plan
-        .web_search_with_fallback(true, openai.clone())
-        .expect("cooling keys must not turn off web lookup");
-    assert!(fallback.is_some());
-    // No usable key: Brave fails before sending, which hands over to the fallback.
-    plan.run(async {
-        assert!(attempts(BRAVE, true).is_empty());
-        assert!(attempts(BRAVE, false).is_empty());
-        assert!(search.search("Synthetic Author", "en").await.is_err());
-    })
-    .await;
+        // Reload the persisted cooldowns as a new recommendation would.
+        let plan = load().await;
+        assert!(!plan.has(BRAVE));
+        let (search, fallback) = plan.web_search_with_fallback(true, openai.clone()).unwrap();
+        assert!(fallback.is_some());
+        plan.run(async {
+            assert!(attempts(BRAVE, true).is_empty());
+            assert!(attempts(BRAVE, false).is_empty());
+            let result = search.search("Synthetic Author", "en").await;
+            assert_eq!(
+                matches!(result, Err(BookSearchError::QuotaExhausted)),
+                reason == KeyStatus::QuotaExhausted
+            );
+        })
+        .await;
+    }
 
     assert!(
         load()
@@ -1229,4 +1248,77 @@ async fn cooling_brave_keys_still_reach_the_openai_fallback(pool: sqlx::PgPool) 
             .web_search_with_fallback(false, openai)
             .is_none()
     );
+}
+
+#[sqlx::test]
+async fn ol_only_caches_complete_empty_recommendation_searches(pool: sqlx::PgPool) {
+    use socrates_chat_backend::books::sources::{RecommendationSource, with_volume_cache};
+    let (url, server) = raw_source_server(
+        StatusCode::OK,
+        "{}".into(),
+        StatusCode::OK,
+        json!({"numFound":0,"docs":[]}).to_string(),
+        false,
+    )
+    .await;
+    let source =
+        HttpBookSource::with_urls(None, format!("{url}/volumes"), format!("{url}/search.json"));
+    let query = r#""Test Book" "Test Author""#;
+    let search = || source.search_recommendations(RecommendationSource::OpenLibrary, query);
+    assert!(
+        with_volume_cache(Some(&pool), search())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    server.abort();
+    let _ = server.await;
+    assert!(
+        with_volume_cache(Some(&pool), search())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        with_volume_cache(Some(&pool), source.search(query))
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE google_book_cache SET expires_at=now()-interval '1 hour'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(with_volume_cache(Some(&pool), search()).await.is_err());
+    assert!(with_volume_cache(Some(&pool), search()).await.is_err());
+}
+
+#[tokio::test]
+async fn google_prioritizes_exact_title_and_author_without_dropping_uncertain_authors() {
+    use socrates_chat_backend::books::sources::{search_cell, with_volume_cache};
+    let body = json!({"items":[
+        {"id":"partial","volumeInfo":{"title":"Justice and Society","authors":["Test Author"]}},
+        {"id":"duplicate","volumeInfo":{"title":"Justice : The Choice","subtitle":"The Choice","authors":["Test Author"]}},
+        {"id":"uncredited","volumeInfo":{"title":"Justice"}},
+        {"id":"other","volumeInfo":{"title":"Justice","authors":["Different Writer"]}},
+        {"id":"exact","volumeInfo":{"title":"Justice","authors":["Test Author"],"language":"fr"}}
+    ]});
+    let (url, _) = server(StatusCode::OK, body, json!({"docs":[]})).await;
+    let source = provider(&url, true);
+    with_volume_cache(None, async {
+        for title in ["Justice", "Justice: The Choice"] {
+            let query = format!(r#""{title}" "Test Author""#);
+            source
+                .first_google_for_author(&query, "Test Author")
+                .await
+                .unwrap();
+            let cell = search_cell(&format!("{query}|author:Test Author"));
+            let ids = cell.get().unwrap();
+            if title == "Justice" {
+                assert_eq!(ids, &["duplicate", "exact", "partial", "uncredited"]);
+            } else {
+                assert_eq!(ids.first().unwrap(), "duplicate");
+            }
+        }
+    })
+    .await;
 }

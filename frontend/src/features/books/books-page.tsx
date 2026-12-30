@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMe } from '@/auth/auth-context'
 import { Page } from '@/components/page'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from './book-states'
-import { BookOpen, Eye, Info, Languages, Pencil, Plus, Search, ToggleLeft, Trash2 } from 'lucide-react'
+import { BookOpen, Eye, Languages, Pencil, Plus, Search, ToggleLeft, Trash2 } from 'lucide-react'
 import { WorkRow } from '@/components/vedute/work-row'
 import { EditionRow } from '@/components/vedute/edition-row'
 import { Select } from '@/components/vedute/select'
@@ -11,7 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/ta
 import { Button } from '@/components/vedute/button'
 import { BookDialog } from '@/components/vedute/book-dialog'
 import { Field } from '@/components/vedute/field'
-import { useT } from '@/i18n'
+import { useI18n } from '@/i18n'
 import { api } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
 import { WorkActions, EditionMenu } from './work-actions'
@@ -24,7 +24,7 @@ import { BookForm } from './book-form'
 import type { Book, BookInput, BookWork } from './types'
 
 export function BooksPage() {
-  const t = useT()
+  const { t, lang } = useI18n()
   const me = useMe()
   const books = useFetch<BookWork[]>('/api/book-works')
   const [related, setRelated] = useState<{ book: Book; workTitle: string; created?: boolean }>()
@@ -54,7 +54,7 @@ export function BooksPage() {
   const all = books.data ?? []
   const editions = all.flatMap((work) => work.editions)
   return (
-    <Page title={t('books.nav')}>
+    <Page title={t('books.nav')} hint={t('books.intro')}>
       <Tabs value={status} onValueChange={setStatus} className="gap-4">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <TabsList aria-label={t('books.nav')}>
@@ -111,7 +111,7 @@ export function BooksPage() {
           {shown?.map((work, index) => {
             const first = work.editions[0]
             const languages = [
-              ...new Set(work.editions.map((book) => languageLabel(t, bookLanguage(book.language)))),
+              ...new Set(work.editions.map((book) => languageLabel(t, bookLanguage(book.language), lang))),
             ]
             const search = (book: Book) => setRelated({ book, workTitle: work.title })
             return (
@@ -155,7 +155,7 @@ export function BooksPage() {
                   <EditionRow
                     key={book.id}
                     coverTint={work.is_active && book.is_active ? work.id : undefined}
-                    language={languageLabel(t, bookLanguage(book.language))}
+                    language={languageLabel(t, bookLanguage(book.language), lang)}
                     title={<span className="wrap-anywhere">{book.title}</span>}
                     meta={
                       <>
@@ -227,10 +227,6 @@ export function BooksPage() {
           })}
         </TabsContent>
       </Tabs>
-      <p className="type-note flex gap-2 text-ink-soft">
-        <Info className="size-4 shrink-0" />
-        {t('books.intro')}
-      </p>
       {related ? (
         <RelatedEditions
           key={related.book.id}
@@ -254,7 +250,7 @@ export function BooksPage() {
           description={viewing.authors || t('books.authorMissing')}
         >
           <p>
-            {viewing.language || t('books.languageMissing')} · {viewing.publication_year || t('books.yearMissing')}
+            {languageLabel(t, bookLanguage(viewing.language), lang)} · {viewing.publication_year || t('books.yearMissing')}
           </p>
           {viewing.external_sources.map((source) => (
             <p key={`${source.source}-${source.source_id}`}>

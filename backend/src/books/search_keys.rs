@@ -18,8 +18,8 @@ use sqlx::PgPool;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -46,7 +46,7 @@ pub struct Rotations(Mutex<Rotation>);
 
 struct Slot {
     key: UsableKey,
-    failed: AtomicBool,
+    failure: OnceLock<KeyStatus>,
 }
 struct Group {
     teacher: bool,
@@ -59,6 +59,7 @@ pub struct Plan {
     groups: HashMap<&'static str, Vec<Group>>,
     /// Services with stored keys, including keys that are cooling down.
     configured: HashSet<&'static str>,
+    brave_quota_unknown: bool,
     pool: Option<PgPool>,
     classroom: Option<Uuid>,
 }
@@ -91,6 +92,11 @@ impl Plan {
         teacher: Option<Uuid>,
         classroom: Option<Uuid>,
     ) -> Self {
+        let mut plan = Self {
+            pool: Some(pool.clone()),
+            classroom,
+            ..Self::default()
+        };
         let teacher = if let Some(id) = classroom {
             // The student or the author of the book is never the credential owner.
             sqlx::query_scalar::<_, Uuid>(
@@ -101,15 +107,14 @@ impl Plan {
             .bind(id)
             .fetch_optional(pool)
             .await
-            .unwrap_or_default()
+            .unwrap_or_else(|_| {
+                plan.brave_quota_unknown = true;
+                None
+            })
         } else {
             teacher
         };
-        let mut plan = Self {
-            pool: Some(pool.clone()),
-            classroom,
-            ..Self::default()
-        };
+
         let services = if classroom.is_none() && teacher.is_some() {
             &[GOOGLE][..]
         } else {
@@ -121,6 +126,7 @@ impl Plan {
                 None => key_store::keys_for_providers(pool, cipher, services).await,
             };
             let Ok(mut all) = result else {
+                plan.brave_quota_unknown = true;
                 tracing::warn!("search key lookup unavailable");
                 continue;
             };
@@ -133,11 +139,18 @@ impl Plan {
                 }
                 let slots: Vec<_> = keys
                     .into_iter()
-                    .filter(is_eligible)
+                    .filter(|key| {
+                        let eligible = is_eligible(key);
+                        if service == BRAVE && !eligible && key.status != KeyStatus::QuotaExhausted
+                        {
+                            plan.brave_quota_unknown = true;
+                        }
+                        eligible
+                    })
                     .map(|key| {
                         Arc::new(Slot {
                             key,
-                            failed: AtomicBool::new(false),
+                            failure: OnceLock::new(),
                         })
                     })
                     .collect();
@@ -163,11 +176,11 @@ impl Plan {
         self.groups.get(service).is_some_and(|groups| {
             groups
                 .iter()
-                .any(|g| g.slots.iter().any(|s| !s.failed.load(Ordering::Relaxed)))
+                .any(|g| g.slots.iter().any(|s| s.failure.get().is_none()))
         })
     }
-    /// Web lookup backed by keys managed in the UI. Cooling keys still enable it:
-    /// Brave then fails without a request and the OpenAI fallback takes over.
+    /// Keep cooling keys in the plan so we can distinguish exhausted quota
+    /// from a temporary rate limit even when there are no eligible slots.
     pub(super) fn web_search(&self, config: &SearchFallback) -> Option<WebSearch> {
         if !config.enabled || !self.configured.contains(BRAVE) {
             return None;
@@ -195,6 +208,24 @@ impl Plan {
     }
 }
 
+/// lookup tries environment keys only after the managed keys. Its final
+/// error alone cannot prove that every managed key exhausted its quota.
+pub(super) fn managed_brave_exhausted(has_env: bool) -> bool {
+    SEARCH
+        .try_with(|plan| {
+            !plan.brave_quota_unknown
+                && (has_env || plan.configured.contains(BRAVE))
+                && plan
+                    .groups
+                    .get(BRAVE)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|g| &g.slots)
+                    .all(|slot| slot.failure.get() == Some(&KeyStatus::QuotaExhausted))
+        })
+        .unwrap_or(has_env)
+}
+
 #[doc(hidden)]
 pub fn available(service: &str) -> bool {
     SEARCH.try_with(|plan| plan.has(service)).unwrap_or(false)
@@ -220,8 +251,8 @@ impl Attempt {
         status: Option<KeyStatus>,
         retry: Option<Duration>,
     ) {
-        if status.is_some_and(|s| s != KeyStatus::Ok) {
-            self.slot.failed.store(true, Ordering::Relaxed);
+        if let Some(reason) = status.filter(|s| *s != KeyStatus::Ok) {
+            let _ = self.slot.failure.set(reason);
         }
         record(
             &self.pool,
@@ -250,7 +281,7 @@ pub fn attempts(service: &'static str, teacher: bool) -> Vec<Attempt> {
             let mut slots: Vec<_> = group
                 .slots
                 .iter()
-                .filter(|s| !s.failed.load(Ordering::Relaxed))
+                .filter(|s| s.failure.get().is_none())
                 .cloned()
                 .collect();
             if slots.is_empty() {

@@ -88,14 +88,13 @@ export function TeachersPage() {
   return (
     <Page
       title={t('admin.teachers.title')}
+      hint={t('admin.teachers.intro')}
       actions={
         <Button asChild variant="outline">
           <Link to="/admin/teachers/keys">{t('adminKeys.nav')}</Link>
         </Button>
       }
     >
-      <p className="text-muted-foreground text-sm">{t('admin.teachers.intro')}</p>
-
       <form onSubmit={onAdd} className="flex flex-col gap-2 sm:flex-row sm:items-end" noValidate>
         <div className="flex-1 space-y-1.5">
           <Label htmlFor="teacher-email">{t('admin.teachers.emailLabel')}</Label>

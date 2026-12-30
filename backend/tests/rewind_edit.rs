@@ -305,9 +305,11 @@ async fn a_failed_reply_after_editing_keeps_the_rewind_and_can_be_retried(pool: 
     // 沿用既有的重試
     let res = send(
         &app,
-        get(
+        json_req(
+            "POST",
             &format!("/api/conversations/{conv}/stream"),
             Some(&a.student),
+            None,
         ),
     )
     .await;

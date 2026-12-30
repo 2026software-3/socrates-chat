@@ -99,7 +99,7 @@ test('opens the roster with the keyboard and fits long student data at every wid
   ]) await expect44(target)
   await expect(dialog.getByLabel('名單（姓名,學號）')).toBeEditable()
   await expectNoA11yViolations(page)
-  await expectScreenshot(page, 'classroom-roster-import.png')
+  await expectScreenshot(page, 'classroom-roster-import.png', { settle: dialog })
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
 

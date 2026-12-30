@@ -95,7 +95,7 @@ describe('voice turns', () => {
     const adapter = createChatAdapter({ conversationId: 'c1', takeVoiceTurn: turns.take })
     turns.begin().end()
     await drain(adapter.run(runOptions([userMsg('u1')])))
-    server.use(http.get('/api/conversations/c1/stream', () => sse(delta('接上'), doneFrame)))
+    server.use(http.post('/api/conversations/c1/stream', () => sse(delta('接上'), doneFrame)))
     await drain(adapter.run(runOptions([userMsg('u1')])))
     expect(calls).toEqual([])
   })
@@ -115,7 +115,7 @@ describe('retrying a failed voice turn', () => {
           ]),
         ),
       ),
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(delta('不該顯示的舊回覆'), doneFrame)
       }),
@@ -139,7 +139,7 @@ describe('retrying a failed voice turn', () => {
           makeDetail({}, [makeMessage({ id: 'm1', role: 'student', content: '合成的前半句 合成的後半句' })]),
         ),
       ),
-      http.get('/api/conversations/c1/stream', () => sse(delta('接上的回覆'), doneFrame)),
+      http.post('/api/conversations/c1/stream', () => sse(delta('接上的回覆'), doneFrame)),
     )
     const turns = createVoiceTurns()
     const adapter = createChatAdapter({ conversationId: 'c1', takeVoiceTurn: turns.take })
@@ -157,7 +157,7 @@ describe('createChatAdapter', () => {
     let streams = 0
     mockSend(posts, [delta('你'), delta('好'), doneFrame])
     server.use(
-      http.get('/api/conversations/c1/stream', () => {
+      http.post('/api/conversations/c1/stream', () => {
         streams += 1
         return sse()
       }),
@@ -190,7 +190,7 @@ describe('createChatAdapter', () => {
     const posts: unknown[] = []
     let streams = 0
     mockSend(posts, ['event: error\ndata: {"code":"ai_unavailable"}\n\n'])
-    server.use(http.get('/api/conversations/c1/stream', () => {
+    server.use(http.post('/api/conversations/c1/stream', () => {
       streams += 1
       return sse(delta('ok'), doneFrame)
     }))
@@ -220,7 +220,7 @@ describe('createChatAdapter', () => {
   })
 
   it('never POSTs messages that were already persisted (loaded history)', async () => {
-    server.use(http.get('/api/conversations/c1/stream', () => sse(delta('ok'), doneFrame)))
+    server.use(http.post('/api/conversations/c1/stream', () => sse(delta('ok'), doneFrame)))
     const adapter = createChatAdapter({ conversationId: 'c1', persistedIds: ['u0'] })
     const out = await drain(adapter.run(runOptions([userMsg('u0')])))
     expect(out.at(-1)?.content).toEqual([{ type: 'text', text: 'ok' }])
@@ -234,7 +234,7 @@ describe('createChatAdapter', () => {
   })
 
   it('stops quietly when aborted', async () => {
-    server.use(http.get('/api/conversations/c1/stream', () => sse(delta('x'), doneFrame)))
+    server.use(http.post('/api/conversations/c1/stream', () => sse(delta('x'), doneFrame)))
     const ctrl = new AbortController()
     ctrl.abort()
     const adapter = createChatAdapter({ conversationId: 'c1', persistedIds: ['u1'] })

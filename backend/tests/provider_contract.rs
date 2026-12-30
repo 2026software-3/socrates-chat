@@ -867,7 +867,7 @@ mod genai_provider_contract {
     }
 
     #[tokio::test]
-    async fn luna_uses_low_effort_for_initial_selection_proposals_and_verification() {
+    async fn luna_uses_low_effort_for_selection_proposals_verification_and_writing() {
         let (endpoint, seen) = spawn(Reply::json(Family::OpenAi.json_body(JSON_TEXT))).await;
         let client = GenaiClient::new().unwrap();
         let name = "book_recommendations";
@@ -882,7 +882,14 @@ mod genai_provider_contract {
             (MODEL, name, "proposals", false, None),
             (luna, "book_verification", "", false, Some("low")),
             (MODEL, "book_verification", "", false, None),
-            (luna, "book_recommendation_reasons", "writing", false, None),
+            (
+                luna,
+                "book_recommendation_reasons",
+                "writing",
+                false,
+                Some("low"),
+            ),
+            (MODEL, "book_recommendation_reasons", "writing", false, None),
             (luna, "unrelated", "catalog", false, None),
             (MODEL, name, "catalog", false, None),
         ] {
@@ -2419,6 +2426,38 @@ mod web_search_contract {
             assert_eq!(*calls.lock().unwrap(), expected);
             server.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn paid_fallback_requires_both_environment_keys_to_be_exhausted() {
+        use socrates_chat_backend::books::web_search::BookSearchError;
+        let app = Router::new().route(
+            "/",
+            get(|headers: HeaderMap| async move {
+                let code = if headers["x-subscription-token"] == "limited" {
+                    "RATE_LIMITED"
+                } else {
+                    "QUOTA_LIMITED"
+                };
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({"error":{"code":code}})),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        for (backup, exhausted) in [("limited", false), ("exhausted", true)] {
+            let client = BraveBookSearch::with_url("primary".into(), url.clone())
+                .with_backup(Some(backup.into()));
+            let result = client.search("Synthetic", "en").await;
+            assert_eq!(
+                matches!(result, Err(BookSearchError::QuotaExhausted)),
+                exhausted
+            );
+        }
+        server.abort();
     }
 
     #[test]
