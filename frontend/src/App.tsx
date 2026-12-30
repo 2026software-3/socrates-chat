@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 import { AppRoutes } from '@/app/routes'
+import { ToastScope } from '@/app/toast-scope'
 import { AuthProvider, useAuth } from '@/auth/auth-context'
 import { ErrorBlock } from '@/components/page'
-import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { I18nProvider } from '@/i18n'
 import { AiJobsProvider } from '@/lib/ai-jobs'
@@ -26,10 +26,11 @@ export default function App() {
     <I18nProvider>
       <AuthProvider>
         <TooltipProvider>
-          <JobsScope>
-            <RouterProvider router={router} />
-          </JobsScope>
-          <Toaster />
+          <ToastScope>
+            <JobsScope>
+              <RouterProvider router={router} />
+            </JobsScope>
+          </ToastScope>
         </TooltipProvider>
       </AuthProvider>
     </I18nProvider>

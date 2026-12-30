@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw'
 import type { ReactElement } from 'react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { AppRoutes } from '@/app/routes'
+import { ToastScope } from '@/app/toast-scope'
 import { AuthProvider } from '@/auth/auth-context'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AiJobsProvider } from '@/lib/ai-jobs'
@@ -49,15 +50,23 @@ export function mockMe(me: Me | null) {
 
 type Options = { route?: string; lang?: Lang }
 
+/** 通知的字卡；同一句話另外有一份只給報讀，用 `getByText` 會找到兩個。 */
+export const findToast = (text: string | RegExp) => screen.findByText(text, { selector: '.vedute-toast p' })
+
 export function renderApp(ui: ReactElement | null = null, { route = '/', lang = 'zh-TW' }: Options = {}) {
+  // 測試環境不會觸發 animationend；和 Playwright 一樣減少動態，換下一則通知時舊的才會直接離開
+  const { happyDOM } = window as unknown as { happyDOM: { settings: { device: { prefersReducedMotion: string } } } }
+  happyDOM.settings.device.prefersReducedMotion = 'reduce'
   const router = createMemoryRouter([{ path: '*', element: ui ?? <AppRoutes /> }], { initialEntries: [route] })
   const view = render(
     <I18nProvider initial={lang}>
       <AuthProvider>
         <TooltipProvider>
-          <AiJobsProvider>
-            <RouterProvider router={router} />
-          </AiJobsProvider>
+          <ToastScope>
+            <AiJobsProvider>
+              <RouterProvider router={router} />
+            </AiJobsProvider>
+          </ToastScope>
         </TooltipProvider>
       </AuthProvider>
     </I18nProvider>,

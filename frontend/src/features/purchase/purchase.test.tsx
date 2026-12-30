@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeMe, mockMe, renderApp } from '@/test/render'
+import { findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const view = vi.hoisted(() => ({ equip: vi.fn(), draw: vi.fn(), dispose: vi.fn() }))
@@ -580,6 +580,6 @@ describe('part settings', () => {
     await userEvent.clear(price); await userEvent.type(price, '12')
     await userEvent.click(screen.getByRole('checkbox', { name: '啟用' }))
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    expect(await screen.findByText('設定已儲存。')).toBeInTheDocument()
+    expect(await findToast('設定已儲存。')).toBeInTheDocument()
   })
 })

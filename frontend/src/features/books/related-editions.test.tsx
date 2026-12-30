@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { makeMe, mockMe, renderApp } from '@/test/render'
+import { findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const teacher = makeMe({ teacher: true })
@@ -40,7 +40,7 @@ describe('other edition suggestions', () => {
     await userEvent.click(await screen.findByRole('button', { name: '手動填寫' }))
     await userEvent.type(screen.getByLabelText('書名（必填）'), '合成作品')
     await userEvent.click(screen.getByRole('button', { name: '儲存書目' }))
-    expect(await screen.findByText('「合成作品」已加入共用書庫。')).toBeInTheDocument()
+    expect(await findToast('「合成作品」已加入共用書庫。')).toBeInTheDocument()
     expect(await screen.findByText('沒有找到其他版本，之後可以再搜尋。')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '加入勾選的版本' })).not.toBeInTheDocument()
   })

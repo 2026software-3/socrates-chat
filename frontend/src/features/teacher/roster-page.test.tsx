@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { RosterPage } from '@/features/teacher/roster-page'
 import { classroom, mockClassrooms, renderTeacherPage, ROOM_A, ROOM_B, student } from '@/features/teacher/test-helpers'
 import type { StudentRow } from '@/lib/types'
-import { apiError, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
+import { apiError, findToast, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const IMPORTED = { added: 1, existing: 0, errors: 0, invalid: [], credentials: [] }
@@ -297,7 +297,7 @@ describe('RosterPage', () => {
     const dialog = await screen.findByRole('alertdialog')
     expect(within(dialog).getByText(/學生已有的對話與總結資料會保留/)).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: '移除' }))
-    expect(await screen.findByText('已移出修課名單。')).toBeInTheDocument()
+    expect(await findToast('已移出修課名單。')).toBeInTheDocument()
     expect(deleted).toBe(`/api/classrooms/${ROOM_A}/roster/alice%40example.com`)
     await waitFor(() => expect(screen.queryByText('alice@example.com')).not.toBeInTheDocument())
   })

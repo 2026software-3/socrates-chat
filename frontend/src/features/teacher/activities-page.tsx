@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Archive, CalendarClock, Eye, ListChecks, Pencil, RotateCcw, Send, Square, Trash2 } from 'lucide-react'
 import { Link } from 'react-router'
-import { toast } from 'sonner'
 import { NameConfirmDialog } from '@/components/name-confirm-dialog'
 import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Alert } from '@/components/vedute/alert'
@@ -14,6 +13,7 @@ import { Select } from '@/components/vedute/select'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
+import { useToast } from '@/components/vedute/toast-context'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Textarea } from '@/components/vedute/textarea'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
@@ -377,6 +377,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
   const topicById = useMemo(() => new Map(topics.map((topic) => [
     topic.id, { ...topic, title: topic.translations?.[lang]?.title ?? topic.title },
   ])), [topics, lang])
+  const toast = useToast()
   const [topicConfirmation, setTopicConfirmation] = useState<{ resolve: (confirmed: boolean) => void }>()
   const [editing, setEditing] = useState<Activity | null>(null)
   const [extending, setExtending] = useState(false)

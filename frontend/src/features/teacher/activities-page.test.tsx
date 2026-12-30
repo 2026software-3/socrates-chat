@@ -1,12 +1,11 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { toast } from 'sonner'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { classroom, mockClassrooms, ROOM_A, renderTeacherPage } from '@/features/teacher/test-helpers'
 import type { Activity, ListedActivity, Topic } from '@/lib/types'
-import { apiError, chooseMenuItem, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
+import { apiError, chooseMenuItem, findToast, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const pendingless = { title_pending: false, pending_questions: [] }
@@ -50,11 +49,6 @@ function act(over: Partial<ListedActivity> = {}): ListedActivity {
     ...over,
   }
 }
-
-// sonner 的 toast 狀態是全域的，避免前一個測試的 toast 殘留
-afterEach(() => {
-  toast.dismiss()
-})
 
 function mockList(list: Activity[]) {
   server.use(
@@ -590,7 +584,7 @@ describe('ActivitiesPanel', () => {
     await userEvent.type(screen.getByLabelText('活動標題'), '新活動')
     await addTopic('自由意志')
     await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
-    expect(await screen.findByText('活動已建立（草稿）。')).toBeInTheDocument()
+    expect(await findToast('活動已建立（草稿）。')).toBeInTheDocument()
     expect(body).toEqual({ title: '新活動', topic_ids: ['t2'], classroom_id: ROOM_A })
     expect(await within(await screen.findByRole('list', { name: '所有活動' })).findByText('草稿')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -664,7 +658,7 @@ describe('ActivitiesPanel', () => {
     await userEvent.type(screen.getByLabelText('請輸入「第一週討論」以確認'), '第一週討論')
     await userEvent.click(confirm)
     await waitFor(() => expect(deleteBody).toEqual({ confirm_title: '第一週討論' }))
-    expect(await screen.findByText('活動已刪除。')).toBeInTheDocument()
+    expect(await findToast('活動已刪除。')).toBeInTheDocument()
   })
 
   it('does not keep showing the old rows while the archived view is loading', async () => {
@@ -712,7 +706,7 @@ describe('ActivitiesPanel', () => {
     await addTopic('自由意志', dialog)
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '儲存' }))
-    expect(await screen.findByText('活動已更新。')).toBeInTheDocument()
+    expect(await findToast('活動已更新。')).toBeInTheDocument()
     expect(body).toEqual({
       title: '改名',
       description: '請討論公平',
@@ -737,7 +731,7 @@ describe('ActivitiesPanel', () => {
     await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
-    expect(await screen.findByText('活動已更新。')).toBeInTheDocument()
+    expect(await findToast('活動已更新。')).toBeInTheDocument()
     expect(body).toEqual({ title: '第一週討論', description: '請討論公平' })
   })
 
@@ -801,7 +795,7 @@ describe('ActivitiesPanel', () => {
     ])
     await userEvent.click(screen.getByRole('button', { name: '下移「電車難題」' }))
     await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
-    expect(await screen.findByText('活動已建立（草稿）。')).toBeInTheDocument()
+    expect(await findToast('活動已建立（草稿）。')).toBeInTheDocument()
     expect(body).toEqual({ title: '多題活動', topic_ids: ['t3', 't2', 't1'], classroom_id: ROOM_A })
   })
 
@@ -902,7 +896,7 @@ describe('ActivitiesPanel', () => {
     await addTopic('正義是什麼', dialog)
     expect(within(dialog).getByRole('button', { name: '移除「正義是什麼」' })).toBeEnabled()
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
-    expect(await screen.findByText('活動已更新。')).toBeInTheDocument()
+    expect(await findToast('活動已更新。')).toBeInTheDocument()
     expect(bodies[1]).toEqual({ title: '第一週討論', description: '請討論公平', topic_ids: ['t1', 't2', 't3'] })
   })
 
@@ -1041,10 +1035,10 @@ describe('ActivitiesPanel', () => {
     await screen.findByText('第一週討論')
     await userEvent.click(screen.getByRole('button', { name: '發布' }))
     await confirmAs('確認發布')
-    expect(await screen.findByText('活動已發布。')).toBeInTheDocument()
+    expect(await findToast('活動已發布。')).toBeInTheDocument()
     await chooseMenuItem(await screen.findByRole('button', { name: /的更多操作$/ }), '停止開放')
     await confirmAs('確認停止開放')
-    expect(await screen.findByText('活動已停止開放。')).toBeInTheDocument()
+    expect(await findToast('活動已停止開放。')).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: '重新開放' }))
     await confirmAs('確認重新開放')
     await waitFor(() => expect(calls).toEqual(['publish', 'close', 'publish']))
@@ -1307,7 +1301,7 @@ describe('publishing while creating', () => {
     await userEvent.type(screen.getByLabelText('活動標題'), '新活動')
     await addTopic('電車難題')
     await userEvent.click(screen.getByRole('button', { name: '發布活動' }))
-    expect(await screen.findByText('活動已發布。')).toBeInTheDocument()
+    expect(await findToast('活動已發布。')).toBeInTheDocument()
     expect(calls).toEqual(['create', 'publish:new1'])
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
