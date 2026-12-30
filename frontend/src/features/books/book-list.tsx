@@ -11,6 +11,7 @@ import { Alert } from '@/components/vedute/alert'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from './book-states'
 import { Field } from '@/components/vedute/field'
 import { InfoHint } from '@/components/vedute/info-hint'
+import { useToast } from '@/components/vedute/toast-context'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
@@ -58,6 +59,7 @@ export function BookListEditor({
   onDirtyChange: (dirty: boolean) => void
 }) {
   const t = useT()
+  const toast = useToast()
   const list = useFetch<BookWork[]>(path)
   const library = useFetch<BookWork[]>(readOnly ? null : '/api/book-works')
   const [language, setLanguage] = useState('all')
@@ -66,7 +68,6 @@ export function BookListEditor({
   const [query, setQuery] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>()
-  const [notice, setNotice] = useState(false)
   const [related, setRelated] = useState<Book>()
   const [creating, setCreating] = useState(false)
   const chosen = selected ?? list.data ?? []
@@ -93,7 +94,6 @@ export function BookListEditor({
     if (readOnly || pending || !list.data) return
     setPending(true)
     setError(undefined)
-    setNotice(false)
     try {
       const saved = await api.put<BookWork[]>(path, {
         work_ids: [...retained, ...additions].map((work) => work.id),
@@ -101,7 +101,7 @@ export function BookListEditor({
       setSelected(saved)
       setSavedList(saved)
       onDirtyChange(false)
-      setNotice(true)
+      toast.success(t('books.saved'))
     } catch (err) {
       setError(err)
     } finally {
@@ -121,7 +121,7 @@ export function BookListEditor({
     setRelated(created)
     setSelected([...chosen, work])
     onDirtyChange(true)
-    setNotice(false)
+    toast.success(t('books.createdNotice', { title: created.title }))
     setCreating(false)
     library.reload()
   }
@@ -139,7 +139,6 @@ export function BookListEditor({
       </div>
     )
   function change(work: BookWork, include: boolean) {
-    setNotice(false)
     setError(undefined)
     const next = include ? [...chosen, work] : chosen.filter((item) => item.id !== work.id)
     setSelected(next)
@@ -195,7 +194,6 @@ export function BookListEditor({
         <RelatedEditions
           book={related}
           workTitle={related.title}
-          created
           close={() => setRelated(undefined)}
           changed={(work) => {
             setSelected(chosen.map((item) => (item.id === work.id ? work : item)))
@@ -264,11 +262,6 @@ export function BookListEditor({
             <Alert kind="error">{errorText(t, error)}</Alert>
           </div>
         ) : null}
-        {notice && (
-          <p role="status" className="type-note mr-auto">
-            {t('books.saved')}
-          </p>
-        )}
         {closeButton}
         {!readOnly && (
           <Button disabled={pending || creating} onClick={() => void save()}>

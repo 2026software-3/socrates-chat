@@ -8,7 +8,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { IconPopover } from '@/components/vedute/popover'
-import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import { Toast, ToastSlot, type ToastNotification } from '@/components/vedute/toast'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Switch } from '@/components/vedute/switch'
 import type { BargeInStatus } from '@/features/chat/voice/audio/barge-in'
@@ -369,7 +369,7 @@ export function VoiceControls({
           </AlertDescription>
         </Alert>
       ) : null}
-      <Toast notification={toast} dismissLabel={t('voice.dismiss')} onDismiss={dismissNotice} placement="anchor" />
+      <ToastSlot><Toast notification={toast} dismissLabel={t('voice.dismiss')} onDismiss={dismissNotice} /></ToastSlot>
     </div>
   )
 }

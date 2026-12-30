@@ -26,7 +26,7 @@ import { Field } from '@/components/vedute/field'
 import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StackBar, type StackBarSegment } from '@/components/vedute/stack-bar'
-import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import { useToast } from '@/components/vedute/toast-context'
 import { TimeSeriesBarChart, type TimeSeriesPoint } from '@/features/admin/admin-charts'
 import {
   AdminCard,
@@ -63,10 +63,8 @@ export function MetricsPage() {
   )
   const [rawOpen, setRawOpen] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [toast, setToast] = useState<ToastNotification | null>(null)
-  const [toastEverShown, setToastEverShown] = useState(false)
+  const toast = useToast()
   const copyTimerRef = useRef<number | undefined>(undefined)
-  const toastIdRef = useRef(0)
 
   useEffect(() => () => window.clearTimeout(copyTimerRef.current), [])
 
@@ -76,16 +74,10 @@ export function MetricsPage() {
   )
   const number = useMemo(() => new Intl.NumberFormat(lang), [lang])
 
-  const showToast = (kind: ToastNotification['kind'], message: string) => {
-    toastIdRef.current += 1
-    setToastEverShown(true)
-    setToast({ id: toastIdRef.current, kind, message })
-  }
-
   const copyRaw = async () => {
     if (!metrics.data) return
     if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-      showToast('error', t('admin.metrics.copyFailed'))
+      toast.error(t('admin.metrics.copyFailed'))
       return
     }
     try {
@@ -93,9 +85,9 @@ export function MetricsPage() {
       setCopied(true)
       window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000)
-      showToast('success', t('admin.metrics.rawCopiedToast'))
+      toast.success(t('admin.metrics.rawCopiedToast'))
     } catch {
-      showToast('error', t('admin.metrics.copyFailed'))
+      toast.error(t('admin.metrics.copyFailed'))
     }
   }
 
@@ -172,10 +164,6 @@ export function MetricsPage() {
             </AdminCard>
           </div>
         )
-      ) : null}
-
-      {toastEverShown ? (
-        <Toast notification={toast} dismissLabel={t('admin.metrics.dismissToast')} onDismiss={() => setToast(null)} />
       ) : null}
     </div>
   )

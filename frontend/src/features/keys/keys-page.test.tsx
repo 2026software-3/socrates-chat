@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { KeysPage } from '@/features/keys/keys-page'
 import type { TeacherKey } from '@/lib/types'
-import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
+import { apiError, findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const SECRET = 'sk-synthetic-FRONT-1111-2222-3333-aaaa'
@@ -111,7 +111,7 @@ describe('KeysPage', () => {
     await userEvent.selectOptions(select, 'anthropic')
     await userEvent.type(field, SECRET)
     await userEvent.click(submit)
-    expect(await screen.findByText('已新增 Anthropic 的 key。')).toBeInTheDocument()
+    expect(await findToast('已新增 Anthropic 的 key。')).toBeInTheDocument()
     expect(calls).toEqual([{ method: 'POST', url: '/api/teacher/keys', body: { provider: 'anthropic', key: SECRET } }])
     expect(field).toHaveValue('')
     expect(document.body.textContent).not.toContain(SECRET)
@@ -139,7 +139,7 @@ describe('KeysPage', () => {
     expect(within(dialog).getByText(/供應商不能更換/)).toBeInTheDocument()
     await userEvent.type(within(dialog).getByLabelText('API key'), SECRET)
     await userEvent.click(within(dialog).getByRole('button', { name: '更換' }))
-    expect(await screen.findByText('已更換 OpenAI 的 key。')).toBeInTheDocument()
+    expect(await findToast('已更換 OpenAI 的 key。')).toBeInTheDocument()
     expect(calls).toEqual([{ method: 'PUT', url: '/api/teacher/keys/k-1', body: { key: SECRET } }])
     expect(document.body.textContent).not.toContain(SECRET)
   })
@@ -154,7 +154,7 @@ describe('KeysPage', () => {
     const dialog = await screen.findByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('API key'), SECRET)
     await userEvent.click(within(dialog).getByRole('button', { name: '更換' }))
-    expect(await screen.findByText('已更換 OpenAI 的 key。')).toBeInTheDocument()
+    expect(await findToast('已更換 OpenAI 的 key。')).toBeInTheDocument()
     expect(screen.queryByText('可用')).not.toBeInTheDocument()
   })
 
