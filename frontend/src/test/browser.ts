@@ -45,6 +45,7 @@ function me(role: E2eRole): Me {
   return {
     id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
     email: emailWithoutDisplayName ?? E2E_ACCOUNTS[role],
+    student_number: role === 'student' ? '12345678A' : null,
     display_name: emailWithoutDisplayName === null ? NAMES[role] : null,
     language: previewLocale === 'en' || previewLocale === 'es' ? previewLocale : 'zh-TW',
     is_admin: role === 'admin',
