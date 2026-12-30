@@ -50,25 +50,27 @@ export async function expectNoA11yViolations(page: Page, { exclude = [] }: { exc
 }
 
 /**
- * 等字型載入後，強制 <select> 重新排版。
- * 網頁字型換上時，Chromium 不一定會重算 <select> 內文字的位置（差不到 1px），同一頁會隨機拍出兩種截圖。
+ * 等字型載入後，強制指定元素的文字重新排版。
+ * Chromium 不一定會重算文字的位置（差不到 1px），同一頁會拍出不同的截圖；重新排版後的結果固定。
+ * <select> 一律處理（網頁字型換上時會遇到）；彈出視窗內的文字也遇過，截圖時以 `settle` 指定。
  */
-async function settleSelectText(page: Page) {
-  await page.evaluate(async () => {
+async function settleText(target: Locator) {
+  await target.evaluateAll(async (elements) => {
     await document.fonts.ready
-    for (const select of document.querySelectorAll('select')) {
-      const { letterSpacing } = select.style
-      select.style.letterSpacing = '1px'
-      void select.offsetWidth
-      select.style.letterSpacing = letterSpacing
-    }
+    const styled = elements as HTMLElement[]
+    const previous = styled.map((element) => element.style.letterSpacing)
+    for (const element of styled) element.style.letterSpacing = '1px'
+    void document.body.offsetWidth
+    styled.forEach((element, index) => { element.style.letterSpacing = previous[index]! })
+    void document.body.offsetWidth
   })
 }
 
 /** 整頁、視窗覆蓋層或單一元件的截圖比對：先等字型載入完成，避免字型還在下載時截到後備字型。 */
-export async function expectScreenshot(target: Page | Locator, name: string, { fullPage = true }: { fullPage?: boolean } = {}) {
+export async function expectScreenshot(target: Page | Locator, name: string, { fullPage = true, settle }: { fullPage?: boolean; settle?: Locator } = {}) {
+  await settleText(('goto' in target ? target : target.page()).locator('select'))
+  if (settle) await settleText(settle.locator('*'))
   if ('goto' in target) {
-    await settleSelectText(target)
     // A dialogue portrait can still be loading its renderer when the rest of the page is ready.
     const portrait = target.locator('.dialogue-portrait')
     if (await portrait.count()) {
@@ -79,7 +81,6 @@ export async function expectScreenshot(target: Page | Locator, name: string, { f
     await target.locator('[data-slot="avatar"] img').evaluateAll(imgs => Promise.all(imgs.map(img => (img as HTMLImageElement).decode().catch(() => {}))))
     await expect(target).toHaveScreenshot(name, { fullPage })
   } else {
-    await settleSelectText(target.page())
     await expect(target).toHaveScreenshot(name)
   }
 }

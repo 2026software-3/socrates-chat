@@ -105,9 +105,11 @@ async fn retry_stream_is_not_cut_off_by_the_general_timeout(pool: PgPool) {
     let app = test_app_with_config(pool, ai, short_timeout());
     let res = send(
         &app,
-        get(
+        json_req(
+            "POST",
             &format!("/api/conversations/{conv}/stream"),
             Some(&a.student),
+            None,
         ),
     )
     .await;

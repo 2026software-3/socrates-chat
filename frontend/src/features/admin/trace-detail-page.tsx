@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, Clock, GitBranch, Route } from 'lucide-react
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
+import { Expand } from '@/components/vedute/expand'
 import { Meta } from '@/components/vedute/meta'
 import {
   AdminCard,
@@ -206,7 +207,7 @@ function SpanItem({ row }: { row: SpanRow }) {
         />
       </svg>
 
-      {expanded ? (
+      <Expand open={expanded}>
         <dl className="type-note grid gap-x-4 gap-y-1 rounded-sm border border-ink-faint bg-paper/40 p-3 text-ink sm:grid-cols-2">
           <div>
             <dt className="text-ink-soft">{t('admin.trace.spanId')}</dt>
@@ -245,7 +246,7 @@ function SpanItem({ row }: { row: SpanRow }) {
             </div>
           ) : null}
         </dl>
-      ) : null}
+      </Expand>
     </li>
   )
 }

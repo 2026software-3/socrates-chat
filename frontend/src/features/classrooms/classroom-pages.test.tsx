@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
+import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { classroom, ROOM_A, ROOM_B, student } from '@/features/teacher/test-helpers'
 import type { Lang } from '@/i18n/define'
 import type { Roles, ListedActivity, ActivityDistribution, ClaimGroup, AdminClassDashboard, ClassDashboard, TeacherClassDashboard, TeacherSummary } from '@/lib/types'
@@ -117,6 +118,22 @@ async function openClassroomLink(name: string) {
   if (!card) throw new Error(`Missing classroom card for ${name}`)
   return within(card).getByRole('link', { name: '進入教室' })
 }
+
+describe('classroom statistics', () => {
+  it.each([
+    ['zh-TW', '完成過對話的學生', '30 位學生中有 13 位已參與'],
+    ['en', 'Students with a completed conversation', '13 of 30 students have participated'],
+    ['es', 'Con alguna conversación completada', undefined],
+  ] as const)('does not call students with a finished summary "participating" in %s', async (lang, label, participation) => {
+    // 總結已產生的 12 人與開始過對話的 13 人是兩種算法，用字要分開（#814、#1110）
+    mockApi()
+    server.use(http.get('/api/activities', () => pageOf([{ ...activity, students_participating: 13 }])))
+    renderAt(`/teacher/classrooms/${ROOM_A}`, { teacher: true }, lang)
+    const term = await screen.findByText(label)
+    expect(term.parentElement).toHaveTextContent('12')
+    if (participation) expect(await screen.findByRole('img', { name: participation })).toBeInTheDocument()
+  })
+})
 
 describe('student summary detail', () => {
   it('keeps each discussion separate and offers a return to the teacher summary list', async () => {
@@ -734,6 +751,53 @@ describe('activity claim distribution', () => {
     expect(within(screen.getAllByTestId('claim-group')[0]!).getByText('甲')).toBeInTheDocument()
   })
 
+  it.each(['here', 'another tab'])('shows a failed regroup job and clears the error on retry from %s', async (source) => {
+    let attempts = 0
+    let failed = false
+    let ready = false
+    const job = () => ({
+      id: `regroup-${attempts}`, kind: 'regroup', status: failed ? 'failed' : ready ? 'ready' : 'pending', label_key: 'jobs.regroup',
+      scope: { classroom_id: ROOM_A, activity_id: ACT, topic_id: 't1' },
+      started_at: new Date().toISOString(), finished_at: failed || ready ? new Date().toISOString() : null, retryable: false,
+      error_code: failed ? 'ai_unavailable' : null,
+    })
+    mockApi()
+    server.use(
+      http.post('/api/dashboard/class/regroup', () => {
+        attempts += 1
+        failed = false
+        return HttpResponse.json({ job_id: job().id, status: 'pending' }, { status: 202 })
+      }),
+      http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: attempts ? [job()] : [] })),
+      http.get('/api/ai-jobs/:id', () => HttpResponse.json(job())),
+    )
+    renderAt(path)
+    async function submit() {
+      const button = await screen.findByRole('button', { name: '重新分組' })
+      expect(button).toBeEnabled()
+      await userEvent.click(button)
+      await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '重新分組' }))
+      expect(await screen.findByRole('button', { name: '分組中…' })).toBeDisabled()
+    }
+    await submit()
+    await screen.findByRole('button', { name: /AI 工作中/ })
+    failed = true
+    const message = 'AI 暫時無法回覆。'
+    expect(await screen.findByText(message, {}, { timeout: 6000 })).toBeVisible()
+    if (source === 'here') {
+      await submit()
+    } else {
+      attempts += 1
+      failed = false
+      wakeAiJobs()
+      await screen.findByRole('button', { name: '分組中…' })
+      ready = true
+      await screen.findByRole('button', { name: '重新分組' }, { timeout: 6000 })
+    }
+    expect(attempts).toBe(2)
+    expect(screen.queryByText(message)).toBeNull()
+  }, 15_000)
+
   it('regroups as a background job: shows it running until the job ends, then reloads (S-20)', async () => {
     let loads = 0
     let polls = 0
@@ -753,6 +817,7 @@ describe('activity claim distribution', () => {
         registered = true
         return HttpResponse.json({ job_id: 'j1', status: 'pending' }, { status: 202 })
       }),
+      http.get('/api/ai-jobs/j1', () => HttpResponse.json(job(polls < 2 ? 'pending' : 'ready'))),
       http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: !registered ? [] : polls++ < 2 ? [job('pending')] : [job('ready')] })),
     )
     renderAt(path)
@@ -1068,13 +1133,13 @@ describe('admin classroom participation overview (Vedute migration)', () => {
     mockApi(adminDashboard)
     renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
 
-    // 兩張統計卡：教室學生總數（30）與參與學生總數（12）
+    // 兩張統計卡：教室學生總數（30）與完成過對話的學生（12）
     const totalCard = (await screen.findByText('教室學生總數')).closest('[data-vedute-stat-card]') as HTMLElement
     expect(totalCard).not.toBeNull()
     expect(within(totalCard).getByText('30')).toBeInTheDocument()
     expect(totalCard.querySelector('svg')).not.toBeNull()
 
-    const participatingCard = screen.getByText('參與學生總數').closest('[data-vedute-stat-card]') as HTMLElement
+    const participatingCard = screen.getByText('完成過對話的學生').closest('[data-vedute-stat-card]') as HTMLElement
     expect(participatingCard).not.toBeNull()
     expect(within(participatingCard).getByText('12')).toBeInTheDocument()
     expect(participatingCard.querySelector('svg')).not.toBeNull()
@@ -1099,7 +1164,7 @@ describe('admin classroom participation overview (Vedute migration)', () => {
     mockApi({ ...adminDashboard, students_participating: 0, activities: [] })
     renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
 
-    const card = (await screen.findByText('參與學生總數')).closest('[data-vedute-stat-card]') as HTMLElement
+    const card = (await screen.findByText('完成過對話的學生')).closest('[data-vedute-stat-card]') as HTMLElement
     expect(within(card).getByText('0')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '參與概況' })).toHaveAttribute('aria-selected', 'true')
     expect(within(screen.getByRole('tabpanel')).getByText('這間教室還沒有活動。')).toBeInTheDocument()

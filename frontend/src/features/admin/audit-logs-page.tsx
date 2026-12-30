@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router'
 import { ChevronDown, ChevronRight, Clock, FileDiff, Search, User, X } from 'lucide-react'
 import { PageHeader } from '@/components/page'
 import { Button } from '@/components/vedute/button'
+import { Expand } from '@/components/vedute/expand'
 import { Field } from '@/components/vedute/field'
 import { Meta } from '@/components/vedute/meta'
 import {
@@ -365,7 +366,7 @@ export function AuditLogsPage() {
                         />
                       ) : null}
                     </div>
-                    {open && hasDiff ? <AuditDiff item={item} /> : null}
+                    {hasDiff ? <Expand open={open}><AuditDiff item={item} /></Expand> : null}
                     <div className="flex flex-wrap items-center gap-2 border-t border-ink-faint pt-2">
                       {hasDiff ? (
                         <Button
