@@ -13,7 +13,8 @@ import {
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { InfoHint } from '@/components/vedute/info-hint'
-import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import type { ToastNotification } from '@/components/vedute/toast'
+import { useToast, useToastFor } from '@/components/vedute/toast-context'
 import { InfoRow, ProfileCard, SecuritySettings, SettingTitle, type ShowToast } from '@/features/account/profile-sections'
 import { dictionaries, errorText, useI18n, useT, type MessageKey } from '@/i18n'
 import { api } from '@/lib/api'
@@ -27,10 +28,11 @@ export function StudentProfile() {
   const t = useT()
   const auth = useAuth()
   const [params] = useSearchParams()
-  const [toast, setToast] = useState<ToastNotification | null>(() => googleResultToast(params, t))
+  const toast = useToast()
+  useToastFor(googleResultToast(params, t))
   if (auth.status !== 'authed') return null
 
-  const showToast: ShowToast = (kind, message) => setToast({ id: Date.now(), kind, message })
+  const showToast: ShowToast = (kind, message) => toast[kind](message)
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -65,7 +67,6 @@ export function StudentProfile() {
           />
         )}
       />
-      <Toast notification={toast} dismissLabel={t('account.profile.dismiss')} onDismiss={() => setToast(null)} />
     </div>
   )
 }
@@ -77,10 +78,10 @@ export function StudentProfile() {
 export function StaffProfile() {
   const t = useT()
   const auth = useAuth()
-  const [toast, setToast] = useState<ToastNotification | null>(null)
+  const toast = useToast()
   if (auth.status !== 'authed') return null
 
-  const showToast: ShowToast = (kind, message) => setToast({ id: Date.now(), kind, message })
+  const showToast: ShowToast = (kind, message) => toast[kind](message)
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -92,7 +93,6 @@ export function StaffProfile() {
         roleOrder={['admin', 'teacher']}
       />
       <SecuritySettings canChangePassword={auth.me.can_change_password} showToast={showToast} />
-      <Toast notification={toast} dismissLabel={t('account.profile.dismiss')} onDismiss={() => setToast(null)} />
     </div>
   )
 }

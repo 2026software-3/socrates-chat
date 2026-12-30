@@ -52,6 +52,8 @@ describe('前後端契約：所有匯出的 *-handlers.ts 註冊表皆對應 Ope
     const routeHandlers = handlers.flatMap((handler) => {
       const info = handler.info as { method?: unknown; path?: unknown }
       if (typeof info.method !== 'string' || typeof info.path !== 'string') return []
+      // /health 是存活探測，不在 OpenAPI 契約內
+      if (info.path === '/health') return []
       return [{ handler, method: info.method, path: info.path }]
     })
     describe(`${file} (${name})`, () => {

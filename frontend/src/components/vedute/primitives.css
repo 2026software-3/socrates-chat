@@ -542,7 +542,7 @@ textarea.vedute-dialogue-input {
 }
 
 .vedute-toast {
-  @apply type-body z-50 flex min-h-13 items-center gap-3 rounded-sm border-ink bg-paper py-0.5 pl-4 pr-2 text-ink;
+  @apply type-body pointer-events-auto relative flex min-h-13 w-full max-w-toast items-center gap-3 rounded-sm border-ink bg-paper py-0.5 pl-4 pr-2 text-ink;
   animation: vedute-toast-enter var(--vedute-motion) both;
   border-width: var(--stroke-emphasis);
 }
@@ -551,18 +551,40 @@ textarea.vedute-dialogue-input {
   @apply pointer-events-none absolute inset-0.5 border border-ink-faint content-[''];
 }
 
-.vedute-toast[data-placement="viewport"] {
-  @apply fixed inset-x-4 md:inset-x-auto md:right-6 md:bottom-6 md:w-toast;
+.vedute-toast-slot {
+  @apply pointer-events-none absolute inset-x-0 bottom-full z-50 mb-3 flex flex-col items-end gap-2;
+}
+
+/* 共用通知的容器，會在頁面、視窗與 ToastSlot 之間搬動（toast-host.ts）；開頭幾項是還原 popover 的預設樣式。 */
+.vedute-toaster {
+  @apply pointer-events-none m-0 h-auto overflow-visible border-0 bg-transparent p-0 text-ink;
+}
+
+.vedute-toaster[data-place="slot"] {
+  @apply flex w-full justify-end empty:hidden;
+}
+
+.vedute-toaster[data-place="viewport"] {
+  @apply fixed inset-auto right-4 z-50 w-[calc(100vw---spacing(8))] md:right-6 md:bottom-6 md:w-toast;
+}
+
+.vedute-toaster[data-place="viewport"] .vedute-toast {
+  @apply max-w-none;
+}
+
+/* 視窗太高、右下放不下：排在視窗內容最後，捲動時貼在底部，捲到底就不會蓋到按鈕。 */
+.vedute-toaster[data-place="dialog"] {
+  @apply sticky bottom-0 z-10 flex w-full justify-end empty:hidden;
+}
+
+.vedute-toaster[data-moved] .vedute-toast:not([data-exiting]) {
+  animation: none;
 }
 
 @media (width < 48rem) {
-  .vedute-toast[data-placement="viewport"] {
+  .vedute-toaster[data-place="viewport"] {
     bottom: calc(var(--vedute-bottom-nav-height, var(--size-bottom-nav)) + --spacing(3) + env(safe-area-inset-bottom));
   }
-}
-
-.vedute-toast[data-placement="anchor"] {
-  @apply absolute right-0 bottom-full mb-3 w-full max-w-toast;
 }
 
 .vedute-button.vedute-toast-action {

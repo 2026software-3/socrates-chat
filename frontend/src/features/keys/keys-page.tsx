@@ -21,6 +21,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { UsagePanel } from '@/features/keys/usage-panel'
+import { useToast } from '@/components/vedute/toast-context'
 import { errorText, useI18n, useT, type MessageKey } from '@/i18n'
 import { api, isAbortError } from '@/lib/api'
 import { useAbortOnUnmount } from '@/lib/use-abort-on-unmount'
@@ -34,6 +35,7 @@ export function StatusBadge({ status }: { status: KeyStatus }) {
 
 export function KeysPage() {
   const t = useT()
+  const toast = useToast()
   const { lang } = useI18n()
   const providers = useFetch<AiProvider[]>('/api/teacher/ai-providers')
   const keys = useFetch<TeacherKey[]>('/api/teacher/keys')
@@ -45,7 +47,6 @@ export function KeysPage() {
   const [secret, setSecret] = useState('')
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState<unknown>()
-  const [notice, setNotice] = useState<string>()
 
   const [toReplace, setToReplace] = useState<TeacherKey>()
   const [replaceSecret, setReplaceSecret] = useState('')
@@ -65,11 +66,10 @@ export function KeysPage() {
     if (!provider || !secret.trim() || adding) return
     setAdding(true)
     setAddError(undefined)
-    setNotice(undefined)
     try {
       await api.post('/api/teacher/keys', { provider, key: secret })
       setSecret('')
-      setNotice(t('keys.add.done', { provider: nameOf(provider) }))
+      toast.success(t('keys.add.done', { provider: nameOf(provider) }))
       keys.reload()
     } catch (err) {
       setAddError(err)
@@ -85,7 +85,7 @@ export function KeysPage() {
     setReplaceError(undefined)
     try {
       await api.put(`/api/teacher/keys/${encodeURIComponent(toReplace.id)}`, { key: replaceSecret })
-      setNotice(t('keys.replace.done', { provider: nameOf(toReplace.provider) }))
+      toast.success(t('keys.replace.done', { provider: nameOf(toReplace.provider) }))
       const replaced = toReplace.id
       setResults((r) => {
         const next = { ...r }
@@ -191,7 +191,7 @@ export function KeysPage() {
         </div>
         <div aria-live="polite">
           {result === 'usable' ? (
-            <p role="status" className="text-sm text-green-700 dark:text-green-400">
+            <p role="status" className="type-note text-aerugo">
               {t('keys.test.usable')}
             </p>
           ) : result === 'connection_failed' ? (
@@ -266,11 +266,6 @@ export function KeysPage() {
             <Alert variant="destructive" role="alert">
               <AlertTitle>{errorText(t, addError)}</AlertTitle>
             </Alert>
-          ) : null}
-          {notice ? (
-            <p role="status" className="text-sm text-green-700 dark:text-green-400">
-              {notice}
-            </p>
           ) : null}
         </div>
       </form>

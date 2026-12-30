@@ -4,7 +4,7 @@ import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { RosterPage } from './roster-page'
 import { classroom, mockClassrooms, renderTeacherPage, ROOM_A, student } from './test-helpers'
-import { apiError, pageOf } from '@/test/render'
+import { apiError, findToast, pageOf } from '@/test/render'
 import { server } from '@/test/server'
 
 const id = '22222222-2222-4222-8222-222222222222'
@@ -42,7 +42,7 @@ describe('student number correction', () => {
       await userEvent.clear(input)
       await userEvent.type(input, '87654321b')
       await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
-      expect(await screen.findByText('學號已更正，已通知學生。')).toBeInTheDocument()
+      expect(await findToast('學號已更正，已通知學生。')).toBeInTheDocument()
       await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
       expect(await screen.findByText('87654321B')).toBeInTheDocument()
       expect(body).toEqual({ student_number: '87654321b' })

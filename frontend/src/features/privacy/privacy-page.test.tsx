@@ -45,6 +45,7 @@ describe('privacy page', () => {
     mockMe(null)
     renderApp(null, { route: '/privacy' })
     const section = (name: string) => within(screen.getByRole('region', { name }))
+    expect(section('教師看得到什麼').getByText(/自己教室裡已結束的活動對話.*已產生的邏輯樹/)).toBeInTheDocument()
     expect(section('教師看得到什麼').getByText(/個人練習.*看不到/)).toBeInTheDocument()
     expect(section('管理者看得到什麼').getByText(/資料庫和備份.*個人練習/)).toBeInTheDocument()
     expect(section('對話會送到哪裡').getByText(/教師為教室選定的 AI 供應商/)).toBeInTheDocument()

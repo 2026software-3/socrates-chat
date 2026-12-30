@@ -42,6 +42,11 @@ export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
   let failedPublish = false
   const error = (status: number, code: string) => HttpResponse.json({ error: { code, request_id: 'e2e-activities' } }, { status })
   worker.use(
+    http.get('/api/classrooms/:id', ({ params }) => {
+      const room = rooms.find((item) => item.id === params.id)
+      if (!room) return new HttpResponse(null, { status: 404 })
+      return HttpResponse.json({ ...room, student_count: 38, joined_count: 35, never_logged_in_count: 3 })
+    }),
     http.get('/api/classrooms', () => HttpResponse.json(rooms)),
     http.get('/api/topics', () => HttpResponse.json(topics)),
     http.get('/api/summaries', () => HttpResponse.json({ items: [], next_cursor: null })),

@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { TeacherTreeContext } from '@/features/chat/tree-place'
+import { useContext, type ReactNode } from 'react'
 import { cn } from 'cn'
 import type { KeyedNode } from '@/features/chat/argument-tree'
 import type { Thought } from '@/features/chat/argument-tree-thought'
@@ -39,10 +40,11 @@ export function RelationText({ node, parent, labelLang, visible = false }: { nod
 
 /** 原句。`brief` 時先顯示兩行。 */
 export function Quote({ thought, brief = false, children }: { thought: Thought; brief?: boolean; children?: ReactNode }) {
+  const teacher = useContext(TeacherTreeContext)
   const t = useT()
   return (
     <div className="-mt-px flex flex-col gap-1 border border-ink-faint bg-surface px-3 py-2.5 text-ink wrap-anywhere">
-      <p className="type-note text-ink-soft">{t(thought.bySocrates ? 'chat.tree.asked' : 'chat.tree.said', { count: thought.round })}</p>
+      <p className="type-note text-ink-soft">{t(thought.bySocrates ? 'chat.tree.asked' : teacher ? 'teacher.tree.said' : 'chat.tree.said', { count: thought.round })}</p>
       <blockquote className={cn('type-body whitespace-pre-wrap', brief && 'line-clamp-2')}>{thought.quote}</blockquote>
       <div className="-ml-4 flex flex-wrap">{children}<RoundLink thought={thought} /></div>
     </div>

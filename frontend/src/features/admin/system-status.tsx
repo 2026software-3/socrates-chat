@@ -1,6 +1,26 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
-import { ArrowRight } from 'lucide-react'
+import {
+  Activity,
+  AppWindow,
+  ArrowRight,
+  CircleCheck,
+  Clock,
+  Database,
+  FileX,
+  Fingerprint,
+  Flag,
+  LogIn,
+  Percent,
+  Server,
+  Sparkles,
+  TriangleAlert,
+  UserLock,
+  type LucideIcon,
+} from 'lucide-react'
+import { cn } from 'cn'
+import { useIconTooltip } from '@/components/vedute/icon-tooltip'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { AdminCard, AdminStatusBadge, type AdminTone } from '@/features/admin/admin-ui'
 import { healthOf, useBasicHealth, type Health } from '@/features/admin/basic-health'
 import type { AiStatus, SystemStatus } from '@/features/admin/diagnostics-model'
@@ -32,6 +52,12 @@ const AI_LABEL: Record<AiStatus, MessageKey> = {
   has_failures: 'admin.overview.ai.has_failures',
 }
 
+/** 正常只畫勾；失敗一定有警示圖示加文字；未知與沒有資料只有文字，不像正常也不像故障。 */
+type FactState = 'ok' | 'error' | 'warning' | 'unknown'
+
+const AI_STATE: Record<AiStatus, FactState> = { no_data: 'unknown', ok: 'ok', has_failures: 'warning' }
+const HEALTH_STATE: Record<Health, FactState> = { ok: 'ok', unavailable: 'error', unknown: 'unknown' }
+
 const HEALTH_LABEL: Record<Health, MessageKey> = {
   ok: 'admin.overview.state.ok',
   unavailable: 'admin.overview.state.unavailable',
@@ -54,6 +80,16 @@ const ATTENTION_LABEL: Record<AttentionKind, MessageKey> = {
   fingerprints: 'admin.health.activeFingerprints',
   accountLocks: 'admin.overview.accountLocks',
   loginFailures: 'admin.overview.loginFailures',
+}
+
+const ATTENTION_ICON: Record<AttentionKind, LucideIcon> = {
+  services: Server,
+  complaints: Flag,
+  aiFailures: Sparkles,
+  invalidOutputs: FileX,
+  fingerprints: Fingerprint,
+  accountLocks: UserLock,
+  loginFailures: LogIn,
 }
 
 export function SystemStatusCard({
@@ -79,7 +115,11 @@ export function SystemStatusCard({
     health?.stats_available && stats && health.open_complaints != null && health.active_error_fingerprints != null,
   )
   const requests = health?.requests
-  const noData = t('admin.health.noData')
+  const noData = <span className="text-ink-soft">{t('admin.health.noData')}</span>
+  const service = health ? healthOf(status?.service ?? 'ok') : (basic?.service ?? 'unknown')
+  const database = health
+    ? health.database.status === 'healthy' ? 'ok' : 'unavailable'
+    : (basic?.database ?? 'unknown')
 
   return (
     <section aria-label={t('admin.health.overall')}>
@@ -102,30 +142,26 @@ export function SystemStatusCard({
               </Link>
             ) : null}
           </div>
-          <dl className="type-note flex flex-wrap gap-x-5 gap-y-1 text-ink-soft tabular-nums">
-            <Fact label={t('admin.overview.service')}>
-              {t(HEALTH_LABEL[health ? healthOf(status?.service ?? 'ok') : (basic?.service ?? 'unknown')])}
-            </Fact>
-            <Fact label={t('admin.overview.database')}>
-              {t(HEALTH_LABEL[
-                health
-                  ? health.database.status === 'healthy' ? 'ok' : 'unavailable'
-                  : (basic?.database ?? 'unknown')
-              ])}
-            </Fact>
-            {stats ? <Fact label={t('admin.overview.ai')}>{t(AI_LABEL[stats.ai_status])}</Fact> : null}
+          <div className="type-note flex flex-col gap-x-5 gap-y-2 text-ink-soft lg:flex-row">
+            <dl className="flex flex-wrap gap-x-5 gap-y-1">
+              <StateFact icon={AppWindow} label={t('admin.overview.service')} state={HEALTH_STATE[service]} text={t(HEALTH_LABEL[service])} />
+              <StateFact icon={Database} label={t('admin.overview.database')} state={HEALTH_STATE[database]} text={t(HEALTH_LABEL[database])} />
+              {stats ? (
+                <StateFact icon={Sparkles} label={t('admin.overview.ai')} state={AI_STATE[stats.ai_status]} text={t(AI_LABEL[stats.ai_status])} />
+              ) : null}
+            </dl>
             {health?.stats_available ? (
-              <>
-                <Fact label={t('admin.health.requests')}>{requests ? number.format(requests.total) : noData}</Fact>
-                <Fact label={t('admin.health.errorRatio')}>
+              <dl className="flex flex-wrap gap-x-5 gap-y-1 tabular-nums lg:border-l lg:border-ink-faint lg:pl-5">
+                <Fact icon={Activity} label={t('admin.health.requests')}>{requests ? number.format(requests.total) : noData}</Fact>
+                <Fact icon={Percent} label={t('admin.health.errorRatio')}>
                   {requests ? percent.format(requests.error_5xx_ratio) : noData}
                 </Fact>
-                <Fact label={t('admin.health.p95')}>
+                <Fact icon={Clock} label={t('admin.health.p95')}>
                   {requests ? t('admin.health.p95Value', { ms: number.format(requests.p95_ms) }) : noData}
                 </Fact>
-              </>
+              </dl>
             ) : null}
-          </dl>
+          </div>
           {health && !health.stats_available ? (
             <p className="type-note text-ink-soft">{t('admin.health.statsUnavailable')}</p>
           ) : null}
@@ -145,10 +181,9 @@ export function SystemStatusCard({
                         })
                       : item.kind === 'aiFailures' && stats
                         ? t('admin.overview.aiCalls', { count: number.format(stats.ai_calls) })
-                        : item.kind === 'invalidOutputs'
-                          ? t('admin.overview.invalidOutputsNote')
-                          : undefined
+                        : undefined
                   }
+                  hint={item.kind === 'invalidOutputs' ? t('admin.overview.invalidOutputsNote') : undefined}
                   to={attentionLink(item.kind, since)}
                   count={number.format(item.count)}
                 />
@@ -179,11 +214,51 @@ function Headline({ health, now, idle }: { health: HealthView; now: number; idle
   )
 }
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
+/** 代表 AI 的星光用龐貝藍，其餘淡墨（DESIGN.md「圖示」）。 */
+function FactIcon({ icon: Icon, className }: { icon: LucideIcon; className?: string }) {
   return (
-    <div className="flex gap-1.5">
-      <dt>{label}</dt>
+    <Icon
+      className={cn('size-4 shrink-0', Icon === Sparkles ? 'text-caeruleum' : 'text-ink-soft', className)}
+      strokeWidth={1.5}
+      aria-hidden="true"
+    />
+  )
+}
+
+function Fact({ icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <dt className="flex items-center gap-1.5">
+        <FactIcon icon={icon} />
+        {label}
+      </dt>
       <dd className="text-ink">{children}</dd>
+    </div>
+  )
+}
+
+const STATE_COLOR: Record<FactState, string> = {
+  ok: 'text-aerugo',
+  error: 'text-error',
+  warning: 'text-ochra',
+  unknown: 'text-ink-soft',
+}
+
+function StateFact({ icon, label, state, text }: { icon: LucideIcon; label: string; state: FactState; text: string }) {
+  const { handlers, tooltip } = useIconTooltip(state === 'ok' ? text : undefined, {})
+  const failed = state === 'error' || state === 'warning'
+  return (
+    <div data-fact-state={state} className="flex items-center gap-1.5" {...handlers}>
+      <dt className="flex items-center gap-1.5">
+        <FactIcon icon={icon} />
+        {label}
+      </dt>
+      <dd className={cn('flex items-center gap-1', STATE_COLOR[state])}>
+        {state === 'ok' ? <CircleCheck className="size-4 shrink-0 text-aerugo" strokeWidth={1.5} aria-hidden="true" /> : null}
+        {failed ? <TriangleAlert className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" /> : null}
+        <span className={state === 'ok' ? 'sr-only' : undefined}>{text}</span>
+      </dd>
+      {tooltip}
     </div>
   )
 }
@@ -209,29 +284,43 @@ function attentionLink(kind: AttentionKind, since: string): string {
   }
 }
 
+/** 連結用 `after:` 蓋滿整列，說明圖示是它的兄弟、疊在上面：整列可點，按鈕也不會巢狀在連結裡。 */
 function AttentionRow({
   item,
   count,
   detail,
+  hint,
   to,
 }: {
   item: AttentionItem
   count: string
   detail?: string
+  hint?: string
   to: string
 }) {
   const t = useT()
+  const label = t(ATTENTION_LABEL[item.kind])
   return (
-    <Link
-      to={to}
-      className="flex h-full min-h-14 items-center gap-4 px-5 py-2.5 text-ink no-underline hover:bg-paper-lit focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-chalk"
-    >
-      <span className="type-h2 min-w-9 shrink-0 tabular-nums">{count}</span>
-      <span className="min-w-0 flex-1">
-        <span className="type-body-strong block">{t(ATTENTION_LABEL[item.kind])}</span>
-        {detail ? <span className="type-note block text-ink-soft">{detail}</span> : null}
-      </span>
+    <div className="relative flex h-full min-h-14 items-center gap-4 px-5 py-2.5 text-ink hover:bg-paper-lit">
+      <div className="flex min-w-0 flex-1 items-center">
+        <Link
+          to={to}
+          className="flex min-w-0 items-center gap-4 text-ink no-underline outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-chalk"
+        >
+          <span className="type-h2 min-w-9 shrink-0 tabular-nums">{count}</span>
+          <span className="flex min-w-0 items-start gap-2">
+            <FactIcon icon={ATTENTION_ICON[item.kind]} className="mt-1.25" />
+            <span className="min-w-0">
+              <span className="type-body-strong block">{label}</span>
+              {detail ? <span className="type-note block text-ink-soft">{detail}</span> : null}
+            </span>
+          </span>
+        </Link>
+        {hint ? (
+          <InfoHint label={t('common.hint.about', { topic: label })} className="relative z-1">{hint}</InfoHint>
+        ) : null}
+      </div>
       <ArrowRight className="size-4 shrink-0 text-chalk" strokeWidth={1.5} aria-hidden="true" />
-    </Link>
+    </div>
   )
 }

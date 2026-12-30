@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ResetPasswordDialog, TemporaryPasswordDialog } from '@/features/admin/reset-password-dialog'
+import { useToast } from '@/components/vedute/toast-context'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { LIMITS } from '@/lib/limits'
@@ -16,6 +17,7 @@ import type { AdminList } from '@/lib/types'
 
 export function AdminsPage() {
   const t = useT()
+  const toast = useToast()
   const { lang } = useI18n()
   const auth = useAuth()
   const { data, error, loading, reload } = useFetch<AdminList>('/api/admin/admins')
@@ -24,7 +26,6 @@ export function AdminsPage() {
   const [email, setEmail] = useState('')
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState<unknown>()
-  const [notice, setNotice] = useState<string>()
   const [issued, setIssued] = useState<{ label: string; password: string }>()
   const [toReset, setToReset] = useState<string>()
 
@@ -42,7 +43,6 @@ export function AdminsPage() {
     if (!value || adding) return
     setAdding(true)
     setAddError(undefined)
-    setNotice(undefined)
     try {
       const res = await api.post<{ email: string; temporary_password: string | null }>('/api/admin/admins', {
         email: value,
@@ -51,7 +51,7 @@ export function AdminsPage() {
       if (res.temporary_password) {
         setIssued({ label: res.email, password: res.temporary_password })
       } else {
-        setNotice(t('admin.admins.promoted', { email: res.email }))
+        toast.success(t('admin.admins.promoted', { email: res.email }))
       }
       reload()
     } catch (err) {
@@ -87,11 +87,6 @@ export function AdminsPage() {
           <Alert variant="destructive" role="alert">
             <AlertTitle>{errorText(t, addError)}</AlertTitle>
           </Alert>
-        ) : null}
-        {notice ? (
-          <p role="status" className="text-sm text-green-700 dark:text-green-400">
-            {notice}
-          </p>
         ) : null}
       </div>
 

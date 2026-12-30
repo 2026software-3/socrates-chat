@@ -1,7 +1,6 @@
 import { Archive, ArchiveRestore, ArrowRight, Check, Clock, Eye, Lock, MessageSquare, Pencil, School, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { toast } from 'sonner'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
@@ -13,6 +12,7 @@ import { ConversationStamp } from '@/features/chat/conversation-stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
+import { useToast } from '@/components/vedute/toast-context'
 import { formatRelativeDay } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError, isInvalidCursor } from '@/lib/api'
@@ -69,6 +69,7 @@ function ConversationList({ archived, cursor, onNext, onPrevious, onRestart }: C
   const query = new URLSearchParams({ language: lang })
   if (archived) query.set('archived', 'true')
   if (cursor) query.set('cursor', cursor)
+  const toast = useToast()
   const { data, error, loading, reload } = useFetch<PageResult<Conversation>>(`/api/conversations?${query}`)
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
   const [target, setTarget] = useState<Conversation>()

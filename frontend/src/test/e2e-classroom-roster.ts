@@ -37,6 +37,11 @@ function error(status: number, code: string) {
 
 export function mockClassroomRoster(worker: SetupWorker, scenario: 'roster' | 'error-then-empty', admin: boolean) {
   worker.use(
+    http.get('/api/classrooms/:id', ({ params }) => {
+      const room = rooms.find((item) => item.id === params.id)
+      if (!room) return new HttpResponse(null, { status: 404 })
+      return HttpResponse.json({ ...room, ...(room.is_archived ? { student_count: 1, joined_count: 1, never_logged_in_count: 0 } : { student_count: 3, joined_count: 2, never_logged_in_count: 1 }) })
+    }),
     http.get('/api/classrooms', () => HttpResponse.json(rooms)),
     http.get('/api/dashboard/class', ({ request }) => {
       const active = new URL(request.url).searchParams.get('classroom_id') === ROSTER_ROOM

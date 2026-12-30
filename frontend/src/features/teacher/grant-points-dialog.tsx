@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
-import { toast } from 'sonner'
 import { Alert } from '@/components/vedute/alert'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { Field } from '@/components/vedute/field'
+import { useToast } from '@/components/vedute/toast-context'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 import type { StudentRow } from '@/lib/types'
@@ -13,6 +13,7 @@ export function GrantPointsDialog({ student, onClose }: {
   onClose: () => void
 }) {
   const t = useT()
+  const toast = useToast()
   const [points, setPoints] = useState('')
   const [reason, setReason] = useState('')
   const [reviewing, setReviewing] = useState(false)
