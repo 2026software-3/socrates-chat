@@ -139,3 +139,17 @@ pub async fn delete_sessions_except(
     .await?;
     Ok(())
 }
+
+/// 只保留 `keep` 這個 session，使用者的其他登入全部失效。
+pub async fn delete_other_sessions(
+    conn: impl sqlx::PgExecutor<'_>,
+    user_id: Uuid,
+    keep: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND id <> $2")
+        .bind(user_id)
+        .bind(keep)
+        .execute(conn)
+        .await?;
+    Ok(())
+}

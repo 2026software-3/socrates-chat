@@ -1,14 +1,17 @@
 use axum::{
+    Json,
     extract::{Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
 use chrono::Utc;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    CurrentUser, cookie_from_headers, hash_token, new_token, preferred_language, session_cookie,
+    CurrentUser, cookie_from_headers, hash_token, new_token,
+    password_handlers::{ConfirmPasswordBody, confirm_password},
+    preferred_language, session_cookie,
     store::{self, SESSION_ABSOLUTE_TTL},
     token_from_headers,
 };
@@ -201,30 +204,43 @@ fn link_redirect(state: &AppState, query: &str) -> Response {
     Redirect::to(&format!("{}/account?{query}", state.config.app_base_url)).into_response()
 }
 
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct LinkStartResponse {
+    /// Google 授權頁；前端以整頁導向前往。
+    authorize_url: String,
+}
+
 #[utoipa::path(
-    get,
+    post,
     path = "/api/auth/google/link",
     tag = "auth",
-    summary = "學生連結 Google 帳號：導向 Google 授權頁（回呼後導回 /account?link=ok 或 ?link_error=code）",
+    summary = "學生連結 Google 帳號：確認目前密碼後回傳 Google 授權頁（回呼後導回 /account?link=ok 或 ?link_error=code）",
+    request_body = ConfirmPasswordBody,
     responses(
-        (status = 303, description = "重新導向到 Google"),
-        (status = 403, description = "沒有學號的帳號不能連結")
+        (status = 200, description = "只能在這次登入中完成", body = LinkStartResponse),
+        (status = 400, description = "invalid_current_password", body = crate::error::ErrorBody),
+        (status = 403, description = "沒有學號的帳號不能連結", body = crate::error::ErrorBody),
+        (status = 429, description = "too_many_attempts：與更改密碼共用錯誤次數", body = crate::error::ErrorBody),
+        (status = 502, description = "google_unavailable", body = crate::error::ErrorBody)
     )
 )]
 pub(crate) async fn link_start(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
-) -> Result<Response, ApiError> {
-    let is_student: bool =
-        sqlx::query_scalar("SELECT student_id IS NOT NULL FROM users WHERE id = $1")
-            .bind(user.id)
-            .fetch_one(&state.pool)
-            .await?;
-    if !is_student {
+    CurrentUser {
+        user, session_id, ..
+    }: CurrentUser,
+    Json(body): Json<ConfirmPasswordBody>,
+) -> Result<Json<LinkStartResponse>, ApiError> {
+    if !store::has_student_number(&state.pool, user.id).await? {
         return Err(ApiError::no_permission());
     }
+    confirm_password(&state, user.id, body.current_password).await?;
     let Ok(req) = state.identity.start().await else {
-        return Ok(link_redirect(&state, "link_error=link_failed"));
+        return Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "google_unavailable",
+            "暫時無法連線到 Google",
+        ));
     };
     store::save_link_state(
         &state.pool,
@@ -232,22 +248,17 @@ pub(crate) async fn link_start(
         &req.nonce,
         &req.pkce_verifier,
         user.id,
+        session_id,
     )
     .await?;
-    Ok(Redirect::to(&req.url).into_response())
+    Ok(Json(LinkStartResponse {
+        authorize_url: req.url,
+    }))
 }
 
-/// 連結流程的回呼：必須仍是發起連結的那位學生（同一個 session），信箱必須由 Google 驗證過。
+/// 連結流程的回呼：必須仍是發起連結的那次登入（同一個 session），信箱必須由 Google 驗證過。
 async fn finish_link(state: &AppState, headers: &HeaderMap, p: CallbackParams) -> Response {
     let fail = |code: &str| link_redirect(state, &format!("link_error={code}"));
-    // state 一律取出並刪除（單次使用），即使 Google 回報了錯誤
-    let stored = match p.state.as_deref() {
-        Some(s) => store::take_login_state(&state.pool, s, Utc::now())
-            .await
-            .ok()
-            .flatten(),
-        None => None,
-    };
     let current = match token_from_headers(headers) {
         Some(t) => store::find_active_session(&state.pool, &hash_token(t), Utc::now())
             .await
@@ -255,12 +266,20 @@ async fn finish_link(state: &AppState, headers: &HeaderMap, p: CallbackParams) -
             .flatten(),
         None => None,
     };
+    // state 一律取出並刪除（單次使用），即使 Google 回報了錯誤
+    let stored = match p.state.as_deref() {
+        Some(s) => {
+            let session = current.as_ref().map(|c| c.session.id);
+            store::take_link_state(&state.pool, s, session, Utc::now())
+                .await
+                .ok()
+                .flatten()
+        }
+        None => None,
+    };
     let (Some(stored), Some(current)) = (stored, current) else {
         return fail("invalid_state");
     };
-    if stored.link_user_id != Some(current.user.id) {
-        return fail("invalid_state");
-    }
     if let Some(err) = p.error {
         return fail(if err == "access_denied" {
             "access_denied"
@@ -286,12 +305,15 @@ async fn finish_link(state: &AppState, headers: &HeaderMap, p: CallbackParams) -
         let outcome = store::link_google(
             &mut tx,
             current.user.id,
+            current.session.id,
             &identity.sub,
             &identity.email,
             &state.config.admin_emails,
         )
         .await?;
         if matches!(outcome, store::LinkOutcome::Linked) {
+            // 登入方式改變：其他裝置要重新登入
+            store::delete_other_sessions(&mut *tx, current.user.id, current.session.id).await?;
             // 稽核只記帳號 ID，不記信箱
             audit::record(
                 &mut tx,
@@ -310,6 +332,7 @@ async fn finish_link(state: &AppState, headers: &HeaderMap, p: CallbackParams) -
     match linked {
         Ok(store::LinkOutcome::Linked) => link_redirect(state, "link=ok"),
         Ok(store::LinkOutcome::InUse) => fail("email_in_use"),
+        Ok(store::LinkOutcome::SessionEnded) => fail("invalid_state"),
         Ok(store::LinkOutcome::NotStudent) => fail("link_failed"),
         Err(_) => fail("link_failed"),
     }
@@ -319,20 +342,31 @@ async fn finish_link(state: &AppState, headers: &HeaderMap, p: CallbackParams) -
     delete,
     path = "/api/me/google-link",
     tag = "auth",
-    summary = "取消連結 Google 帳號（清除信箱；學號與密碼照舊可登入）",
+    summary = "確認目前密碼後取消連結 Google 帳號（清除信箱；學號與密碼照舊可登入）",
+    request_body = ConfirmPasswordBody,
     responses(
-        (status = 204, description = "已取消"),
-        (status = 403, description = "沒有學號的帳號不能操作")
+        (status = 204, description = "已取消，其他 session 失效"),
+        (status = 400, description = "invalid_current_password", body = crate::error::ErrorBody),
+        (status = 403, description = "沒有學號的帳號不能操作", body = crate::error::ErrorBody),
+        (status = 429, description = "too_many_attempts：與更改密碼共用錯誤次數", body = crate::error::ErrorBody)
     )
 )]
 pub(crate) async fn unlink_google(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser {
+        user, session_id, ..
+    }: CurrentUser,
+    Json(body): Json<ConfirmPasswordBody>,
 ) -> Result<StatusCode, ApiError> {
+    if !store::has_student_number(&state.pool, user.id).await? {
+        return Err(ApiError::no_permission());
+    }
+    confirm_password(&state, user.id, body.current_password).await?;
     let mut tx = state.pool.begin().await?;
     if !store::unlink_google(&mut *tx, user.id).await? {
         return Err(ApiError::no_permission());
     }
+    store::delete_other_sessions(&mut *tx, user.id, session_id).await?;
     audit::record(
         &mut tx,
         AuditEntry::new(user.id, AuditAction::UnlinkGoogle, &user.id.to_string()),
