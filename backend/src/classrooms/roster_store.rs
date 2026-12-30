@@ -6,12 +6,30 @@ use uuid::Uuid;
 
 use crate::auth::store::display_name_sql;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enrollment {
+    Added,
+    Existing,
+    /// 教室的建立者不能以學生身分加入自己的教室（S-01.4）。
+    ClassroomOwner,
+}
+
 /// 將學生帳號加入教室；相同帳號在同一教室只保留一列。
 pub async fn add_user(
     conn: &mut PgConnection,
     classroom_id: Uuid,
     user_id: Uuid,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Enrollment, sqlx::Error> {
+    let owns_classroom: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM classrooms WHERE id = $1 AND created_by = $2)",
+    )
+    .bind(classroom_id)
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if owns_classroom {
+        return Ok(Enrollment::ClassroomOwner);
+    }
     let result = sqlx::query(
         "INSERT INTO enrollments (classroom_id, user_id, student_id)
          SELECT $1, id, student_id FROM users WHERE id = $2 ON CONFLICT DO NOTHING",
@@ -20,7 +38,11 @@ pub async fn add_user(
     .bind(user_id)
     .execute(conn)
     .await?;
-    Ok(result.rows_affected() > 0)
+    Ok(if result.rows_affected() > 0 {
+        Enrollment::Added
+    } else {
+        Enrollment::Existing
+    })
 }
 
 /// 以學號找既有帳號並鎖住，確保同時匯入時不會建立重複帳號。

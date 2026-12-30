@@ -27,7 +27,6 @@ macro_rules! eligible_sql {
     () => { "
     c.status = 'ended'
     AND u.disabled_at IS NULL AND NOT u.is_admin
-    AND NOT EXISTS (SELECT 1 FROM teachers t WHERE t.email = u.email)
     AND (c.classroom_id IS NULL OR (
         EXISTS (SELECT 1 FROM classrooms cl WHERE cl.id = c.classroom_id AND NOT cl.is_archived)
         AND EXISTS (SELECT 1 FROM enrollments e WHERE e.classroom_id = c.classroom_id AND e.user_id = c.user_id)

@@ -20,7 +20,7 @@ const bookGrid = 'grid grid-cols-1 gap-4 @2xl:grid-cols-2'
 
 export function RecommendationsPanel(props: Props) {
   const auth = useAuth()
-  if (auth.status !== 'authed' || !auth.me.roles.student || auth.me.roles.teacher || auth.me.is_admin) return null
+  if (auth.status !== 'authed' || !auth.me.roles.student || auth.me.is_admin) return null
   return <StudentRecommendations key={props.conversationId} {...props} />
 }
 
