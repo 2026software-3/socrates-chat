@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
-import { usePollJob, usePollState } from '@/lib/ai-jobs'
+import { usePollJob, usePollState, type ActiveJob } from '@/lib/ai-jobs'
 import type { PollSpec } from '@/lib/poll-store'
-import type { ActiveJob } from './active-jobs'
 
 type JobDetail = { status: string; error_code?: string; error_target?: string | null }
 export type JobOutcome = { ok: true } | { ok: false; error: unknown }

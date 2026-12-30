@@ -1,8 +1,8 @@
 import { useInterval } from '@/lib/use-interval'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { toast } from 'sonner'
 import { Skeleton } from '@/components/vedute/skeleton'
+import { useToast } from '@/components/vedute/toast-context'
 import { jobPath, useActiveJobs, type ActiveJob } from '@/features/jobs/active-jobs'
 import { useT, type MessageKey, type TFunction } from '@/i18n'
 
@@ -21,24 +21,35 @@ function useNow(active: boolean) {
   return now
 }
 
+const noticePrefix = (path: string) => `job:${path}:`
+/** 同一件工作重做一次也是同一個 id，舊的失敗通知才會被新的結果取代。 */
+const noticeId = (job: ActiveJob) => `${noticePrefix(jobPath(job))}${job.kind}:${JSON.stringify(job.scope)}`
+
 function useFinishedToasts(jobs: ActiveJob[], pathname: string) {
   const t = useT()
+  const toast = useToast()
   const navigate = useNavigate()
   const seen = useRef<Map<string, ActiveJob['status']>>(new Map())
 
   useEffect(() => {
+    // 已經到了那一頁，結果就在眼前
+    toast.dismiss((id) => String(id).startsWith(noticePrefix(pathname)))
     for (const job of jobs) {
       const before = seen.current.get(job.id)
       seen.current.set(job.id, job.status)
-      if (before !== 'pending' || job.status === 'pending') continue
+      if (job.status === 'pending') {
+        if (before !== 'pending') toast.dismiss(noticeId(job))
+        continue
+      }
+      if (before !== 'pending') continue
       const path = jobPath(job)
       if (pathname === path) continue
       const name = jobName(t, job)
-      const action = { label: t('jobs.open'), onClick: () => void navigate(path) }
-      if (job.status === 'ready') toast.success(t('jobs.done', { name }), { action })
-      else toast.error(t('jobs.failed', { name }), { action })
+      const options = { id: noticeId(job), background: true, action: { label: t('jobs.open'), onClick: () => void navigate(path) } }
+      if (job.status === 'ready') toast.success(t('jobs.done', { name }), options)
+      else toast.error(t('jobs.failed', { name }), options)
     }
-  }, [jobs, pathname, t, navigate])
+  }, [jobs, pathname, t, navigate, toast])
 }
 
 export function AiJobsIndicator() {

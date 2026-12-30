@@ -313,7 +313,7 @@ describe('ConversationPage: loading', () => {
   it('keeps the privacy notice behind a lock icon that opens on tap or focus', async () => {
     mockDetail(makeDetail())
     renderPage()
-    const notice = '教師可以看到你在活動中的對話內容與學習總結；個人練習不會被看到。'
+    const notice = '教師可查看已結束的活動對話、學習總結和已產生的邏輯樹。個人練習不開放。'
     const lock = await screen.findByRole('button', { name: '隱私說明' })
     expect(lock).toHaveAttribute('data-vedute-info-hint', 'privacy')
     expect(screen.queryByText(notice)).not.toBeInTheDocument()
@@ -882,7 +882,7 @@ describe('ConversationPage: suggest end', () => {
 
 describe('ConversationPage: ending', () => {
   const endedAt = '2026-03-07T06:00:00Z'
-  const notice = '授課教師可查看本次完整對話與摘要'
+  const notice = '授課教師可查看完整對話、摘要和已產生的邏輯樹'
 
   // 另一個分頁先多聊一回合再結束；這個分頁還停在舊內容
   function mockEndedElsewhere({ failures = 0 } = {}) {

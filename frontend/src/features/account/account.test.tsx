@@ -82,6 +82,27 @@ function mockStaffProfileApi(roles: Partial<Roles>, initial: string | null) {
   return patches
 }
 
+describe('student number on the profile', () => {
+  it('shows the student’s own number as read-only text', async () => {
+    await openStudent({ student_number: '12345678A' })
+    expect(screen.getByText('學號')).toBeVisible()
+    expect(screen.getByText('12345678A')).toBeVisible()
+    expect(screen.queryByDisplayValue('12345678A')).toBeNull()
+  })
+
+  it.each([null, undefined])('omits the row when the number is %s', async (student_number) => {
+    await openStudent({ student_number })
+    expect(screen.queryByText('學號')).toBeNull()
+    expect(screen.queryByText('null')).toBeNull()
+  })
+
+  it.each(['teacher', 'admin'] as const)('omits the number from the %s account', async (role) => {
+    await openStaff({ [role]: true }, { student_number: '12345678A' })
+    expect(screen.queryByText('學號')).toBeNull()
+    expect(screen.queryByText('12345678A')).toBeNull()
+  })
+})
+
 describe('the account page for teachers and admins (Vedute layout)', () => {
   it.each<[string, Partial<Roles>, string]>([
     ['a teacher', { teacher: true }, '教師'],
@@ -301,7 +322,7 @@ describe('the account page for teachers and admins (Vedute layout)', () => {
     noChangeButton()
     expect(screen.queryByLabelText('目前密碼')).not.toBeInTheDocument()
     expect(within(securitySection()).queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.queryAllByRole('alert').map((el) => el.textContent)).toEqual([''])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it.each([
@@ -494,7 +515,7 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(screen.queryByText(/規則待確認/)).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '說明' }))
     expect((await screen.findAllByText('公開功能還沒開放，目前所有資料只有你自己看得到。')).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/個人練習與進行中的對話不會顯示給教師/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/已產生的邏輯樹。個人練習和進行中的對話不開放/).length).toBeGreaterThan(0)
     await userEvent.keyboard('{Escape}')
 
     const displayNameSwitch = screen.getByRole('switch', { name: '顯示名稱' })
@@ -534,7 +555,7 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(screen.getByRole('button', { name: '編輯顯示名稱' })).toBeInTheDocument()
     noChangeButton()
     expect(within(screen.getByRole('region', { name: '安全設定' })).getByText('這個帳號不能在這裡更改密碼。')).toBeInTheDocument()
-    expect(screen.queryAllByRole('alert').map((el) => el.textContent)).toEqual([''])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('explains it to a student who is also a teacher, too', async () => {

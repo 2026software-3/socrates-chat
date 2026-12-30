@@ -318,7 +318,7 @@ describe('Toast', () => {
     const leaving = container.querySelector('.vedute-toast')!
     expect(leaving).toHaveAttribute('inert')
     expect(leaving).toHaveTextContent('Copying')
-    expect(screen.getByRole('alert')).toBeEmptyDOMElement()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     const animationEnd = 'AnimationEvent' in window ? 'animationend' : 'webkitAnimationEnd'
     fireEvent(leaving, Object.assign(new Event(animationEnd, { bubbles: true }), {
       animationName: 'vedute-toast-exit',

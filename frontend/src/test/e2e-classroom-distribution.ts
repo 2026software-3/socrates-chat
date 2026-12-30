@@ -41,8 +41,17 @@ const activities: ActivityDistribution[] = [
 export function mockClassroomDistribution(worker: SetupWorker, scenario: string, admin: boolean) {
   mockClassroomActivities(worker, 'management')
   let registered = false
-  const ready = () => sessionStorage.getItem('e2e-distribution-job') === 'ready'
+  const jobStatus = () => {
+    const status = sessionStorage.getItem('e2e-distribution-job')
+    return status === 'ready' || status === 'failed' ? status : 'pending'
+  }
   const error = (status: number, code: string) => HttpResponse.json({ error: { code, request_id: 'e2e-distribution' } }, { status })
+
+  const job = (): ActiveJob => ({
+    id: 'e2e-regroup', kind: 'regroup', status: jobStatus(), label_key: 'jobs.regroup',
+    scope: { classroom_id: ACTIVITY_ROOM, activity_id: DISTRIBUTION_ACTIVITY, topic_id: DISTRIBUTION_TOPIC },
+    started_at: '2026-11-02T01:00:00Z', finished_at: jobStatus() !== 'pending' ? '2026-11-02T01:01:00Z' : null, retryable: false,
+  })
 
   worker.use(
     http.get('/api/dashboard/class', async ({ request }) => {
@@ -75,7 +84,7 @@ export function mockClassroomDistribution(worker: SetupWorker, scenario: string,
       if (scenario === 'many-claims') {
         return HttpResponse.json({ ...dashboard, students_total: 40, completed: 34, students_participating: 34, activities: [{ ...first, topics: [manyClaimsTopic, secondTopic] }] })
       }
-      const updated = registered && ready()
+      const updated = registered && jobStatus() === 'ready'
       return HttpResponse.json({ ...dashboard, completed: 18, students_participating: 14, activities: [
         { ...first, topics: [{ ...firstTopic, ungrouped: updated ? 0 : 2 }, secondTopic] }, second,
       ] })
@@ -88,13 +97,9 @@ export function mockClassroomDistribution(worker: SetupWorker, scenario: string,
       registered = true
       return HttpResponse.json({ job_id: 'e2e-regroup', status: 'pending' }, { status: 202 })
     }),
-    http.get('/api/ai-jobs/active', () => {
-      const job: ActiveJob = {
-        id: 'e2e-regroup', kind: 'regroup', status: ready() ? 'ready' : 'pending', label_key: 'jobs.regroup',
-        scope: { classroom_id: ACTIVITY_ROOM, activity_id: DISTRIBUTION_ACTIVITY, topic_id: DISTRIBUTION_TOPIC },
-        started_at: '2026-11-02T01:00:00Z', finished_at: ready() ? '2026-11-02T01:01:00Z' : null, retryable: false,
-      }
-      return HttpResponse.json({ jobs: registered ? [job] : [] })
-    }),
+    http.get('/api/ai-jobs/e2e-regroup', () => HttpResponse.json({
+      ...job(), error_code: jobStatus() === 'failed' ? 'ai_unavailable' : null,
+    })),
+    http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: registered ? [job()] : [] })),
   )
 }

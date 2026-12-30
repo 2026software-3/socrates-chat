@@ -1,4 +1,4 @@
-import { ArrowRight, CircleCheck, LockKeyhole, MessageCircle, Users, type LucideIcon } from 'lucide-react'
+import { ArrowRight, CircleCheck, LockKeyhole, MessageCircle, UserCheck, UserMinus, Users, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { ActivityBooksButton } from '@/features/books/book-list'
 import { Link, useLocation, useMatch, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -22,7 +22,7 @@ import { ClassroomRoster } from '@/features/teacher/roster-page'
 import { SummaryCard, SummaryFeedback } from '@/features/teacher/summaries-page'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
-import type { Activity, Classroom, ClassDashboard, Page as PageResult, TeacherSummary, Topic, TopicDistribution, TopicParticipation } from '@/lib/types'
+import type { Activity, Classroom, ClassroomDetail, ClassDashboard, Page as PageResult, TeacherSummary, Topic, TopicDistribution, TopicParticipation } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
 function DistributionFeedback({
@@ -115,10 +115,31 @@ function WithClassroom({ children }: { children: (classroom: Classroom) => React
 }
 
 export function ClassroomPage() {
-  return <WithClassroom>{(classroom) => <ClassroomBody key={classroom.id} classroom={classroom} />}</WithClassroom>
+  const { classroomId = '' } = useParams()
+  return <ClassroomBody key={classroomId} classroomId={classroomId} />
 }
 
-function ClassroomBody({ classroom }: { classroom: Classroom }) {
+function ClassroomBody({ classroomId }: { classroomId: string }) {
+  const t = useT()
+  const base = useClassroomsBase()
+  const room = useFetch<ClassroomDetail>(`/api/classrooms/${encodeURIComponent(classroomId)}`)
+  if (room.error?.status === 404) {
+    return (
+      <Page title={t('error.not_found')}>
+        <Link to={base} className="underline">{t('classrooms.backToList')}</Link>
+      </Page>
+    )
+  }
+  if (!room.data) {
+    return room.error ? <ErrorBlock error={room.error} onRetry={room.reload} /> : <LoadingBlock />
+  }
+  return <ClassroomContent classroom={room.data} room={room} />
+}
+
+function ClassroomContent({ classroom, room }: {
+  classroom: ClassroomDetail
+  room: ReturnType<typeof useFetch<ClassroomDetail>>
+}) {
   const t = useT()
   const base = useClassroomsBase()
   const navigate = useNavigate()
@@ -139,6 +160,12 @@ function ClassroomBody({ classroom }: { classroom: Classroom }) {
     else if (value === 'activities') void navigate(detail)
   }
 
+  const counts = [
+    { icon: Users, label: t('dashboard.class.classroomStudentsTotal'), value: classroom.student_count },
+    { icon: UserCheck, label: t('classrooms.joined'), value: classroom.joined_count },
+    { icon: UserMinus, label: t('classrooms.neverLoggedIn'), value: classroom.never_logged_in_count },
+  ]
+
   return (
     <Page
       title={classroom.name}
@@ -158,40 +185,26 @@ function ClassroomBody({ classroom }: { classroom: Classroom }) {
           </VeduteAlert>
         ) : null}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {isAdmin ? (
-            stats.loading && !stats.data ? (
-              <SkeletonRegion loadingLabel={t('common.loading')} className="grid flex-1 basis-full gap-3 sm:basis-0 sm:grid-cols-2">
-                {Array.from({ length: 2 }, (_, i) => (
-                  <div key={i} className="flex items-center gap-3 border border-ink-faint bg-surface px-4 py-3.5">
-                    <Skeleton className="size-9 shrink-0 rounded-none" />
-                    <div className="space-y-1.5">
-                      <Skeleton className="h-3.5 w-24" />
-                      <Skeleton className="h-7 w-12" />
-                    </div>
-                  </div>
-                ))}
-              </SkeletonRegion>
-            ) : stats.data ? (
-              <div className="grid flex-1 basis-full gap-3 sm:basis-0 sm:grid-cols-2">
-                <ParticipationStatCard
-                  icon={Users}
-                  label={t('dashboard.class.classroomStudentsTotal')}
-                  value={stats.data.students_total}
-                />
-                <ParticipationStatCard
-                  icon={CircleCheck}
-                  label={t('dashboard.class.participating')}
-                  value={stats.data.students_participating}
-                />
-              </div>
-            ) : null
-          ) : stats.data ? (
-            <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-2">
-              <Meta icon={Users} label={t('dashboard.class.students')} value={stats.data.students_total} />
-              <Meta icon={MessageCircle} label={t('dashboard.class.participating')} value={stats.data.students_participating} />
-              {stats.data.masked ? null : <Meta icon={CircleCheck} label={t('dashboard.completed')} value={stats.data.completed} />}
+          {room.loading ? (
+            <SkeletonRegion loadingLabel={t('common.loading')} className="flex-1">
+              <Skeleton className="h-10 w-full" />
+            </SkeletonRegion>
+          ) : room.error ? (
+            <ErrorBlock error={room.error} onRetry={room.reload} />
+          ) : isAdmin ? (
+            <div className="grid flex-1 basis-full gap-3 sm:basis-0 sm:grid-cols-2">
+              {counts.map((count) => <ParticipationStatCard key={count.label} {...count} />)}
+              {stats.data ? (
+                <ParticipationStatCard icon={CircleCheck} label={t('dashboard.class.participating')} value={stats.data.students_participating} />
+              ) : stats.loading ? <Skeleton className="h-20 w-full" /> : null}
             </div>
-          ) : null}
+          ) : (
+            <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-2">
+              {counts.map((count) => <Meta key={count.label} {...count} />)}
+              {stats.data ? <Meta icon={MessageCircle} label={t('dashboard.class.participating')} value={stats.data.students_participating} /> : null}
+              {stats.data && !stats.data.masked ? <Meta icon={CircleCheck} label={t('dashboard.completed')} value={stats.data.completed} /> : null}
+            </div>
+          )}
           {isAdmin ? (
             <VeduteButton asChild variant="quiet" className="ml-auto">
               <Link to={`/admin/diagnostics?classroom_id=${encodeURIComponent(classroom.id)}`}>
@@ -219,7 +232,7 @@ function ClassroomBody({ classroom }: { classroom: Classroom }) {
             <DistributionPanel stats={stats} detail={detail} isAdmin={isAdmin} />
           </TabsContent>
           <TabsContent value="students">
-            <ClassroomRoster classroom={classroom} classroomDetail />
+            <ClassroomRoster classroom={classroom} classroomDetail onMembershipChange={room.reload} />
           </TabsContent>
         </Tabs>
       </div>

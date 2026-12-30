@@ -36,6 +36,9 @@ test('opens the roster with the keyboard and fits long student data at every wid
   await loginAs('teacher')
   await open(page, detail)
   await expect(page.getByRole('heading', { level: 1, name: ROSTER_TITLE })).toBeVisible({ timeout: 15_000 })
+  for (const label of ['學生人數', '已加入', '尚未登入', '完成過對話的學生']) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible()
+  }
   const tabs = page.getByRole('tablist', { name: ROSTER_TITLE })
   const activity = tabs.getByRole('tab', { name: '討論活動' })
   const distribution = tabs.getByRole('tab', { name: /論點分[布佈]/ })
@@ -174,7 +177,7 @@ test('shows a skeleton, retries a read error and displays the empty roster', asy
 test('keeps the archived roster readable and its membership controls disabled', async ({ page, loginAs }) => {
   await loginAs('teacher')
   await open(page, `/teacher/classrooms/${ARCHIVED_ROSTER_ROOM}/students`)
-  await expect(page.getByRole('heading', { level: 1, name: ARCHIVED_ROSTER_TITLE })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: ARCHIVED_ROSTER_TITLE })).toBeVisible({ timeout: 15_000 })
   await expect(page.getByText('已封存（唯讀）', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'AI 模型設定' })).toHaveAttribute('href', `/teacher/classrooms/${ARCHIVED_ROSTER_ROOM}/ai`)
   const panel = page.getByRole('tabpanel', { name: '學生名單' })

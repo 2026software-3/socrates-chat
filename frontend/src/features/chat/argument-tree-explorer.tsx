@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useContext, useCallback, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { ListTree, TreeDeciduous } from 'lucide-react'
 import { Alert } from '@/components/vedute/alert'
@@ -9,7 +9,7 @@ import { ArgumentTreeCamera } from '@/features/chat/argument-tree-camera'
 import { ArgumentTreeList, Card } from '@/features/chat/argument-tree-list'
 import { thoughtOf } from '@/features/chat/argument-tree-thought'
 import { ArgumentTreeWhole } from '@/features/chat/argument-tree-whole'
-import { readPlace, TreePlaceContext } from '@/features/chat/tree-place'
+import { readPlace, TeacherTreeContext, TreePlaceContext } from '@/features/chat/tree-place'
 import { TURN } from '@/features/chat/olive-scene'
 import { planWhole } from '@/features/chat/olive-whole'
 import type { CameraPosition } from '@/features/chat/use-tree-camera'
@@ -27,6 +27,7 @@ function stopsFor(tree: ReadTree, lens: Lens): string[] {
 
 /** 邏輯樹：放得下就顯示整棵橄欖樹，放不下用鏡頭；任何時候都能改看清單。`labelLang` 是摘要文字的語言。 */
 export function ArgumentTreeExplorer({ tree: source, labelLang }: { tree: ArgumentTree; labelLang: Lang }) {
+  const teacher = useContext(TeacherTreeContext)
   const t = useT()
   const tree = useMemo(() => readTree(source), [source])
   const { state } = useLocation()
@@ -47,7 +48,7 @@ export function ArgumentTreeExplorer({ tree: source, labelLang }: { tree: Argume
     return (
       <div ref={container} className="flex max-w-190 flex-col gap-4">
         <section aria-label={t('chat.tree.current')}><Card thought={thoughtOf(tree.current)} open={place !== null} labelLang={labelLang} /></section>
-        <Alert><p className="type-body">{t('chat.tree.single')}</p></Alert>
+        <Alert><p className="type-body">{t(teacher ? 'teacher.tree.single' : 'chat.tree.single')}</p></Alert>
       </div>
     )
   }

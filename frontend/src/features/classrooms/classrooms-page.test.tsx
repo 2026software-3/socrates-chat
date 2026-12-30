@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, assert, describe, expect, it, vi } from 'vitest'
 import type { Lang } from '@/i18n/define'
 import type { Classroom } from '@/lib/types'
-import { apiError, chooseMenuItem, makeMe, mockMe, renderApp } from '@/test/render'
+import { apiError, chooseMenuItem, findToast, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const existing: Classroom = {
@@ -337,5 +337,5 @@ it('deletes a classroom only after its name is typed, even when archived', async
   await userEvent.type(screen.getByLabelText(`請輸入「${existing.name}」以確認`), existing.name)
   await userEvent.click(confirm)
   await waitFor(() => expect(body).toEqual({ confirm_name: existing.name }))
-  expect(await screen.findByText('教室已刪除。')).toBeInTheDocument()
+  expect(await findToast('教室已刪除。')).toBeInTheDocument()
 })

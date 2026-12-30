@@ -5,6 +5,7 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Meta } from '@/components/vedute/meta'
 import { PlateCard, PlateCardSkeleton } from '@/components/vedute/plate-card'
+import { SkeletonRegion } from '@/components/vedute/skeleton'
 import { errorText, useI18n, useT } from '@/i18n'
 import { formatDate } from '@/lib/format'
 import type { Available, StudentActivity } from '@/lib/types'
@@ -52,10 +53,9 @@ export function MyClassroomsPage() {
         </Alert>
       )}
       {loading && !data && (
-        <div role="status" className={cardGrid}>
-          <span className="sr-only">{t('common.loading')}</span>
+        <SkeletonRegion loadingLabel={t('common.loading')} className={cardGrid}>
           {Array.from({ length: 3 }, (_, index) => <PlateCardSkeleton key={index} metaCount={2} />)}
-        </div>
+        </SkeletonRegion>
       )}
       {data && classrooms.length === 0 && (
         <div className="flex max-w-240 flex-col items-start gap-3 border border-ink-faint bg-paper p-6 text-ink">

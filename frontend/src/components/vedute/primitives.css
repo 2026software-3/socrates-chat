@@ -1,4 +1,4 @@
-:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast, .vedute-work-toggle, .vedute-work-panel) {
+:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast, .vedute-work-toggle, .vedute-work-panel, .vedute-chart-rise, .vedute-chart-length) {
   --vedute-motion: 320ms cubic-bezier(.2, .7, .2, 1);
   --vedute-fade: 250ms ease;
 }
@@ -252,6 +252,10 @@ span:has(> .vedute-switch:disabled) + .vedute-label.type-switch-label {
 
 textarea.vedute-input {
   @apply field-sizing-fixed resize-y;
+}
+
+textarea.vedute-input[data-auto-grow] {
+  @apply field-sizing-content;
 }
 
 /* Dialogue widths and side rules follow the Dialogue specification; the speaker line sits outside the tint. */
@@ -538,7 +542,7 @@ textarea.vedute-dialogue-input {
 }
 
 .vedute-toast {
-  @apply type-body z-50 flex min-h-13 items-center gap-3 rounded-sm border-ink bg-paper py-0.5 pl-4 pr-2 text-ink;
+  @apply type-body pointer-events-auto relative flex min-h-13 w-full max-w-toast items-center gap-3 rounded-sm border-ink bg-paper py-0.5 pl-4 pr-2 text-ink;
   animation: vedute-toast-enter var(--vedute-motion) both;
   border-width: var(--stroke-emphasis);
 }
@@ -547,18 +551,40 @@ textarea.vedute-dialogue-input {
   @apply pointer-events-none absolute inset-0.5 border border-ink-faint content-[''];
 }
 
-.vedute-toast[data-placement="viewport"] {
-  @apply fixed inset-x-4 md:inset-x-auto md:right-6 md:bottom-6 md:w-toast;
+.vedute-toast-slot {
+  @apply pointer-events-none absolute inset-x-0 bottom-full z-50 mb-3 flex flex-col items-end gap-2;
+}
+
+/* 共用通知的容器，會在頁面、視窗與 ToastSlot 之間搬動（toast-host.ts）；開頭幾項是還原 popover 的預設樣式。 */
+.vedute-toaster {
+  @apply pointer-events-none m-0 h-auto overflow-visible border-0 bg-transparent p-0 text-ink;
+}
+
+.vedute-toaster[data-place="slot"] {
+  @apply flex w-full justify-end empty:hidden;
+}
+
+.vedute-toaster[data-place="viewport"] {
+  @apply fixed inset-auto right-4 z-50 w-[calc(100vw---spacing(8))] md:right-6 md:bottom-6 md:w-toast;
+}
+
+.vedute-toaster[data-place="viewport"] .vedute-toast {
+  @apply max-w-none;
+}
+
+/* 視窗太高、右下放不下：排在視窗內容最後，捲動時貼在底部，捲到底就不會蓋到按鈕。 */
+.vedute-toaster[data-place="dialog"] {
+  @apply sticky bottom-0 z-10 flex w-full justify-end empty:hidden;
+}
+
+.vedute-toaster[data-moved] .vedute-toast:not([data-exiting]) {
+  animation: none;
 }
 
 @media (width < 48rem) {
-  .vedute-toast[data-placement="viewport"] {
+  .vedute-toaster[data-place="viewport"] {
     bottom: calc(var(--vedute-bottom-nav-height, var(--size-bottom-nav)) + --spacing(3) + env(safe-area-inset-bottom));
   }
-}
-
-.vedute-toast[data-placement="anchor"] {
-  @apply absolute right-0 bottom-full mb-3 w-full max-w-toast;
 }
 
 .vedute-button.vedute-toast-action {
@@ -693,4 +719,58 @@ textarea.vedute-dialogue-input {
   .vedute-work-panel[data-state] {
     animation: none;
   }
+}
+
+/*
+ * 圖表：第一次出現時雷達圖描出輪廓、長條由底線升起、比例條與折線由左往右；數字直接顯示。
+ * 之後的更新由 chart-motion.ts 與下面的 transition 從目前的位置移到新值，不重播。
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .vedute-chart-outline {
+    animation: vedute-chart-draw 450ms cubic-bezier(.2, .7, .2, 1) backwards, vedute-chart-fill 300ms 300ms ease backwards;
+  }
+
+  .vedute-chart-dot {
+    animation: vedute-chart-appear 250ms 350ms ease backwards;
+  }
+
+  .vedute-chart-reveal {
+    animation: vedute-chart-reveal 450ms cubic-bezier(.2, .7, .2, 1) backwards;
+  }
+
+  .vedute-chart-rise {
+    animation: vedute-chart-rise 450ms cubic-bezier(.2, .7, .2, 1) backwards;
+  }
+
+  /* 只動高度：視窗改變寬度時長條直接跟上 */
+  .vedute-chart-rise > rect {
+    transition: y var(--vedute-motion), height var(--vedute-motion);
+  }
+
+  .vedute-chart-length {
+    animation: vedute-chart-reveal 450ms cubic-bezier(.2, .7, .2, 1) backwards;
+    transition: width var(--vedute-motion);
+  }
+}
+
+@keyframes vedute-chart-draw {
+  from { stroke-dasharray: 1; stroke-dashoffset: 1; }
+  to { stroke-dasharray: 1; stroke-dashoffset: 0; }
+}
+
+@keyframes vedute-chart-fill {
+  from { fill-opacity: 0; }
+}
+
+@keyframes vedute-chart-appear {
+  from { opacity: 0; }
+}
+
+@keyframes vedute-chart-rise {
+  from { transform: scaleY(0); }
+}
+
+@keyframes vedute-chart-reveal {
+  from { clip-path: inset(-4px 100% -4px -4px); }
+  to { clip-path: inset(-4px); }
 }

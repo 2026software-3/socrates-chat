@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { KeyRound, Link2, LogIn, MailX, RotateCcw, School, type LucideIcon } from 'lucide-react'
+import { IdCard, KeyRound, Link2, LogIn, MailX, RotateCcw, School, type LucideIcon } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'
 import {
   AlertDialog,
@@ -13,7 +13,8 @@ import {
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { InfoHint } from '@/components/vedute/info-hint'
-import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import type { ToastNotification } from '@/components/vedute/toast'
+import { useToast, useToastFor } from '@/components/vedute/toast-context'
 import { InfoRow, ProfileCard, SecuritySettings, SettingTitle, type ShowToast } from '@/features/account/profile-sections'
 import { dictionaries, errorText, useI18n, useT, type MessageKey } from '@/i18n'
 import { api } from '@/lib/api'
@@ -27,10 +28,11 @@ export function StudentProfile() {
   const t = useT()
   const auth = useAuth()
   const [params] = useSearchParams()
-  const [toast, setToast] = useState<ToastNotification | null>(() => googleResultToast(params, t))
+  const toast = useToast()
+  useToastFor(googleResultToast(params, t))
   if (auth.status !== 'authed') return null
 
-  const showToast: ShowToast = (kind, message) => setToast({ id: Date.now(), kind, message })
+  const showToast: ShowToast = (kind, message) => toast[kind](message)
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -41,9 +43,16 @@ export function StudentProfile() {
         label={t('account.profileTitle')}
         roleOrder={['student', 'teacher', 'admin']}
         extraRows={
-          <InfoRow icon={School} label={t('account.profile.classrooms')}>
-            <Classrooms classrooms={auth.me.classrooms} />
-          </InfoRow>
+          <>
+            {auth.me.student_number ? (
+              <InfoRow icon={IdCard} label={t('account.profile.studentNumber')}>
+                {auth.me.student_number}
+              </InfoRow>
+            ) : null}
+            <InfoRow icon={School} label={t('account.profile.classrooms')}>
+              <Classrooms classrooms={auth.me.classrooms} />
+            </InfoRow>
+          </>
         }
       />
       <SecuritySettings
@@ -58,7 +67,6 @@ export function StudentProfile() {
           />
         )}
       />
-      <Toast notification={toast} dismissLabel={t('account.profile.dismiss')} onDismiss={() => setToast(null)} />
     </div>
   )
 }
@@ -70,10 +78,10 @@ export function StudentProfile() {
 export function StaffProfile() {
   const t = useT()
   const auth = useAuth()
-  const [toast, setToast] = useState<ToastNotification | null>(null)
+  const toast = useToast()
   if (auth.status !== 'authed') return null
 
-  const showToast: ShowToast = (kind, message) => setToast({ id: Date.now(), kind, message })
+  const showToast: ShowToast = (kind, message) => toast[kind](message)
 
   return (
     <div className="max-w-5xl space-y-6">
@@ -85,7 +93,6 @@ export function StaffProfile() {
         roleOrder={['admin', 'teacher']}
       />
       <SecuritySettings canChangePassword={auth.me.can_change_password} showToast={showToast} />
-      <Toast notification={toast} dismissLabel={t('account.profile.dismiss')} onDismiss={() => setToast(null)} />
     </div>
   )
 }

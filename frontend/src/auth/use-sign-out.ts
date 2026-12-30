@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
-import { toast } from 'sonner'
 import { useAuth } from '@/auth/auth-context'
+import { useToast } from '@/components/vedute/toast-context'
 import { errorText, useT } from '@/i18n'
 
 const NOTICE = 'sign-out-failed'
@@ -9,6 +9,7 @@ const NOTICE = 'sign-out-failed'
 export function useSignOut(): () => Promise<void> {
   const { logout } = useAuth()
   const t = useT()
+  const toast = useToast()
   return useCallback(async function signOut() {
     try {
       await logout()
@@ -18,12 +19,9 @@ export function useSignOut(): () => Promise<void> {
         id: NOTICE,
         action: {
           label: t('common.retry'),
-          onClick: (event) => {
-            event.preventDefault() // 結果出來前先留著，否則很快又失敗時，新訊息會跟著舊的一起消失
-            void signOut()
-          },
+          onClick: () => void signOut(), // 結果出來前訊息先留著
         },
       })
     }
-  }, [logout, t])
+  }, [logout, t, toast])
 }

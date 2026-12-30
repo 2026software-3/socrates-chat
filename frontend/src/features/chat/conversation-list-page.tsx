@@ -1,17 +1,18 @@
 import { Archive, ArchiveRestore, ArrowRight, Check, Clock, Eye, Lock, MessageSquare, Pencil, School, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { toast } from 'sonner'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
+import { SkeletonRegion } from '@/components/vedute/skeleton'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
 import { ConversationStamp } from '@/features/chat/conversation-stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
+import { useToast } from '@/components/vedute/toast-context'
 import { formatRelativeDay } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError, isInvalidCursor } from '@/lib/api'
@@ -68,6 +69,7 @@ function ConversationList({ archived, cursor, onNext, onPrevious, onRestart }: C
   const query = new URLSearchParams({ language: lang })
   if (archived) query.set('archived', 'true')
   if (cursor) query.set('cursor', cursor)
+  const toast = useToast()
   const { data, error, loading, reload } = useFetch<PageResult<Conversation>>(`/api/conversations?${query}`)
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
   const [target, setTarget] = useState<Conversation>()
@@ -122,10 +124,9 @@ function ConversationList({ archived, cursor, onNext, onPrevious, onRestart }: C
       ) : null}
       <TabsContent value={view} className="col-span-full flex flex-col gap-4 pt-2">
         {loading && !data ? (
-          <div role="status" className="flex flex-col gap-3">
-            <span className="sr-only">{t('common.loading')}</span>
+          <SkeletonRegion loadingLabel={t('common.loading')} className="flex flex-col gap-3">
             {Array.from({ length: 3 }, (_, index) => <DirectoryRowSkeleton key={index} />)}
-          </div>
+          </SkeletonRegion>
         ) : null}
         {error && !data ? (
           <Alert kind="error">

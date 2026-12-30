@@ -14,14 +14,11 @@ type RelatedEdition = { work_id: string; work_title: string; book: BookCandidate
 export function RelatedEditions({
   book,
   workTitle,
-  created = false,
   close,
   changed,
 }: {
   book: Book
   workTitle: string
-  /** 剛新增完這本書：先說明已經存好，再列出可一併加入的版本。 */
-  created?: boolean
   close: () => void
   changed: (work: BookWork) => void
 }) {
@@ -67,11 +64,6 @@ export function RelatedEditions({
       title={t('books.relatedTitle', { title: workTitle })}
       description={t('books.relatedHint')}
     >
-      {created && (
-        <p role="status" className="type-body-strong text-aerugo">
-          {t('books.createdNotice', { title: workTitle })}
-        </p>
-      )}
       {results.loading ? (
         <LoadingBlock />
       ) : results.error ? (

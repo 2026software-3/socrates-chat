@@ -2,7 +2,7 @@ import { useContext, type MouseEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { Button } from '@/components/vedute/button'
 import type { Thought } from '@/features/chat/argument-tree-thought'
-import { TreePlaceContext } from '@/features/chat/tree-place'
+import { TeacherTreeContext, TreePlaceContext } from '@/features/chat/tree-place'
 import { useT } from '@/i18n'
 import { roundHash } from '@/lib/round-hash'
 
@@ -13,6 +13,7 @@ export function RoundLink({ thought }: { thought: Thought }) {
   const here = useLocation()
   const navigate = useNavigate()
   const placeOf = useContext(TreePlaceContext)
+  if (useContext(TeacherTreeContext)) return null
   const to = `/conversations/${id}${roundHash(thought.round)}`
 
   async function leave(event: MouseEvent) {

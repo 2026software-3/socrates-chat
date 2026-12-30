@@ -3,6 +3,7 @@ import { useMe } from '@/auth/auth-context'
 import { Page } from '@/components/page'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from './book-states'
 import { BookOpen, Eye, Languages, Pencil, Plus, Search, ToggleLeft, Trash2 } from 'lucide-react'
+import { SlidingList } from '@/components/vedute/sliding-list'
 import { WorkRow } from '@/components/vedute/work-row'
 import { EditionRow } from '@/components/vedute/edition-row'
 import { Select } from '@/components/vedute/select'
@@ -11,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/ta
 import { Button } from '@/components/vedute/button'
 import { BookDialog } from '@/components/vedute/book-dialog'
 import { Field } from '@/components/vedute/field'
+import { useToast } from '@/components/vedute/toast-context'
 import { useI18n } from '@/i18n'
 import { api } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
@@ -26,8 +28,9 @@ import type { Book, BookInput, BookWork } from './types'
 export function BooksPage() {
   const { t, lang } = useI18n()
   const me = useMe()
+  const toast = useToast()
   const books = useFetch<BookWork[]>('/api/book-works')
-  const [related, setRelated] = useState<{ book: Book; workTitle: string; created?: boolean }>()
+  const [related, setRelated] = useState<{ book: Book; workTitle: string }>()
   const [viewing, setViewing] = useState<Book>()
   const [action, setAction] = useState<{ book: Book; action: 'delete' | 'status' }>()
   const [query, setQuery] = useState('')
@@ -46,7 +49,8 @@ export function BooksPage() {
   async function save(value: BookInput) {
     if (editing === 'new') {
       const created = await api.post<Book>('/api/books', value)
-      setRelated({ book: created, workTitle: created.title, created: true })
+      setRelated({ book: created, workTitle: created.title })
+      toast.success(t('books.createdNotice', { title: created.title }))
     } else if (editing) await api.put<Book>(`/api/books/${encodeURIComponent(editing.id)}`, value)
     setEditing(undefined)
     books.reload()
@@ -108,7 +112,7 @@ export function BooksPage() {
             </p>
           )}
           {shown?.length === 0 && <EmptyBlock>{t(all.length ? 'books.noMatch' : 'books.empty')}</EmptyBlock>}
-          {shown?.map((work, index) => {
+          <SlidingList as="div" className="space-y-3">{shown?.map((work, index) => {
             const first = work.editions[0]
             const languages = [
               ...new Set(work.editions.map((book) => languageLabel(t, bookLanguage(book.language), lang))),
@@ -224,7 +228,7 @@ export function BooksPage() {
                 ))}
               </WorkRow>
             )
-          })}
+          })}</SlidingList>
         </TabsContent>
       </Tabs>
       {related ? (

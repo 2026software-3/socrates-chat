@@ -12,6 +12,11 @@ test('teacher adds a book search key and confirms a metered test', async ({ page
   await section.getByRole('button', { name: '新增 Google Books 金鑰' }).click()
   await section.getByLabel('Google Books API key').fill('synthetic-search-test-1234')
   await section.getByRole('button', { name: '新增', exact: true }).click()
+  // 成功通知 4 秒後會自己消失，先關掉，截圖才固定
+  const toast = page.locator('.vedute-toast')
+  await expect(toast).toContainText('已新增 Google Books 的 key。')
+  await toast.getByRole('button', { name: '關閉通知' }).click()
+  await expect(toast).toHaveCount(0)
   const check = page.getByRole('button', {name: /測試 Google Books/})
   await expect(check).toBeVisible()
   await expect(section.getByLabel('Google Books API key')).toHaveCount(0)

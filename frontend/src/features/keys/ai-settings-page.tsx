@@ -8,10 +8,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { InfoHint } from '@/components/vedute/info-hint'
+import { useToastFor } from '@/components/vedute/toast-context'
 import { UsagePanel } from '@/features/keys/usage-panel'
 import { errorText, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
-import { useWatchedJob } from '@/features/jobs/use-watched-job'
+import { useWatchedJob } from '@/lib/use-watched-job'
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import type { AiProvider, Classroom, ClassroomAiSettings, ModelList, ModelRef, TeacherKey } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
@@ -127,6 +128,7 @@ function SettingsForm({
   // After leaving and returning, the form has no submission or draft of its own and
   // already shows the settings that took effect.
   const resumed = verified && !saving && !submitted && !draft
+  useToastFor(matches || resumed ? { id: 'saved', kind: 'success', message: t('aiSettings.saved') } : null)
 
   const names = useMemo(() => new Map(providers.map((p) => [p.id, p.name])), [providers])
   const nameOf = (id: string) => names.get(id) ?? id
@@ -251,11 +253,6 @@ function SettingsForm({
           <Alert variant="destructive" role="alert">
             <AlertTitle>{t('aiSettings.mismatch')}</AlertTitle>
           </Alert>
-        ) : null}
-        {matches || resumed ? (
-          <p role="status" className="text-sm text-green-700 dark:text-green-400">
-            {t('aiSettings.saved')}
-          </p>
         ) : null}
       </div>
       {verifying ? (

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { RosterPage } from '@/features/teacher/roster-page'
 import { mockClassrooms, renderTeacherPage, ROOM_A, student } from '@/features/teacher/test-helpers'
 import type { StudentRow } from '@/lib/types'
-import { apiError, chooseMenuItem, pageOf } from '@/test/render'
+import { apiError, chooseMenuItem, findToast, pageOf } from '@/test/render'
 import { server } from '@/test/server'
 
 const roster = [
@@ -60,7 +60,7 @@ describe('student account management', () => {
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.type(within(dialog).getByLabelText(/原因/u), '測試')
     await userEvent.click(within(dialog).getByRole('button', { name: '停用' }))
-    expect(await screen.findByText('帳號已停用。')).toBeInTheDocument()
+    expect(await findToast('帳號已停用。')).toBeInTheDocument()
     expect(call).toEqual({ url: '/api/admin/users/11111111-1111-4111-8111-111111111111/status', body: { disabled: true, reason: '測試' } })
   })
 
@@ -78,7 +78,7 @@ describe('student account management', () => {
     renderTeacherPage(<RosterPage />, undefined, { admin: true })
     await screen.findByText('off@example.com')
     await chooseMenuItem(screen.getByRole('button', { name: 'off@example.com的更多操作' }), '復原')
-    expect(await screen.findByText('帳號已復原。')).toBeInTheDocument()
+    expect(await findToast('帳號已復原。')).toBeInTheDocument()
     expect(url).toBe('/api/admin/users/33333333-3333-4333-8333-333333333333/status')
     expect(body).toEqual({ disabled: false })
   })
@@ -115,7 +115,7 @@ describe('student account management', () => {
     await userEvent.type(within(dialog).getByLabelText(/請輸入/u), '12345678a')
     expect(confirm).toBeEnabled()
     await userEvent.click(confirm)
-    expect(await screen.findByText('學生帳號已刪除。')).toBeInTheDocument()
+    expect(await findToast('學生帳號已刪除。')).toBeInTheDocument()
     expect(call).toEqual({
       url: '/api/students/11111111-1111-4111-8111-111111111111',
       body: { confirm_student_number: '12345678a' },
