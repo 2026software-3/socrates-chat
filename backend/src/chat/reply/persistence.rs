@@ -1,6 +1,7 @@
 use serde_json::json;
 use uuid::Uuid;
 
+use super::request::DimensionContext;
 use crate::{
     AppState,
     ai::{TurnMeta, rules_version},
@@ -153,16 +154,16 @@ type DimensionState = (
 pub(super) async fn dimension_context(
     pool: &sqlx::PgPool,
     id: Uuid,
-) -> Result<(serde_json::Value, Vec<String>, Vec<String>), sqlx::Error> {
+) -> Result<DimensionContext, sqlx::Error> {
     let (dimensions, covered, asked, _): DimensionState = sqlx::query_as(DIMENSION_STATE_SQL)
         .bind(id)
         .fetch_one(pool)
         .await?;
-    Ok((
-        dimensions.unwrap_or(serde_json::Value::Null),
+    Ok(DimensionContext {
+        dimensions: dimensions.unwrap_or(serde_json::Value::Null),
         covered,
         asked,
-    ))
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
