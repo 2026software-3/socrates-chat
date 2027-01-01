@@ -290,7 +290,7 @@
 #### 2026-11 修訂：題目取消「分類」（需求方決定）
 
 - **取消**：題目不再有「分類」`category`。題庫表單、題目列表欄位與分類篩選、學生端題庫卡片與題目詳情頁都不再顯示；搜尋也不再比對分類。API 不再回傳也不再接受 `category`。
-- **既有資料（遷移，只往前）**：以新增 migration（`20261117000100_drop_topics_category.sql`）執行 `ALTER TABLE topics DROP COLUMN category` 移除欄位，**不修改已合併的 migration**。欄位內的既有分類資料會永久消失；此欄位自始未進入 AI 脈絡，取消分類不影響對話、總結與評分。部署前照 [`docs/ops/ntnu-ops.md`](../ops/ntnu-ops.md) 的做法先備份。
+- **既有資料（遷移，只往前）**：以新增 migration（`20261117000100_drop_topics_category.sql`）執行 `ALTER TABLE topics DROP COLUMN category` 移除欄位，**不修改已合併的 migration**。欄位內的既有分類資料會永久消失；此欄位自始未進入 AI 脈絡，取消分類不影響對話、總結與評分。部署前照 [`docs/ops/ntnu-ops.md`](https://github.com/2026software-3/socrates-chat/blob/deploy/msi-cubi-staging/docs/ops/ntnu-ops.md) 的做法先備份。
 - 此項為需求方口頭決定；與 `description` 不同（`description` 欄位仍保留，之後另案移除），分類欄位依需求方要求在同一個 PR 直接移除。
 
 #### 2026-11 修訂：引導問題取代「題目內容」（需求方決定）

@@ -8,10 +8,11 @@
 | [`api/`](api/) | API 參考與 OpenAPI 契約快照 `openapi.json` | 前後端開發者 |
 | [`design/`](design/) | 設計相關：Figma 節點對照 `figma-map.md`、任務圖示清單 `task-icons.md`、成就徽章清單 `achievement-badges.md`、前端改版計畫 `vedute-frontend-plan.md` | 前端開發者、設計 |
 | [`guides/`](guides/) | 開發流程指南：`agent-setup.md`（工具安裝與 agent 指令範本） | 開發者與 AI agent |
-| [`ops/`](ops/) | 維運程序：與部署無關的維運 `operations.md`、正式發布 `prod-promote.md`、staging 同步 `staging-sync.md`、弱點掃描 `security-scan.md`、各種自動檢查的分工 `verification.md` | 維運者 |
+| [`ops/`](ops/) | 維運程序：與部署無關的維運 `operations.md`、正式發布 `prod-promote.md`、映像與 Release 流程 `release-pipeline.md`、staging 同步 `staging-sync.md`、弱點掃描 `security-scan.md`、各種自動檢查的分工 `verification.md` | 維運者 |
 | [`product/`](product/) | 產品：`PRODUCT.md`（產品脈絡）、`GLOSSARY.md`（名詞定義）、產品介紹 DM（`product-dm.html`／`.pdf`） | 所有人、需求方 |
 | [`demo/`](demo/) | 示範：講稿 `demo-script.md`、錄製成果 `demo.mp4`／`demo.gif` | 示範與簡報 |
 | [`evaluations/`](evaluations/) | 評估資料：書單來源與概念評估（附 README 說明如何重跑） | AI 評估人員 |
+| [`off-topic-integration.md`](off-topic-integration.md) | 離題檢查的行為、設定與評估 | 後端開發者、維運者 |
 | [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) | 第三方套件授權聲明 | 發布與法遵 |
 
 ## 不在這裡的東西
