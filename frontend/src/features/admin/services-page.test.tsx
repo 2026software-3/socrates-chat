@@ -182,6 +182,28 @@ describe('services page', () => {
     await waitFor(() => expect(periods).toEqual(['1', '7', '30']))
   })
 
+  it('hides old availability after a period change fails and retries the selected period', async () => {
+    mockMe(makeMe({ admin: true }))
+    let attempts = 0
+    const periods = mockServices((days) => {
+      if (days === '1') return view([TTS])
+      if (++attempts === 1) return apiError(500, 'internal')
+      return view([{ ...TTS, availability: 0.75 }], { period_days: 7 })
+    })
+    const user = userEvent.setup()
+    renderApp(<ServicesPage />)
+    expect(await screen.findByText('50%')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '最近 7 天' }))
+    const alert = await screen.findByRole('alert')
+    expect(screen.queryByText('50%')).not.toBeInTheDocument()
+
+    await user.click(within(alert).getByRole('button', { name: '重試' }))
+    expect(await screen.findByText('75%')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(periods).toEqual(['1', '7', '7'])
+  })
+
   it('filters by status and says so when nothing matches', async () => {
     mockMe(makeMe({ admin: true }))
     mockServices(() => view([DATABASE, TTS, CHECKING]))

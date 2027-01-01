@@ -13,9 +13,9 @@ export function ConversationPage(timing: SummaryTiming) {
   const { id = '' } = useParams()
   const t = useT()
   const { lang } = useI18n()
-  const { data, error, loading, reload } = useFetch<ConversationDetail>(`/api/conversations/${id}?language=${lang}`)
+  // 同一場對話切語言時保留目前的對話串，避免重新掛載中斷串流。
+  const { data, error, loading, reload } = useFetch<ConversationDetail>(`/api/conversations/${id}?language=${lang}`, { dataKey: id })
 
-  // 路由參數換了但元件沒卸載時，useFetch 仍留著舊資料；id 不符就當作還沒載入
   if (data && data.id === id) return <LocalScoringLayout key={data.id} conversationId={data.id}><ConversationView detail={data} {...timing} /></LocalScoringLayout>
   if (loading) {
     return (
