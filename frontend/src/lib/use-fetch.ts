@@ -2,6 +2,7 @@ import { useServerResource } from '@/lib/use-server-resource'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, isAbortError, isApiError, isInvalidCursor, type ApiError } from '@/lib/api'
 import type { Page } from '@/lib/types'
+import { usePageResults } from './use-page-results'
 
 export type FetchState<T> = {
   data: T | undefined
@@ -39,9 +40,7 @@ export type PagedState<T, P extends Page<T>> = {
 }
 
 export function usePagedFetch<T, P extends Page<T> = Page<T>>(path: string | null): PagedState<T, P> {
-  const [loaded, setLoaded] = useState<{ path: string | null; pages: P[] }>()
-  const [failed, setFailed] = useState<{ path: string; error: ApiError | undefined }>()
-  const [moreError, setMoreError] = useState<ApiError>()
+  const { items, page, cursor, error, moreError, receiveFirst, append, failFirst, setMoreError } = usePageResults<T, P>(path)
   const [loading, setLoading] = useState(path !== null)
   const [loadingMore, setLoadingMore] = useState(false)
   const [tick, setTick] = useState(0)
@@ -56,23 +55,15 @@ export function usePagedFetch<T, P extends Page<T> = Page<T>>(path: string | nul
     setMoreError(undefined)
     api
       .get<P>(path, c.signal)
-      .then((first) => {
-        setLoaded({ path, pages: [first] })
-        setFailed(undefined)
-      })
+      .then(receiveFirst)
       .catch((e: unknown) => {
-        if (isAbortError(e)) return
-        setFailed({ path, error: isApiError(e) ? e : undefined })
+        if (!isAbortError(e)) failFirst(isApiError(e) ? e : undefined)
       })
       .finally(() => {
         if (!c.signal.aborted) setLoading(false)
       })
     return () => c.abort()
-  }, [path, tick])
-
-  const pages = loaded?.path === path ? loaded.pages : undefined
-  const last = pages?.[pages.length - 1]
-  const cursor = last?.next_cursor ?? null
+  }, [path, tick, receiveFirst, failFirst, setMoreError])
 
   const reload = useCallback(() => setTick((n) => n + 1), [])
 
@@ -85,14 +76,9 @@ export function usePagedFetch<T, P extends Page<T> = Page<T>>(path: string | nul
     }
     setLoadingMore(true)
     setMoreError(undefined)
-    const sep = path.includes('?') ? '&' : '?'
     api
-      .get<P>(`${path}${sep}cursor=${encodeURIComponent(cursor)}`, c.signal)
-      .then((next) =>
-        setLoaded((previous) =>
-          previous?.path === path ? { path, pages: [...previous.pages, next] } : previous,
-        ),
-      )
+      .get<P>(pageUrl(path, cursor), c.signal)
+      .then(append)
       .catch((e: unknown) => {
         if (isAbortError(e)) return
         setMoreError(isApiError(e) ? e : undefined)
@@ -100,12 +86,12 @@ export function usePagedFetch<T, P extends Page<T> = Page<T>>(path: string | nul
       .finally(() => {
         if (!c.signal.aborted) setLoadingMore(false)
       })
-  }, [path, cursor, loadingMore, moreError, reload])
+  }, [path, cursor, loadingMore, moreError, reload, append, setMoreError])
 
   return {
-    items: pages?.flatMap((p) => p.items),
-    page: last,
-    error: failed?.path === path ? failed.error : undefined,
+    items,
+    page,
+    error,
     moreError,
     loading,
     loadingMore,
@@ -113,4 +99,9 @@ export function usePagedFetch<T, P extends Page<T> = Page<T>>(path: string | nul
     loadMore,
     reload,
   }
+}
+
+function pageUrl(path: string, cursor: string) {
+  const sep = path.includes('?') ? '&' : '?'
+  return `${path}${sep}cursor=${encodeURIComponent(cursor)}`
 }
