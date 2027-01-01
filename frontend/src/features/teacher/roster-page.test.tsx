@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
@@ -31,6 +31,18 @@ function setup() {
 async function openImport() {
   await userEvent.click(await screen.findByRole('button', { name: '新增學生' }))
   return screen.findByRole('dialog', { name: '匯入學生名單' })
+}
+
+function delayedRosterFile() {
+  const file = new File(['甲,12345678A'], 'first.csv', { type: 'text/csv' })
+  let resolve!: (text: string) => void
+  let reject!: (error: Error) => void
+  const pending = new Promise<string>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  Object.defineProperty(file, 'text', { value: () => pending })
+  return { file, resolve, reject }
 }
 
 async function selectClassroom(name: string) {
@@ -179,10 +191,12 @@ describe('RosterPage', () => {
   it('does not double submit an import and surfaces errors', async () => {
     mockRoster()
     let count = 0
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
     server.use(
       http.post(`/api/classrooms/${ROOM_A}/roster/import`, async () => {
         count += 1
-        await new Promise((r) => setTimeout(r, 60))
+        await pending
         return apiError(403, 'forbidden')
       }),
     )
@@ -190,7 +204,12 @@ describe('RosterPage', () => {
     await screen.findByText('alice@example.com')
     await openImport()
     await userEvent.type(screen.getByLabelText('名單（姓名,學號）'), '甲,12345678A')
-    await userEvent.dblClick(screen.getByRole('button', { name: '匯入' }))
+    try {
+      await userEvent.dblClick(screen.getByRole('button', { name: '匯入' }))
+      await waitFor(() => expect(count).toBe(1))
+    } finally {
+      release()
+    }
     expect(await screen.findByText('你沒有權限執行這個操作。')).toBeInTheDocument()
     expect(count).toBe(1)
   })
@@ -205,6 +224,83 @@ describe('RosterPage', () => {
     await openImport()
     await userEvent.upload(screen.getByLabelText('從 .csv 或 .txt 檔載入'), file)
     await waitFor(() => expect(screen.getByLabelText('名單（姓名,學號）')).toHaveValue('email\ndan@example.com\n'))
+  })
+
+  it('does not submit the previous draft while a new file is being read', async () => {
+    mockRoster([])
+    setup()
+    const dialog = within(await openImport())
+    const box = dialog.getByLabelText('名單（姓名,學號）')
+    await userEvent.type(box, '乙,12345679B')
+    const first = delayedRosterFile()
+    await userEvent.upload(dialog.getByLabelText('從 .csv 或 .txt 檔載入'), first.file)
+    expect(dialog.getByRole('button', { name: '匯入' })).toBeDisabled()
+
+    await act(async () => { first.resolve('甲,12345678A') })
+    expect(box).toHaveValue('甲,12345678A')
+    expect(dialog.getByRole('button', { name: '匯入' })).toBeEnabled()
+  })
+
+  it('keeps the newest roster file when the first file finishes reading last', async () => {
+    mockRoster([])
+    setup()
+    const dialog = within(await openImport())
+    const input = dialog.getByLabelText('從 .csv 或 .txt 檔載入')
+    const box = dialog.getByLabelText('名單（姓名,學號）')
+    const first = delayedRosterFile()
+    await userEvent.upload(input, first.file)
+    await userEvent.upload(input, new File(['乙,12345679B'], 'second.csv', { type: 'text/csv' }))
+    await waitFor(() => expect(box).toHaveValue('乙,12345679B'))
+
+    await act(async () => { first.resolve('甲,12345678A') })
+    expect(box).toHaveValue('乙,12345679B')
+    expect(dialog.getByText('second.csv')).toBeInTheDocument()
+  })
+
+  it.each(['succeeds', 'fails'])('keeps manual edits when an earlier file read %s', async (outcome) => {
+    mockRoster([])
+    setup()
+    const dialog = within(await openImport())
+    const box = dialog.getByLabelText('名單（姓名,學號）')
+    const first = delayedRosterFile()
+    await userEvent.upload(dialog.getByLabelText('從 .csv 或 .txt 檔載入'), first.file)
+    await userEvent.type(box, '乙,12345679B')
+
+    await act(async () => {
+      if (outcome === 'succeeds') first.resolve('甲,12345678A')
+      else first.reject(new Error('read failed'))
+    })
+    expect(box).toHaveValue('乙,12345679B')
+    expect(dialog.queryByText('無法讀取這個檔案。')).not.toBeInTheDocument()
+  })
+
+  it('keeps a new roster draft typed while the previous import is pending', async () => {
+    mockRoster([])
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    let body: unknown
+    server.use(
+      http.post(`/api/classrooms/${ROOM_A}/roster/import`, async ({ request }) => {
+        body = await request.json()
+        await pending
+        return HttpResponse.json(IMPORTED)
+      }),
+    )
+    setup()
+    const dialog = within(await openImport())
+    const box = dialog.getByLabelText('名單（姓名,學號）')
+    await userEvent.type(box, '甲,12345678A')
+    await userEvent.click(dialog.getByRole('button', { name: '匯入' }))
+    try {
+      await waitFor(() => expect(body).toEqual({ text: '甲,12345678A' }))
+      await userEvent.clear(box)
+      await userEvent.type(box, '乙,12345679B')
+    } finally {
+      release()
+    }
+
+    await dialog.findByRole('region', { name: '匯入結果' })
+    expect(box).toHaveValue('乙,12345679B')
   })
 
   it('refuses a file that is not UTF-8 and keeps the current text', async () => {
