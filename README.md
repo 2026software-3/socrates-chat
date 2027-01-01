@@ -6,9 +6,9 @@
 
 > **狀態：已上線，持續開發。** 需求以 GitHub Issues 管理（`S-xx` 為規格、`F-xx` 為功能）。規則以 [`docs/specs/decisions.md`](docs/specs/decisions.md) 為準，未定案的事項見 [`open-decisions.md`](docs/specs/open-decisions.md)。
 
-![操作演示：學生與 AI 討論電車難題並產生學習總結，再由教師查看班上論點分布](docs/demo/demo.gif)
+![操作演示：學生與 AI 討論自由意志並產生學習總結與雷達圖，再由教師查看班上論點分布與對話原文](docs/demo/demo.gif)
 
-影片錄於 2026-10-04，介面之後已改版，畫面與現況不同；完整畫質見 [`docs/demo/demo.mp4`](docs/demo/demo.mp4)。
+影片錄於 2027-01-01，帳號與資料都是合成的，AI 回覆為實際產生；完整畫質見 [`docs/demo/demo.mp4`](docs/demo/demo.mp4)。
 
 ## 主要功能
 
