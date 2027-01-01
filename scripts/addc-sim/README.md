@@ -12,7 +12,7 @@ uv run --no-project python -I scripts/addc-sim/simulate.py \
   --sim <addc_sim 執行檔> \
   --key-file <OpenAI 或 Gemini 金鑰檔，不要放進 repo> \
   --parameters backend/eval/dialogue_scoring/local-research-parameters.json \
-  --versions addc-socratic-v2 addc-socratic-v3 \
+  --versions addc-socratic-v3 addc-socratic-v4 \
   --runs 2 --max-turns 12 --out <輸出目錄>
 ```
 

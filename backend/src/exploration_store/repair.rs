@@ -9,7 +9,7 @@ mod policy;
 #[cfg(test)]
 mod replay;
 use self::guidance::Hints;
-use super::{Context, LOCAL_PROMPT_VERSION, LocalPrompt};
+use super::{Context, LocalPrompt};
 use crate::exploration_socratic::prompts::Prompts;
 use crate::{
     AppState,
@@ -28,7 +28,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 type Db<T> = Result<T, sqlx::Error>;
 
 pub(super) fn eligible(c: &Context) -> bool {
-    c.registry.local_autonomy && c.prompt_version == LOCAL_PROMPT_VERSION
+    c.registry.local_autonomy && super::separates_turn_state(&c.prompt_version)
 }
 
 /// Editing the student message at `seq`: put the ledger back to what it was before that
@@ -1023,6 +1023,31 @@ pub fn spawn(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exploration_store::{
+        LOCAL_PROMPT_VERSION, SOCRATIC_V2_LOCAL_PROMPT_VERSION, SOCRATIC_V3_LOCAL_PROMPT_VERSION,
+    };
+
+    /// 換新提示版本時，v3 建立的對話仍要能繼續背景補記。
+    #[test]
+    fn conversations_created_with_v3_stay_eligible() {
+        let mut registry = Registry::new(crate::dialogue_scoring::Parameters::default()).unwrap();
+        registry.local_autonomy = true;
+        for (version, expected) in [
+            (LOCAL_PROMPT_VERSION, true),
+            (SOCRATIC_V3_LOCAL_PROMPT_VERSION, true),
+            (SOCRATIC_V2_LOCAL_PROMPT_VERSION, false),
+        ] {
+            let c = Context {
+                registry: registry.clone(),
+                prompt_version: version.into(),
+                student_id: Uuid::new_v4(),
+                student_text: String::new(),
+                previous_question_heard: true,
+                prompts: Prompts::built_in(),
+            };
+            assert_eq!(eligible(&c), expected, "{version}");
+        }
+    }
 
     #[test]
     fn transcript_policy_preserves_close_stop_and_format() {

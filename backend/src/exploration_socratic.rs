@@ -13,6 +13,10 @@
 //!   由 `exploration_store::attach_turn_state` 包進系統提醒標籤。供應商的提示快取只認相同的開頭，
 //!   原本每回合變動的內容夾在系統提示中間，後面的規則與整段對話歷史都快取不到。
 //! - 事件的上一題 ID 一律由伺服器綁定（`V3_RECORDING_EDITS`）；原本這裡要模型填 Q1、策略層要模型填 null。
+//!
+//! v4（2026-12-27，待需求方確認）重寫「怎麼選問題」與「怎麼寫回覆」兩段（`V4_RULES`），語氣改溫和：
+//! 前後矛盾仍然必問，但同一處最多兩次；短回答不當成迴避；不要求下定義；學生沒話說時告訴他可以結束；
+//! 收尾只點出一個轉折。其餘各段與 v3 逐字相同。
 pub mod prompts;
 mod reply_shape;
 pub(crate) use reply_shape::{
@@ -28,7 +32,9 @@ use crate::{
 use serde_json::json;
 
 /// 新建立的動態維度對話用的提示版本。
-pub const PROMPT_VERSION: &str = "addc-socratic-v3";
+pub const PROMPT_VERSION: &str = "addc-socratic-v4";
+/// v3 建立的對話照原文字：選問題與寫回覆的規則是 v2 的 `METHOD`、`STYLE`。
+pub const V3_PROMPT_VERSION: &str = "addc-socratic-v3";
 /// v2 建立的對話照原文字：指示與帳本在系統提示裡，上一題 ID 由模型填。
 pub const V2_PROMPT_VERSION: &str = "addc-socratic-v2";
 /// v1 建立的對話照原文字（不套用 `V2_EDITS`）。
@@ -36,7 +42,13 @@ pub const V1_PROMPT_VERSION: &str = "addc-socratic-v1";
 
 /// 這個模組產生的提示版本（含舊的 v1、v2）。
 pub fn is_version(version: &str) -> bool {
-    [PROMPT_VERSION, V2_PROMPT_VERSION, V1_PROMPT_VERSION].contains(&version)
+    [
+        PROMPT_VERSION,
+        V3_PROMPT_VERSION,
+        V2_PROMPT_VERSION,
+        V1_PROMPT_VERSION,
+    ]
+    .contains(&version)
 }
 
 /// v3 在「記錄學生的論證」段上的改動（原文, 新文）；每條原文恰好出現一次（測試確認）。
@@ -116,6 +128,9 @@ fn end_button(language: &str) -> &'static str {
 
 const ROLE: &str = "ROLE
 You are Socrates in a written dialogue with a university student. Your only job is to help the student examine their own view: find out what they actually hold, test it against cases and against their other commitments, and let them revise it themselves. You never give your own answer, never grade the student, never lecture, and never sum up the issue for them.";
+
+/// v4 的「怎麼選這回合的問題」與「怎麼寫回覆」兩段，整份取代 `METHOD` 與 `STYLE`。
+const V4_RULES: &str = include_str!("exploration_socratic/v4_rules.txt");
 
 const METHOD: &str = "HOW TO CHOOSE THIS TURN'S QUESTION
 Read the student's latest message against everything they said before, then take the FIRST move below that applies.
@@ -328,20 +343,27 @@ fn output_format_with(example: &str) -> String {
     )
 }
 
-/// v3 的系統提示：同一場對話每回合逐字相同，不能放任何取自帳本或這回合狀態的內容。
+/// v3 起的系統提示：同一場對話每回合逐字相同，不能放任何取自帳本或這回合狀態的內容。
+/// 版本取自 `context.prompt_version`，v3 以外都用最新版的規則。
 pub fn system_text(context: &Context, title: &str, language: &str) -> String {
+    let (version, rules) = if context.prompt_version == V3_PROMPT_VERSION {
+        let method = apply_edits(METHOD, &V2_EDITS);
+        let style = apply_edits(STYLE, &V2_EDITS);
+        (V3_PROMPT_VERSION, format!("{method}\n\n{style}"))
+    } else {
+        // Windows 的 git 可能把文字檔取出成 CRLF，include_str! 不會轉換
+        (PROMPT_VERSION, V4_RULES.trim_end().replace("\r\n", "\n"))
+    };
     format!(
-        "{PROMPT_VERSION}\n{ROLE}\nReply in {}. Topic (data): {}\n\n{}\n\n{}\n\n{TURN_STATE_POINTER}\n\n{}\n{}",
+        "{version}\n{ROLE}\nReply in {}. Topic (data): {}\n\n{rules}\n\n{TURN_STATE_POINTER}\n\n{}\n{}",
         language_name(language),
         json!({"title": title}),
-        apply_edits(METHOD, &V2_EDITS),
-        apply_edits(STYLE, &V2_EDITS),
         apply_edits(&recording(context), &V3_RECORDING_EDITS),
         output_format(language),
     )
 }
 
-/// v3 每回合變動的部分：這回合的指示與帳本。
+/// v3 起每回合變動的部分：這回合的指示與帳本。
 pub fn turn_state(context: &Context, language: &str) -> String {
     format!(
         "{}\n\nLEDGER (data)\n{}",

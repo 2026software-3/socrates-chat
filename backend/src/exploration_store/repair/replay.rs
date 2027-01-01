@@ -2,7 +2,8 @@
 #![expect(clippy::print_stdout, reason = "這是在終端機看結果的唯讀診斷工具")]
 use super::*;
 use crate::exploration_store::{
-    bind_rejected_question, context_complete, honor_offered_close, parse_batch,
+    LOCAL_PROMPT_VERSION, SOCRATIC_V3_LOCAL_PROMPT_VERSION, bind_rejected_question,
+    context_complete, honor_offered_close, parse_batch,
 };
 use std::collections::BTreeMap;
 
@@ -536,9 +537,9 @@ async fn before_after_read_only() {
         .unwrap();
     let conversations: Vec<(Uuid, Json<Registry>, String)> = sqlx::query_as(
         "SELECT conversation_id,state,prompt_version FROM exploration_states
-         WHERE repair_enabled AND prompt_version=$1 ORDER BY conversation_id",
+         WHERE repair_enabled AND prompt_version=ANY($1) ORDER BY conversation_id",
     )
-    .bind(LOCAL_PROMPT_VERSION)
+    .bind([LOCAL_PROMPT_VERSION, SOCRATIC_V3_LOCAL_PROMPT_VERSION])
     .fetch_all(&mut *tx)
     .await
     .unwrap();
@@ -584,9 +585,9 @@ async fn hints_read_only() {
         .unwrap();
     let conversations: Vec<Uuid> = sqlx::query_scalar(
         "SELECT conversation_id FROM exploration_states
-         WHERE repair_enabled AND prompt_version=$1 ORDER BY conversation_id",
+         WHERE repair_enabled AND prompt_version=ANY($1) ORDER BY conversation_id",
     )
-    .bind(LOCAL_PROMPT_VERSION)
+    .bind([LOCAL_PROMPT_VERSION, SOCRATIC_V3_LOCAL_PROMPT_VERSION])
     .fetch_all(&mut *tx)
     .await
     .unwrap();
