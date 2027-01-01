@@ -1,7 +1,7 @@
 # 後端 API 說明
 
-> 端點清單、路徑、參數與請求／回應欄位**不寫在這裡**，以 OpenAPI 3 為準：後端執行時公開在 `GET /api/openapi.json`，由各 handler 的 `#[utoipa::path]` 註解與型別的 `ToSchema` 產生（新增或修改端點時要同步改註解；CI 會失敗的檢查有兩個：`backend/tests/openapi.rs` 檢查已文件化的端點都有路由且受保護；`backend/tests/openapi_coverage.rs` 掃描原始碼的 `.route(`，路由漏標註或標註沒有對應路由都會失敗）。
-> 渲染後可瀏覽的 API reference 在 `GET /api/docs`（Redoc，公開、不需登入，內容由同一份 OpenAPI 即時產生；Redoc 的 JS 由後端自己提供，不依賴外部 CDN）。頁面的色票與字型取自 Figma wireframe 的 Style Guideline，設定在 `backend/src/redoc.html`。
+> 端點清單、路徑、參數與請求／回應欄位**不寫在這裡**，以 OpenAPI 3 為準：後端執行時公開在 `GET /api/openapi.json`，由各 handler 的 `#[utoipa::path]` 註解與型別的 `ToSchema` 產生（新增或修改端點時要同步改註解；CI 會失敗的檢查有兩個：`backend/tests/g5/openapi.rs` 檢查已文件化的端點都有路由且受保護；`backend/tests/g2/openapi_coverage.rs` 掃描原始碼的 `.route(`，路由漏標註或標註沒有對應路由都會失敗）。
+> 渲染後可瀏覽的 API reference 在 `GET /api/docs`（Redoc，公開、不需登入，內容由同一份 OpenAPI 即時產生；Redoc 的 JS 由後端自己提供，不依賴外部 CDN）。頁面的色票與字型取自 Figma wireframe 的 Style Guideline，設定在 `backend/src/redoc/redoc.html`。
 > 這份文件只補 OpenAPI 寫不下的**規則與流程**。它不是規格，規則以 [`docs/specs/`](../specs/decisions.md) 為準。
 > 所有路徑在同一網域的 `/api` 之下（S-08.1）。認證靠 `sid` HttpOnly cookie。
 
@@ -259,14 +259,8 @@
 
 | Issue | 功能 | 建議路由 | 備註 |
 | --- | --- | --- | --- |
-| F-19.3、S-07.4 | 任務與領取 | `GET /api/tasks`（含進度、週期與條件型別 `condition`）、`POST /api/tasks/{id}/claim` | 領取冪等：重複領取要明確回 409，與規格「重複遭拒絕」一致 |
-| F-17.1–17.3 | 部件、購買、外觀 | `GET /api/parts`、`POST /api/parts/{id}/purchase`、`GET /api/outfits`、`PUT /api/outfits/{number}`、`PUT /api/outfits/{number}/active` | 與兌換合併成同一購買流程（S-07 §1） |
-| F-19.4 | 管理員定價 | `PATCH /api/admin/parts/{id}`、`PATCH /api/admin/tasks/{id}` | 須寫稽核日誌 |
 | F-20 / S-07.6 | 成果分享 | `POST /api/shares`、`GET /api/shares/{token}` | 預設隱藏個資；格式未定 |
-| F-12 | 邏輯樹 | `GET /api/conversations/{id}/logic-tree` | S-04.4 未定 |
-| F-13 | 思辨標籤 | `GET /api/conversations/{id}/labels` | S-04.5 未定 |
-| F-14 | 閱讀推薦、教師書單 | `GET /api/conversations/{id}/recommendations`、`GET·POST·DELETE /api/books` | S-06.3 未定 |
-| F-10.3 | 雙方逐字稿同步 | 現有 `messages.source` 已部分涵蓋；是否需新端點待 F-10.3 釐清 | |
+| F-12 | 邏輯樹 | `GET /api/conversations/{id}/logic-tree` | S-04.4 未定；已上線的「邏輯樹」是另一份資料（單一父節點摘要樹），見下方「按需摘要論證樹」 |
 | F-27 / S-13 | 名詞解釋 | `GET /api/glossary?lang=` | 來源未定 |
 
 ## 設計 audit 與待辦
@@ -286,7 +280,7 @@
 ### 動作式路徑與動詞誤用【中】（#290 帳號啟用狀態、#291 可選清單）
 
 - #290 已完成：`PUT /api/admin/users/{id}/status` 設定啟用狀態；`end`／`publish`／`close` 這類狀態轉換用動作式 POST 是常見務實做法，可保留，但同一組資源請擇一風格。
-- 資源識別用 email 放在 path：停用／復原帳號的對象一定有帳號，改用 user id（UUID，#290）；名單與教師項目可能沒有帳號，維持 email。目前後端沒有掛 request logging（無 `TraceLayer`），路徑不會進日誌；日後加上時要過濾路徑中的 email。
+- 資源識別用 email 放在 path：停用／復原帳號的對象一定有帳號，改用 user id（UUID，#290）；名單與教師項目可能沒有帳號，維持 email。請求日誌只記路由模板（例如 `/api/classrooms/{id}/roster/{email}`），不記實際路徑。
 - #291 已完成：學生可選清單改為 `GET /api/catalog`。
 
 ### 同一資源兩組路徑【中】（#292、#293、#294）
@@ -315,9 +309,8 @@
 
 ## 建議的處理順序
 
-1. 分頁與上限、body 限制：趁未上線一次做（`/ready` 已實作）。
-2. 路徑整理（動作式路徑、重複路徑、命名）：先定命名規則寫進 `docs/specs/`，再批次改。
-3. 新功能（上表）依 S-07 → F-19.1 → F-19.2/19.3 → F-17 的相依順序，沿用「事件內入帳 + UNIQUE 冪等」設計，不開放前端寫入點數。
+1. 剩餘的路徑命名（角色與資源混用）：先定命名規則寫進 `docs/specs/`，再批次改。系統已上線，改路徑時前後端要同一個 PR 更新。
+2. 新功能（上表）先完成對應的規格決策再實作。會發點數的功能沿用「事件內入帳 + UNIQUE 冪等」設計，不開放前端寫入點數。
 
 ## 本機執行
 

@@ -41,9 +41,9 @@ GitHub 的 secret scanning（含 push protection）與 Dependabot 警示也已�
 - 別班的教師與學生用真的 id 存取 A 班的私有資源時，一律 403 或 404，資料也沒有被改動。
 - 讀取全部 GET 端點，別班的人看不到 A 班的任何 id 與對話原文；教師看不到進行中對話與個人練習的原文；管理者看不到任何對話原文（S-02.1）。
 
-新增端點後測試失敗時：
-
 管理者發放學生點數 `POST /api/admin/students/{id}/points` 只有 admin 可用；對學生、教師、名單外帳號均為 403，未登入為 401。交易、輸入、稽核及並行防重複由 `backend/tests/g2/admin_points.rs` 驗證。
+
+新增端點後測試失敗時：
 
 | 訊息 | 處理 |
 | --- | --- |
